@@ -17225,6 +17225,15 @@ function render() {
   // suave y ANTES de dibujar, asi la camara se recalcula con el zoom de este
   // mismo fotograma y la entidad no se va de lado.
   if (_focoEntidad) { try { _actualizarFoco(now); } catch (e) {} }
+
+  // El deslizador del zoom tiene que reflejar SIEMPRE el zoom real. Al cargar una
+  // partida se restaura la cámara (con su zoom guardado), pero el control se
+  // creaba con el zoom inicial: el mando decía 1,5 cuando la vista estaba a 0,5 y
+  // parecía que la rueda no respondía.
+  try {
+    const zs = document.getElementById('zoom-slider');
+    if (zs && Math.abs(Number(zs.value) - zoom) > 0.005) zs.value = String(zoom);
+  } catch (e) {}
   const tileSize = getTileSize();
   // ── Desglose de tiempos por sección (diagnóstico) ──────────────────────
   // Con `window._perfSections = true` se cronometra cada tramo del fotograma y
@@ -31194,7 +31203,7 @@ canvas.addEventListener('wheel', (ev) => {
   // adjust target zoom factor (do not apply instantly)
   const delta = ev.deltaY;
   const factor = delta > 0 ? 0.92 : 1.08;
-  const newTarget = Math.max(0.4, Math.min(2.5, targetZoom * factor));
+  const newTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
   // La cámara NO se toca aquí: el zoom se interpola en `render()` y allí se
   // reancla el punto del mundo que hay bajo el cursor (ver `zoomAnchor`). Antes
