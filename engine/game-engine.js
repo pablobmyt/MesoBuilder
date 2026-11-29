@@ -7198,6 +7198,11 @@ let zoomRuedaHasta = 0;   // hasta cuándo el zoom de la rueda sigue interpolán
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
+// HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
+// vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
+const HUD_ZOOM_LEJOS = 0.9;
+const HUD_ZOOM_CERCA = 1.05;
+let _viajeJugadorHasta = 0;  // hasta cuándo la cámara viaja al jugador (tecla T)
 
 // ── FOCO DE ENTIDAD (mantener el clic derecho) ────────────────────────────
 // El estado vive aquí, junto a la cámara, porque este bloque se ejecuta antes de
@@ -7220,6 +7225,12 @@ let _focoHudOculto = false;   // el HUD se desvanece mientras dura el foco
 let _focoHudCv = null;        // lienzo aparte donde se pinta el HUD para fundirlo
 let _focoHudAlpha = 1;        // opacidad animada del HUD dibujado en el lienzo
 let _focoHudAlphaAt = 0;      // último fotograma en que se actualizó esa opacidad
+// Fundido del HUD al alejar el mapa (ver `_actualizarAlphaHudPorZoom`).
+let _hudZoomAlpha = 1;        // 1 = HUD entero, 0 = HUD fuera
+let _hudZoomAlphaAt = 0;
+let _hudZoomQuiereOculto = false;  // estado con histéresis
+let _hudZoomClasePuesta = false;   // `body.hud-lejos` aplicada
+let _hudZoomFadePuesto = false;    // `body.hud-lejos-fade` aplicada
 
 // Time scale: 0 = paused, 0.5 = half speed, 1 = normal, 2/4 = fast forward
 window._timeScale = window._timeScale !== undefined ? window._timeScale : 1.0;
@@ -20345,7 +20356,10 @@ function render() {
     // El zoom de la rueda se interpola durante varios fotogramas: mientras dura,
     // la cámara se clava en el objetivo (k = 1). Con el suavizado normal (12 %
     // por fotograma) la cámara se quedaba atrás y el mundo se deslizaba de lado.
-    const k = (zoomAnimating && performance.now() < zoomRuedaHasta) ? 1 : 0.12;
+    // El viaje de la tecla T acelera el acercamiento, pero sin teletransporte.
+    const _rapido = zoomAnimating && performance.now() < zoomRuedaHasta;
+    const _viajando = performance.now() < _viajeJugadorHasta;
+    const k = _rapido ? 1 : (_viajando ? 0.2 : 0.12);
     camX = lerp(camX, targetCam.x, k);
     camY = lerp(camY, targetCam.y, k);
     clampCamera();
@@ -21129,10 +21143,11 @@ function render() {
   try { drawFogOfWar(now); } catch (e) {}
   // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
   try { drawFocusPing(); } catch (e) {}
-  // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): mientras dura
-  // el foco de entidad se pinta en un lienzo aparte y se compone con opacidad, de
-  // modo que se funde igual que los paneles DOM.
-  const _hudAlpha = _actualizarAlphaHudDeFoco(now);
+  // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
+  // un lienzo aparte y se compone con opacidad, de modo que se funde igual que
+  // los paneles DOM. La opacidad es la menor de dos fundidos: el foco de entidad
+  // y el zoom alejado (con el mapa muy lejos el HUD estorba y se difumina).
+  const _hudAlpha = Math.min(_actualizarAlphaHudDeFoco(now), _actualizarAlphaHudPorZoom(now));
   const _hudDibujar = _hudAlpha > 0.01;   // del todo fundido: no se pinta ni se compone
   const _hudCtx = (_hudDibujar && _hudAlpha < 0.999) ? _lienzoHudParaFoco() : ctx;
   // Mini-map overlay (bottom-right corner). El minimapa es FIJO: se pinta siempre
@@ -25480,6 +25495,46 @@ function _actualizarAlphaHudDeFoco(now) {
     _focoHudAlpha = 1;
   }
   return _focoHudAlpha;
+}
+
+// ── HUD: se difumina al alejar el mapa ─────────────────────────────────────
+// Con el mapa muy alejado, paneles, reloj y minimapa tapan justo lo que se está
+// mirando. Se usa el mismo truco que el foco de entidad: opacidad animada para el
+// HUD que se dibuja en el lienzo y dos clases en <body> para los paneles DOM (una
+// para la transición y otra para el estado oculto), así no se toca ni un elemento
+// por fotograma.
+function _actualizarAlphaHudPorZoom(now) {
+  const t = Number(now) || Date.now();
+  const dt = _hudZoomAlphaAt ? Math.min(0.25, Math.max(0, (t - _hudZoomAlphaAt) / 1000)) : 0;
+  _hudZoomAlphaAt = t;
+  // Histéresis: una rueda que deje el zoom justo en el umbral no hace parpadear.
+  if (zoom <= HUD_ZOOM_LEJOS) _hudZoomQuiereOculto = true;
+  else if (zoom >= HUD_ZOOM_CERCA) _hudZoomQuiereOculto = false;
+  const objetivo = _hudZoomQuiereOculto ? 0 : 1;
+  if (dt > 0) {
+    const paso = dt / 0.28;   // fundido de ~280 ms, a la par que los paneles DOM
+    if (_hudZoomAlpha > objetivo) _hudZoomAlpha = Math.max(objetivo, _hudZoomAlpha - paso);
+    else if (_hudZoomAlpha < objetivo) _hudZoomAlpha = Math.min(objetivo, _hudZoomAlpha + paso);
+  } else {
+    _hudZoomAlpha = objetivo;
+  }
+  try {
+    const b = document.body;
+    if (_hudZoomAlpha < 0.995 && !_hudZoomFadePuesto) {
+      b.classList.add('hud-lejos-fade'); _hudZoomFadePuesto = true;
+    }
+    if (_hudZoomAlpha <= 0.02) {
+      if (!_hudZoomClasePuesta) { b.classList.add('hud-lejos'); _hudZoomClasePuesta = true; }
+    } else if (_hudZoomClasePuesta) {
+      b.classList.remove('hud-lejos'); _hudZoomClasePuesta = false;
+    }
+    if (_hudZoomAlpha > 0.995 && _hudZoomFadePuesto) {
+      _hudZoomFadePuesto = false;
+      // La clase de la transición se retira cuando ya ha terminado el fundido.
+      setTimeout(() => { try { if (!_hudZoomFadePuesto) document.body.classList.remove('hud-lejos-fade'); } catch (e) {} }, 360);
+    }
+  } catch (e) {}
+  return _hudZoomAlpha;
 }
 
 // Lienzo temporal del tamaño del principal donde se pinta el HUD para poder
@@ -31390,7 +31445,34 @@ function setCameraFollow(on, opts = {}) {
   }
   return followPlayer;
 }
-function toggleCameraFollow() { return setCameraFollow(!followPlayer); }
+// ── T: viaje al jugador con zoom ───────────────────────────────────────────
+// Antes la `T` sólo cambiaba el modo de cámara y, si estabas lejos, tenías que
+// buscarte. Ahora, al encender el seguimiento, la cámara viaja hasta el jugador
+// y acerca el zoom: de un vistazo vuelves a verte (sin alejar si ya estabas más
+// cerca de lo que pide el viaje).
+const ZOOM_IR_A_JUGADOR = 1.5;
+function irAlJugadorConZoom() {
+  try {
+    if (_focoEntidad) { try { cerrarFocoEntidad(); } catch (e) {} }
+    zoomAnchor = null;
+    setCameraFollow(true, { silent: true });
+    const destino = Math.max(zoom, targetZoom, ZOOM_IR_A_JUGADOR);
+    targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, destino));
+    _viajeJugadorHasta = performance.now() + 1600;
+    try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
+    markCameraInput();
+    try { notify('Cámara: al jugador (T)'); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+}
+
+function toggleCameraFollow() {
+  // T (y el botón «Ir a jugador»): al ENCENDER el seguimiento la cámara viaja al
+  // jugador con zoom; al apagarlo vuelve la cámara libre de siempre.
+  if (!followPlayer) return irAlJugadorConZoom();
+  setCameraFollow(false);
+  return followPlayer;
+}
 
 function centerCameraOnPlayer() {
   const tileSize = getTileSize();
@@ -31719,10 +31801,12 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
-  // Cámara libre / de seguimiento: T (L se mantiene por compatibilidad)
+  // Ir al jugador con zoom: T (L se mantiene por compatibilidad). Enciende el
+  // seguimiento, centra la cámara y acerca el zoom. Para soltar la cámara está el
+  // botón «Ir a jugador — Seguir: ON» del panel lateral.
   if (e.key && (e.key.toLowerCase() === 't' || e.key.toLowerCase() === 'l')) {
     if (e.ctrlKey || e.metaKey || e.altKey) return; // no pisar atajos con modificador
-    toggleCameraFollow();
+    irAlJugadorConZoom();
     e.preventDefault();
     return;
   }

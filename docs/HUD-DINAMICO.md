@@ -155,3 +155,23 @@ Destinos por evento (`_focoParaEvento`):
 Además, la maduración de una parcela lleva a la primera cosecha lista, y los
 avisos de NPC (te ha visto, completó una tarea) llevan al propio personaje.
 Sin destino no hay clic: el aviso se comporta como siempre.
+
+## 6. HUD y zoom: se difumina al alejar
+
+Con el mapa muy alejado los paneles tapan justo lo que se quiere mirar, así que el
+HUD se retira solo:
+
+* **Disparo y vuelta con histéresis**: por debajo de `HUD_ZOOM_LEJOS = 0,9x` se
+  difumina; no vuelve hasta `HUD_ZOOM_CERCA = 1,05x`. Así una rueda que deje el
+  zoom justo en el umbral no hace parpadear.
+* **Paneles DOM**: dos clases en `<body>`, la misma mecánica que el foco de
+  entidad. `body.hud-lejos-fade` pone `transition: opacity 280ms` en todo el HUD y
+  `body.hud-lejos` lo deja a `opacity: 0`. La barra de zoom (`#zoom-control`) se
+  queda visible para poder volver.
+* **HUD del lienzo** (reloj, minimapa, objetivo, guía): `_actualizarAlphaHudPorZoom()`
+  anima `_hudZoomAlpha` y en `render()` se combina con el fundido del foco
+  (`_hudAlpha = min(alphaFoco, alphaZoom)`), así ambos fundidos no se pisan.
+* **Tecla `T`**: `irAlJugadorConZoom()` enciende el seguimiento, centra en el
+  personaje y acerca el zoom a 1,5x como mínimo (`ZOOM_IR_A_JUGADOR`); al volver el
+  zoom, el HUD reaparece por el mismo umbral.
+

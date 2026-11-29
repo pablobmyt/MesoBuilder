@@ -2569,6 +2569,26 @@ body.hud-idle #toolbar:focus-within {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
+   HUD DIFUMINADO AL ALEJAR EL MAPA
+   ───────────────────────────────────────────────────────────────────────────
+   Con el zoom muy alejado el HUD tapa justo lo que se quiere mirar. El motor
+   pone `body.hud-lejos-fade` mientras dura el fundido y `body.hud-lejos` cuando
+   ya está fuera (misma mecánica que el foco de entidad). La barra de zoom se
+   queda visible: alejarse con la rueda está bien, pero hay que poder volver.
+   ═══════════════════════════════════════════════════════════════════════════ */
+body.hud-lejos-fade > *:not(#app):not(#entity-focus-panel):not(#entity-focus-detail):not(#zoom-control),
+body.hud-lejos-fade #app > *:not(#main),
+body.hud-lejos-fade #main > *:not(canvas) {
+  transition: opacity 280ms ease;
+}
+body.hud-lejos > *:not(#app):not(#entity-focus-panel):not(#entity-focus-detail):not(#zoom-control),
+body.hud-lejos #app > *:not(#main),
+body.hud-lejos #main > *:not(canvas) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
    LISTA DE ACCIONES DEL PERSONAJE (panel flotante)
    Cada fila es un gesto o una acción de turno. Se abre con V o con el botón
    flotante, y como lo abre el jugador NO se oculta en el estado tranquilo.
