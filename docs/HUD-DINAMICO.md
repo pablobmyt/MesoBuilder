@@ -31,11 +31,15 @@ hudOn('salud');                   // ¿toca pintarlo ahora?
 | Guía rápida (`#game-guide`), ficha de objetivo, reloj/barras, minimapa, barra de habilidades, panel de construcción, panel de debug | se van (fundido) |
 | Barra superior y barra de herramientas | se quedan, atenuadas al 42 % |
 | Ventanita de recursos (`#res-float`) | se va; sólo vuelve **cuando cambia** un contador |
+| Panel de estadísticas (reloj + vida/hambre/sed) | oculto por defecto; sale **cuando cambia** un valor y se apaga solo a los ~4 s |
 | Avisos (`#notif`) y caja de instrucciones | siguen su propio temporizador |
 
 > El cartel **★ MESOBUILDER ★** que ocupaba el centro de la barra superior se
 > quitó (`index.html`): el nombre ya está en el menú, y en partida sólo servía
-> para tapar escena. La barra se queda con «Turno N», «Siguiente Turno ▶» y el ✕.
+> para tapar escena. La tarjeta de **turno** («Turno N» + «Siguiente Turno ▶»)
+> también se ha eliminado: el día avanza solo y al cumplir un objetivo (ver
+> `MANUAL.md` §Control de velocidad de tiempo). En partida esa esquina queda libre
+> para el panel de estadísticas, que sólo asoma cuando cambia algo.
 
 ### La ventanita de recursos sólo se enseña cuando cambia algo
 

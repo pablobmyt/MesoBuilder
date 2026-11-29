@@ -5,12 +5,13 @@ Notas de la corrección «arriba no deja hacer clic». Todo esto vive en
 `positionEditModeButton`).
 
 > El cartel **★ MESOBUILDER ★** (`#topbar h1`) se eliminó: en partida sólo
-> ocupaba el centro de la barra y el nombre ya aparece en el menú. `#topbar` se
-> queda con «Turno N», «Siguiente Turno ▶» y el ✕ de cerrar. Los contadores de
-> recursos no están ahí: `ensureResourceFloatPanel()` los mueve a la ventanita
-> `#res-float` en cuanto empieza la partida (ver `docs/HUD-DINAMICO.md`). El
-> *easter egg* de los 10 clics sigue funcionando porque engancha también al `h1`
-> del menú.
+> ocupaba el centro de la barra y el nombre ya aparece en el menú. La tarjeta de
+> **turno** («Turno N» + «Siguiente Turno ▶») también se eliminó (2026-11-27): el
+> día avanza solo y al cumplir un objetivo. Los contadores de recursos no están
+> ahí: `ensureResourceFloatPanel()` los mueve a la ventanita `#res-float` en
+> cuanto empieza la partida (ver `docs/HUD-DINAMICO.md`) y entonces `#topbar`
+> recibe la clase `sin-recursos` y se oculta. El *easter egg* de los 10 clics
+> sigue funcionando porque engancha también al `h1` del menú.
 
 ## Problema que había
 
@@ -26,29 +27,30 @@ Notas de la corrección «arriba no deja hacer clic». Todo esto vive en
 
 ### Barra de menú
 
-- `topBarVisibleTop()` devuelve el borde inferior de la tarjeta
-  (`#topbar.getBoundingClientRect().bottom`, 34 px de reserva si no existe).
-- `showTopBar()` coloca la barra en esa Y ⇒ **se abre justo debajo de la tarjeta**,
-  nunca encima. `hideTopBarNow()` la manda a `-44px` con `opacity: 0` y
-  `pointer-events: none`.
+- `showTopBar()` coloca la barra **pegada al borde superior** (`top: 0`, sin hueco)
+  y añade `body.menubar-open`. `hideTopBarNow()` la manda a `-44px` con
+  `opacity: 0` y `pointer-events: none`, y quita la clase.
+- Con `body.menubar-open`, `styles.css` baja 34 px la tarjeta superior si existe
+  (`#topbar { top: 44px }`) para que no quede debajo de «Ver»/«Ventanas», y oculta
+  el asa `☰ MENÚ` (con el menú abierto no hace falta, y si no tapaba la barra).
+  Al cerrarse, la tarjeta vuelve a su sitio y el asa reaparece. En partida de
+  colonia `#topbar` está oculta (`sin-recursos`), así que este ajuste no aplica.
 - Se revela al acercar el ratón al borde superior (`clientY <= 10`), al pasar por
   el asa `☰ MENÚ` o con `F10`; se oculta sola al bajar el ratón
   (`clientY > 120`), salvo si está fijada (📌) o hay un menú abierto.
 - Los botones (Ver/Ventanas/Partida/Dev/Ajustes y 📌/▴) y el asa ☰ tienen zona
   de clic de 40×27 px y `padding: 6px 10px` para que se pulsen a la primera.
 - Los desplegables (`.meso-menu`) siguen naciendo en `top: 34px` dentro de la
-  barra, así que ahora aparecen a `tarjeta.bottom + 34`.
+  barra, así que aparecen justo debajo de ella.
 
 ### Botón ✏️ Editar
 
 - `positionEditModeButton(btn)` lo coloca en
   `left = topbar.left + 6`, `top = topbar.bottom + 8` (76 px con la tarjeta normal)
   ⇒ **queda debajo de la tarjeta de MesoBuilder**.
-- Si la barra de menú está abierta, se aparta hacia abajo
-  (`+ alto de la barra + 2`) para no quedar tapado por «Ver»/«📷». Para saberlo se
-  miran los **estilos en línea** de la barra (`pointerEvents === 'auto' || opacity === '1'`),
-  no `getComputedStyle`: al abrir, la opacidad calculada todavía vale 0 por la
-  transición de 220 ms.
+- Con el menú abierto no hace falta apartarlo: el menú está **por encima** de la
+  tarjeta y `topbar.bottom` ya incluye el hueco de 34 px que deja `body.menubar-open`.
+  (Antes se sumaba otra vez el alto de la barra y el botón se iba 36 px de más.)
 - Se recoloca con `window.resize`, con un `ResizeObserver` sobre `#topbar`, con un
   `MutationObserver` sobre el estilo de la barra, con un intervalo de seguridad de
   500 ms y con temporizadores `[200, 800, 2500, 6000]` ms (la tarjeta cambia de alto

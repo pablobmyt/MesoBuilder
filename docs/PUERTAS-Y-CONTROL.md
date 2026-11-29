@@ -78,10 +78,24 @@ Mesopotamia; acero `#8A93A0` con estrella roja en la URSS. Los colores de debajo
   es lo que hace visible el control. `_keepPost` evita que el paseo aleatorio del
   pueblo los mande a otra parte.
 - Al acercarse por primera vez, un guardia da el **alto** (texto flotante) y se
-  gira hacia el jugador (`updateGateGuards`, cada 700 ms).
-- Al hablar con él (**E**), el guardia **registra la carga**: madera, piedra y
-  grano del inventario. La primera vez hace el registro completo; después, paso
-  franco. El diálogo sale de `gateGuardDialogueLines()`.
+  gira hacia el jugador (`updateGateGuards`, cada 300 ms).
+- Al pasar **entre los dos guardias**, el control se abre solo: el jugador se
+  queda parado (`player._gateCheckLock`) y el guardia revisa la carga. Hace una
+  comprobación por aproximación: la puerta se «rearma» cuando el jugador se
+  aleja más de 9 celdas.
+- La carga prohibida (`GATE_CONTRABAND_KEYS`) es comida y materias primas:
+  `food`, `wheat`, `cebada`, `meat`, `water`, `wood`, `madera`, `stone`,
+  `brick`, `seed`, `plank` y `stick`.
+- Si no lleva nada prohibido, el jugador pasa al cerrar el diálogo. Si lleva
+  algo, **tiene que dejárselo al perro**: `runGateDogHandoff()` coloca al perro
+  al lado, lanza el icono del objeto en arco hasta él, el perro salta y ladra
+  (`dogBark2`/`dogBark3`) y los objetos pasan al alijo del perro
+  (`dog._stash`). El perro se queda en `stay` **fuera de la muralla**.
+- La carga se recupera acercándose al perro y pulsando **E** (si tiene alijo, la
+  acción es «Recoger carga del perro»); entonces vuelve a `follow`.
+- Al hablar con el guardia a mano (**E**), el diálogo sigue saliendo de
+  `gateGuardDialogueLines()`: registra madera, piedra y grano. La primera vez
+  hace el registro completo; después, paso franco.
 - `npcType: 'gate_guard'` no está en la lista de misiones secundarias, así que no
   ofrecen encargos (a diferencia del `guard` normal).
 
@@ -91,7 +105,11 @@ Las puertas de la plantilla llevan una posición «a ojo» (`at: 9`, `at: -10`�
 esa columna/fila no es una avenida real, la calle muere contra el lienzo.
 `snapGatesToStreets()` (en `game-engine-settlement-utils.js`) desplaza cada
 puerta a la **avenida libre más cercana** (columna o fila que cruza todo el
-asentamiento) antes de construir la muralla y las garitas.
+asentamiento) antes de construir la muralla y las garitas. La distancia se mide
+en **magnitud** y luego se aplica el signo de la puerta, de modo que las puertas
+de lados opuestos quedan enfrentadas (antes la del norte caía en +12 y la del
+sur en -13 y las entradas salían cruzadas). Las torres que flanquean cada vano
+se proyectan siempre **hacia fuera**.
 
 ## 6. Cómo comprobarlo
 
@@ -124,3 +142,32 @@ Comprobaciones útiles tras generar un mapa:
 - La torre 2×2 se cruza con el camino a **dos** celdas de su centro, no a una.
 - La pasada debe correr **después** de restaurar las entidades al cargar partida;
   si corre antes, monta guarnición duplicada.
+
+## 8. Recortes de los sprites de muralla
+
+Los recortes viven en `data/entity-views.json` y se miden sobre el **bounding box
+alfa de UN solo sprite**. Si el rectángulo cruza el hueco entre dos dibujos (o
+corta el borde de uno), el motor pinta una franja del sprite vecino y el muro se
+ve «roto»: es exactamente lo que pasaba con `wall_side` y con los tramos de
+`Murallas.png`.
+
+Recortes corregidos (x, y, w, h):
+
+| Clave | Vista | Hoja | Recorte |
+|---|---|---|---|
+| `wall_segment_v` | `sup` | `Murallas.png` | 251, 1234, 82, 136 |
+| `wall_segment_v` | `iso` | `Murallas.png` | 253, 90, 113, 182 |
+| `wall_side` | `sup` | `Murallas2.png` | 223, 87, 45, 78 |
+| `wall_side` | `iso` | `Murallas2.png` | 206, 801, 70, 102 |
+| `wall_segment_h` | `sup` | `Murallas.png` | 147, 1262, 75, 108 |
+| `wall_segment_h` | `iso` | `Murallas.png` | 144, 130, 101, 136 |
+| `wall_tower` | `iso` | `Murallas.png` | 737, 365, 110, 159 |
+| `wall_tower` | `sup` | `Murallas.png` | 725, 1488, 89, 138 |
+| `mesopotamian_arch` | `sup` | `Murallas.png` | 371, 1465, 199, 167 |
+| `mesopotamian_arch` | `iso` | `Murallas.png` | 401, 331, 193, 199 |
+
+En los arcos el recorte se corta justo antes del rótulo de la hoja («PUERTA
+MONUMENTAL»), porque el texto cae dentro del alto del dibujo pero es un
+componente aparte. Para comprobar un recorte: en el editor de entidades, o con
+`tools/muralla-preview.html`, el rectángulo debe contener **todo el alfa del
+sprite y nada del vecino**.

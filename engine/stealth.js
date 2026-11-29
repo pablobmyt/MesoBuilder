@@ -219,21 +219,39 @@ export function createStealthSystem(deps) {
 
   // ── Zona ─────────────────────────────────────────────────────────────────
   // Busca un claro razonable cerca del jugador: ni dentro de una casa, ni en el
-  // agua, y con la mayoría de las celdas libres alrededor.
+  // agua, y con la mayoría de las celdas libres alrededor. Tampoco vale pegado a
+  // un asentamiento: el recinto se levanta con su propia muralla y, si cae al
+  // lado de una ciudad, se ven dos murallas paralelas y parece que la ciudad
+  // tiene un segundo recinto.
   function buscarSitio(opts) {
     const o = opts || {};
     const { cols, rows } = limite();
     const p = call(D.getPlayer) || { x: 0, y: 0 };
     const ancho = o.ancho || 26, alto = o.alto || 20;
     const minDist = o.minDist || 16, maxDist = o.maxDist || 46;
+    const MARGEN_PUEBLO = 6;
+    const pueblos = (typeof window !== 'undefined' && Array.isArray(window._VILLAGES)) ? window._VILLAGES : [];
+    const pisaPueblo = (cx, cy) => {
+      const x0 = cx - ancho / 2, x1 = cx + ancho / 2;
+      const y0 = cy - alto / 2, y1 = cy + alto / 2;
+      for (let i = 0; i < pueblos.length; i++) {
+        const v = pueblos[i];
+        if (!v || typeof v.minC !== 'number' || typeof v.minR !== 'number') continue;
+        if (x1 + MARGEN_PUEBLO < v.minC || x0 - MARGEN_PUEBLO > v.maxC) continue;
+        if (y1 + MARGEN_PUEBLO < v.minR || y0 - MARGEN_PUEBLO > v.maxR) continue;
+        return true;
+      }
+      return false;
+    };
     let mejor = null, mejorPuntos = -1e9;
-    for (let intento = 0; intento < 260; intento++) {
+    for (let intento = 0; intento < 320; intento++) {
       const ang = Math.random() * Math.PI * 2;
       const d = minDist + Math.random() * (maxDist - minDist);
       const cx = Math.round((p.x || 0) + Math.cos(ang) * d);
       const cy = Math.round((p.y || 0) + Math.sin(ang) * d);
       if (cx - ancho / 2 < 2 || cy - alto / 2 < 2) continue;
       if (cx + ancho / 2 >= cols - 2 || cy + alto / 2 >= rows - 2) continue;
+      if (pisaPueblo(cx, cy)) continue;
       let libres = 0, agua = 0, edificios = 0, total = 0;
       for (let r = cy - alto / 2; r <= cy + alto / 2; r += 2) {
         for (let c = cx - ancho / 2; c <= cx + ancho / 2; c += 2) {
@@ -246,11 +264,23 @@ export function createStealthSystem(deps) {
       if (!total) continue;
       const fracLibre = libres / total;
       if (agua / total > 0.04) continue;                 // que no haya río por medio
-      // Se premia el claro amplio y no estar pegado a un pueblo (el recinto se
-      // levanta a mano, así que pisar una manzana sería un desastre).
+      // Se premia el claro amplio; pisar edificios resta (el recinto se levanta
+      // a mano y `ponerMuro` no aplasta lo que ya hay, pero quedaría a trozos).
       const puntos = fracLibre * 10 - (edificios / total) * 6;
       if (puntos > mejorPuntos) { mejorPuntos = puntos; mejor = { cx, cy }; }
       if (puntos > 9.2) break;
+    }
+    // Plan B: anillos alrededor del jugador que tampoco pisen un pueblo.
+    for (let radio = minDist; radio <= maxDist + 24 && !mejor; radio += 5) {
+      for (let a = 0; a < 20 && !mejor; a++) {
+        const ang = (a / 20) * Math.PI * 2;
+        const cx = Math.round((p.x || 0) + Math.cos(ang) * radio);
+        const cy = Math.round((p.y || 0) + Math.sin(ang) * radio);
+        if (cx - ancho / 2 < 2 || cy - alto / 2 < 2) continue;
+        if (cx + ancho / 2 >= cols - 2 || cy + alto / 2 >= rows - 2) continue;
+        if (pisaPueblo(cx, cy)) continue;
+        mejor = { cx, cy };
+      }
     }
     if (!mejor) mejor = { cx: Math.round((p.x || 0) + 22), cy: Math.round((p.y || 0) + 8) };
     return { cx: clamp(Math.round(mejor.cx), 16, Math.max(16, cols - 17)), cy: clamp(Math.round(mejor.cy), 14, Math.max(14, rows - 15)), ancho, alto };

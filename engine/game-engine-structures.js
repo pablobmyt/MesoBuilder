@@ -41,16 +41,17 @@ const STORAGE_KEY = 'meso.structures';
 const FILE_PATH = 'data/structures.json';
 
 // ── Núcleo de la capital: la explanada del zigurat ──────────────────────────
-// El planificador reserva el centro de la capital (`coreRings: 2` en
-// settlement-utils) y ese hueco mide 29×29 celdas (-14…+14). El zigurat (12×12)
-// ocupa -6…+5, así que quedan 8 celdas libres por lado: es lo que hace que el
+// El planificador reserva el centro de la capital (`coreRings: 1` en
+// settlement-utils) y ese hueco mide 25×25 celdas (-12…+12). El zigurat (12×12)
+// ocupa -6…+5, así que quedan 6 celdas libres por lado: es lo que hace que el
 // monumento NO esté apretado contra las casas.
 //
-// La plantilla de aquí abajo usa esas 8 celdas: corona pavimentada de dos celdas
+// La plantilla de aquí abajo usa esas 6 celdas: corona pavimentada de dos celdas
 // pegada al monumento, avenidas procesionales de dos celdas hasta el borde de la
-// reserva y palmeras espaciadas en los rincones. Antes el núcleo eran 17×17 (2
-// celdas de margen), con las avenidas pegadas a la fachada del zigurat.
-const NUCLEO_CAPITAL_HALF = 14;
+// reserva y palmeras espaciadas en los rincones. OJO: si se cambia `coreRings`
+// o el tamaño de manzana en settlement-utils hay que repasar estas medidas; con
+// un núcleo mayor (42×42) la explanada quedaba perdida en un descampado.
+const NUCLEO_CAPITAL_HALF = 12;
 
 // Corona pavimentada alrededor del zigurat (2 celdas de ancho, sin tocar el arte).
 function nucleoCapitalEsplanade() {
@@ -93,10 +94,10 @@ function nucleoCapitalPalms() {
 // URSS: piezas soviéticas (bloques, control, industria).
 export const DEFAULT_STRUCTURES = {
   // Núcleo monumental de una capital: el zigurat con su explanada y su vía
-  // procesional. Está dimensionado para la reserva de 29×29 celdas que deja
-  // libre el planificador de asentamientos (settlement-utils, `coreRings: 2`),
+  // procesional. Está dimensionado para la reserva de 24×24 celdas que deja
+  // libre el planificador de asentamientos (settlement-utils, `coreRings: 1`),
   // de modo que la retícula de manzanas se construye ALREDEDOR sin pegarse al
-  // monumento: 8 celdas de explanada por lado.
+  // monumento: 6 celdas de explanada por lado.
   nucleo_capital: {
     name: 'Núcleo de la capital',
     epochs: ['*'],

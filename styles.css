@@ -2145,6 +2145,11 @@ body.theme-urw #notif {
   font-family: var(--hud-font);
   box-shadow: var(--hud-shadow, 0 14px 34px rgba(0, 0, 0, 0.45));
 }
+/* Sin recursos dentro (viven en la ventanita `#res-float`) y sin tarjeta de turno
+   (eliminada: el día avanza solo), la pastilla quedaría vacía: se oculta. */
+#topbar.sin-recursos {
+  display: none !important;
+}
 #topbar h1 {
   font-family: var(--hud-font) !important;
   font-size: 12.5px !important;
@@ -2531,7 +2536,17 @@ body.hud-idle #char-card:hover {
 #topbar,
 #toolbar,
 #top-menubar {
-  transition: opacity var(--hud-idle-out) ease, transform var(--hud-idle-out) ease;
+  transition: opacity var(--hud-idle-out) ease, transform var(--hud-idle-out) ease, top 220ms ease;
+}
+/* Menú superior abierto (pegado al borde de la pantalla): la tarjeta de turnos
+   baja para no quedar debajo de «Ver»/«Ventanas» y el asa ☰ se oculta, que para
+   abrir el menú ya está abierto. */
+body.menubar-open #topbar {
+  top: 44px;
+}
+body.menubar-open #menubar-handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 body.hud-idle #topbar,
 body.hud-idle #toolbar,

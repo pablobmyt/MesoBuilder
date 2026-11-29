@@ -125,20 +125,35 @@ siembra vegetación con las MISMAS reglas que el mapa inicial: ribera 40 %
 El zigurat estaba apretado: la reserva del núcleo era 17×17 y el monumento mide
 12×12 → 2 celdas de margen. Ahora:
 
-* `TEMPLATES.capital` usa `coreRings: 2` → reserva de **29×29** (-14…+14) y una
-  corona de manzanas más lejos (huella 45×45; antes 33×33).
+* `TEMPLATES.capital` usa `coreRings: 1` → reserva de **25×25** (-12…+12) y **dos**
+  coronas de manzanas alrededor (huella 65×65). Con `coreRings: 2` la reserva
+  medía 42×42 y la ciudad se veía como una muralla alrededor de un descampado:
+  una sola hilera de casas pegada al muro y un vacío de 42×42 en el centro.
+* Manzana de **7×7** y calle de **2** en la capital. El ancho impar deja la
+  retícula centrada en 0, así que la calle perimetral y la muralla quedan iguales
+  en los cuatro lados (con manzana par el lado oeste/norte se quedaba sin calle y
+  las fachadas hacían de «segundo muro»).
 * `blockGap: 2` en la capital: los edificios de una manzana dejan **dos** celdas
-  de callejón en vez de una (la ciudad respira; ~62 edificios frente a 96 antes).
+  de callejón. Las bandas de la manzana se calculan para LLENAR el alto útil con
+  el edificio más bajo del catálogo del distrito (2 celdas en Mesopotamia, 3 en
+  la URSS) y, si con el callejón de la plantilla sólo cabe una banda, se estrecha
+  a 1. Antes la banda era de 3 «a ojo» y en una manzana de 6 quedaba una franja
+  de 1 celda al fondo donde sólo caben pozos: salían manzanas con tres brocales
+  en fila y media manzana vacía.
 * La plantilla `nucleo_capital` llena esa explanada: **corona pavimentada** de 2
   celdas pegada al monumento, **avenidas procesionales** de 2 celdas hasta el
-  borde de la reserva, 12 palmeras en rincones y testeros y dos pozos en las
-  esquinas. Verificado en partida: dentro de las 15 celdas del centro sólo hay el
-  zigurat (144 celdas) y los 2 pozos — ningún edificio pegado al monumento.
+  borde de la reserva (dc/dr = ±12), 12 palmeras en rincones y testeros y dos
+  pozos en las esquinas. Verificado en partida: dentro de las 15 celdas del
+  centro sólo hay el zigurat (144 celdas) y los 2 pozos — ningún edificio pegado
+  al monumento.
 * El conjunto silvestre `zigurat_complejo` también se ha separado: el templo pasa
   de 11 a 13 celdas, el granero de 12 a 14 y el mercado de 11 a 13.
 
 Las puertas de la muralla siguen alineándose solas con las avenidas nuevas
-(`snapGatesToStreets`, ver `docs/PUERTAS-Y-CONTROL.md`).
+(`snapGatesToStreets`, ver `docs/PUERTAS-Y-CONTROL.md`). Se buscan por
+**magnitud** para que las de lados opuestos queden enfrentadas, y las torres de
+puerta se proyectan **hacia fuera** en los cuatro lados: antes las del sur y el
+este se metían en la ciudad y parecía que había un segundo muro dentro.
 
 ## 5. Arranque: el jugador SIEMPRE en su casa
 

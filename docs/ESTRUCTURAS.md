@@ -69,7 +69,7 @@ Los tipos de edificio en **época URSS no hay que escribirlos**: el mapa de épo
 
 | id | Época | Contenido |
 |---|---|---|
-| `nucleo_capital` | Todas | **Núcleo de una capital**: ziggurat + explanada + vía procesional + palmeras + sacerdotisa/escriba. Está dimensionado para el rectángulo reservado de 17×17 del planificador urbano, así que las manzanas se construyen justo alrededor (en URSS se traduce a complejo metalúrgico) |
+| `nucleo_capital` | Todas | **Núcleo de una capital**: ziggurat + explanada + vía procesional + palmeras + sacerdotisa/escriba. Está dimensionado para el rectángulo reservado de 25×25 del planificador urbano (`coreRings: 1`), así que las manzanas se construyen justo alrededor (en URSS se traduce a complejo metalúrgico) |
 | `zigurat_complejo` | Mesopotamia | Ziggurat + templo + puerta monumental + granero + mercado + baños + pozo + palmeras + sacerdotisa/escriba |
 | `recinto_de_templo` | Mesopotamia | Templo + arco de entrada + casas + pozo + devota |
 | `plaza_de_mercado` | Mesopotamia | Mercado + granero + pozo/fuente + cajas + mercader y campesino |

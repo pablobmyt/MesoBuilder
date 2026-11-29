@@ -147,6 +147,26 @@ Widget permanente en la esquina inferior derecha (encima del mini-mapa):
 
 Atajo de teclado: **Espacio** alterna entre pausa y velocidad actual. El botón activo se resalta en dorado. Cuando el juego está en pausa aparece un indicador parpadeante "⏸ PAUSA" en el centro superior de la pantalla; con velocidades distintas de 1× se muestra "N×".
 
+La cámara lenta frena **toda la simulación** (jugador, NPCs, animales, el perro, enemigos y el reloj del día), no sólo al jugador. Mientras mantienes pulsada la `K` (menú radial del perro) el tiempo baja a **0,15×** —estilo rueda de armas— y al soltar vuelve a la velocidad que tuvieras.
+
+### El día no se pasa a mano: no hay «Siguiente Turno»
+
+El botón **«Siguiente Turno»** y la etiqueta «Turno N» se han eliminado (2026-11-27):
+no es un juego por turnos. Ahora el día avanza de dos formas, sin pulsar nada:
+
+- **Con el reloj**: un día = 2 minutos reales (más rápido con el widget de ×2 / ×4).
+- **Al cumplir un objetivo** de la colonia: `evaluarObjetivosDeColonia()` llama a
+  `avanzarDiaPorObjetivo()`, que cierra el día ~1,2 s después (para leer el aviso)
+  y reparte la producción. Una guarda (`_diaAutoEnCurso`) impide que dos objetivos
+  cumplidos en cadena encadenen dos días seguidos.
+
+En la esquina superior derecha ya no hay tarjeta de turno: ese hueco lo usa el
+**panel de estadísticas** (reloj + vida/hambre/sed), que ahora está **oculto por
+defecto** y asoma sólo cuando cambia algún valor (~4 s, con fundido). Si la salud
+baja del 35 %, el hambre del 30 % o la sed del 30 %, se queda puesto. El estado del
+fundido vive en `window._survHudEstado` (no en variables locales: la función se
+define dentro de `render()` y se reiniciarían cada fotograma).
+
 ### Menú superior (Ver / Ventanas / Partida / Dev / Ajustes)
 
 La barra de menús está **oculta por defecto** (para no tapar la barra de estadísticas) y tiene tres formas de abrirse:
@@ -165,7 +185,7 @@ Con la barra abierta:
 | ▴ Ocultar | Cierra la barra y suelta el fijado |
 | `Esc` | Cierra los menús, suelta el fijado y oculta la barra |
 
-> Mientras la barra está **fijada** tapa la barra de estadísticas superior (Turno / Siguiente Turno). Púlsala de nuevo, `F10` o `Esc` para soltarla.
+> Mientras la barra está **fijada** tapa la franja superior de la escena. Púlsala de nuevo, `F10` o `Esc` para soltarla.
 
 ### Interacción
 
@@ -267,10 +287,10 @@ La función `spawnVillage(baseCol, baseRow, opts)` genera pueblos según `opts.v
 | Tipo | Descripción | Estructura | NPCs |
 |---|---|---|---|
 | `origin` | Aldea inicial destruida | Racimo pequeño (trazado clásico) | Elder (story), 1-2 supervivientes |
-| `village` | Pueblo común | Rejilla 13×13: plaza con pozo + 8 manzanas (viviendas al norte, huertas al sur) | Aldeanos, granjeros, pastores |
-| `trading_post` | Puesto de comercio | Rejilla 15×15 con el mercado en la plaza | Mercaderes |
-| `military_base` | Guarnición | Recinto amurallado 23×21: patio de armas central, 8 manzanas (mando, barracones, almacenes, caballerizas), una puerta al sur | Guardias |
-| `capital` | Nínagara / Novozarya | Recinto 33×33: núcleo monumental 17×17, 16 manzanas en anillo (cívico, residencial, industrial, campos), muralla con 4 puertas y torres | Sacerdotisa, Escriba, Guardias, Mercaderes |
+| `village` | Pueblo común | Rejilla 19×19: plaza con pozo + 8 manzanas (5×5 cada una, con callejones de 1 celda; viviendas alrededor y huertas en la corona del fondo) | Aldeanos, granjeros, pastores |
+| `trading_post` | Puesto de comercio | Rejilla 21×21 con el mercado en la plaza | Mercaderes |
+| `military_base` | Guarnición | Recinto amurallado 29×29: patio de armas central, 8 manzanas (mando, barracones, almacenes, caballerizas), una puerta al sur | Guardias |
+| `capital` | Nínagara / Novozarya | Recinto amurallado 65×65: núcleo monumental 25×25, dos coronas de manzanas de 7×7 (40 manzanas: cívico, residencial, industrial, huertas en las esquinas), muralla con 4 puertas enfrentadas y torres | Sacerdotisa, Escriba, Guardias, Mercaderes |
 
 Los tres últimos salen del **planificador de asentamientos** (ver §5.6).
 
@@ -329,7 +349,7 @@ Pasos del reparto (paso **8b** de `generateMap`):
 5. Guarda el conjunto en `window._STRUCTURES` (se persiste con la partida).
 
 El **núcleo cívico del capital** sale de la plantilla `nucleo_capital` (zigurat +
-explanada + vía procesional), dimensionada para el rectángulo de 17×17 que
+explanada + vía procesional), dimensionada para el rectángulo de 25×25 que
 reserva el planificador urbano. Si no cupiera, se usa el trazado clásico de
 respaldo.
 
@@ -345,19 +365,25 @@ JSON o dibujar antes de colocarlo.
 Modelo del trazado:
 
 1. **Rejilla uniforme**: celdas de manzana del mismo tamaño separadas siempre por
-   calles de 1 celda. En el centro se reserva el **núcleo** (recinto monumental,
-   patio de armas o plaza) y las manzanas forman un anillo completo alrededor,
-   por lo que no quedan brazos de terreno vacío y el viario sale conexo.
+   calles de 2 celdas (3 en la base militar) y, dentro de la manzana, un callejón
+   de 1–2 celdas entre edificios. En el centro se reserva el **núcleo** (recinto
+   monumental, patio de armas o plaza) y las manzanas forman anillos completos
+   alrededor, por lo que no quedan brazos de terreno vacío y el viario sale
+   conexo. La mitad del recinto se mide por el extremo más lejano de la retícula
+   para que la calle perimetral exista en los cuatro lados (si no, las fachadas
+   del oeste y del norte hacían de «segundo muro»).
 2. **Distritos**: cada manzana recibe un uso (cívico, residencial, industrial,
    agrícola, militar, almacenes, caballerizas, mando) y se llena por **bandas
    horizontales**: cada banda es una fila de edificios que da a la calle de
-   arriba o a la de abajo, empaquetados según su huella real. Si una pieza
-   grande no cabe en media manzana, ocupa la manzana entera y queda centrada
-   (templos, superbloques, fábricas).
+   arriba o a la de abajo, empaquetados según su huella real. El alto y el número
+   de bandas se calculan para llenar el solar con el edificio más bajo del
+   catálogo del distrito, así que no quedan franjas muertas al fondo. Si una
+   pieza grande no cabe en una banda, ocupa la manzana entera y queda centrada
+   (templos, villas, superbloques, fábricas).
 3. **Muralla** por el perímetro, con las puertas siempre sobre una avenida de la
-   rejilla (nunca sobre una manzana) y torres esquinera y flanqueando los
-   accesos. La capital soviética no lleva muralla: usa bulevares y puestos de
-   control.
+   rejilla (nunca sobre una manzana), enfrentadas de dos en dos, y torres
+   esquinera y flanqueando los accesos (siempre proyectadas hacia fuera). La
+   capital soviética no lleva muralla: usa bulevares y puestos de control.
 4. **Mobiliario** a espaciado fijo sobre las intersecciones (farolas, palmeras,
    garitas, cajas), no esparcido al azar.
 
@@ -375,9 +401,9 @@ MESO_DEBUG.auditMap()
 Ejemplo de salida del reparto durante la generación:
 
 ```
-[asentamiento] capital planificado: {"type":"capital","footprint":"33×33","buildings":51,
-  "byDistrict":{"residential":16,"industrial":20,"agricultural":8,"civic":7},
-  "density":0.256,"streetCoverage":0.25,"wallSegments":8,"towers":12,"gates":4,"props":28}
+[asentamiento] capital planificado: {"type":"capital","footprint":"65×65","buildings":134,
+  "byDistrict":{"residential":72,"industrial":40,"agricultural":8,"civic":14},
+  "density":0.184,"streetCoverage":0.328,"wallSegments":8,"towers":12,"gates":4,"props":73}
 ```
 
 ### 5.7 Pixel-art de los edificios (sprites)
