@@ -110,17 +110,17 @@ DAY_SECONDS = 120  // 1 día de juego = 2 minutos reales
 |---|---|
 | `T` (o `L`) | **Ir al jugador con zoom**: activa el seguimiento, centra la cámara en el personaje y acerca el zoom |
 | `M` | Abrir/cerrar mapa cenital (world map overlay) |
-| `Scroll ratón` | Zoom in/out (sobre el punto que hay bajo el cursor) |
+| `Scroll ratón` | Zoom in/out (siempre sobre el personaje) |
 | `Espacio` | Pausar / reanudar el tiempo de juego |
 
 El botón **Ir a jugador** del panel lateral centra y alterna el seguimiento (es
 la forma de soltar la cámara y volver a la libre); su etiqueta indica el estado:
 *Seguir: ON*.
 
-La rueda hace zoom **sobre lo que hay bajo el cursor**: ese punto del mundo no se
-mueve de sitio mientras el zoom crece o decrece, y la transición se interpola en
-unos 0,5 s. Con la cámara de seguimiento activa se queda clavado el jugador (en el
-centro). Al arrastrar o enfocar una entidad el anclaje del cursor se suelta.
+La rueda hace zoom **siempre sobre el personaje**: el mapa crece o decrece a su
+alrededor y la vista no se desplaza de lado (si la cámara estaba libre, se engancha
+al seguimiento y se acerca a él mientras dura la transición). El zoom se interpola
+en ~0,4 s y los sprites escalan de forma continua, sin saltos de tamaño.
 
 Al **alejar** el mapa por debajo de 0,9× el HUD se difumina (paneles, reloj,
 minimapa y avisos) para dejar ver la escena; vuelve solo al acercar el zoom por
