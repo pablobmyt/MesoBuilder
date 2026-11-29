@@ -110,11 +110,16 @@ DAY_SECONDS = 120  // 1 día de juego = 2 minutos reales
 |---|---|
 | `T` (o `L`) | Alternar **cámara libre** / **cámara de seguimiento del jugador** |
 | `M` | Abrir/cerrar mapa cenital (world map overlay) |
-| `Scroll ratón` | Zoom in/out |
+| `Scroll ratón` | Zoom in/out (sobre el punto que hay bajo el cursor) |
 | `Espacio` | Pausar / reanudar el tiempo de juego |
 
 El botón **Ir a jugador** del panel lateral hace lo mismo (centra y alterna el
 seguimiento) y su etiqueta indica el estado: *Seguir: ON*.
+
+La rueda hace zoom **sobre lo que hay bajo el cursor**: ese punto del mundo no se
+mueve de sitio mientras el zoom crece o decrece, y la transición se interpola en
+unos 0,5 s. Con la cámara de seguimiento activa se queda clavado el jugador (en el
+centro). Al arrastrar o enfocar una entidad el anclaje del cursor se suelta.
 
 ### Foco de entidad (clic derecho mantenido)
 

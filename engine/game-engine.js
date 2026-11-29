@@ -7189,6 +7189,12 @@ let isZooming = false, zoomStartY = 0, zoomStart = 1;
   const FOLLOW_SMOOTH = 0.16;
 let targetCam = null; // {x,y} for smooth centering
 let fitTransition = null; // { startZoom, targetZoom, startTime, duration }
+// Zoom con la rueda: punto del mundo (wx,wy) que estaba bajo el cursor (sx,sy) y
+// que debe seguir clavado ahí mientras el zoom se interpola. Se reancla en cada
+// fotograma con el zoom REAL; si se compensara la cámara en el evento `wheel`
+// usando el zoom objetivo (que aún no se ha aplicado) la vista salta de lado.
+let zoomAnchor = null;    // { sx, sy, wx, wy }
+let zoomRuedaHasta = 0;   // hasta cuándo el zoom de la rueda sigue interpolándose
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
@@ -17186,6 +17192,24 @@ function render() {
     }
   }
 
+  // Zoom con rueda: el punto del mundo que estaba bajo el cursor se queda donde
+  // está. Aquí ya está aplicado el zoom de ESTE fotograma, así que basta con
+  // desplazar la cámara la diferencia: el zoom se ve fluido y no arrastra la
+  // vista hacia un lado (era lo que pasaba al compensar en el evento `wheel`).
+  if (zoomAnchor) {
+    if (_focoEntidad || followPlayer) {
+      zoomAnchor = null;
+    } else {
+      try {
+        const pa = worldToScreen(zoomAnchor.wx, zoomAnchor.wy);
+        camX += zoomAnchor.sx - pa.x;
+        camY += zoomAnchor.sy - pa.y;
+        clampCamera();
+        if (Math.abs(zoom - targetZoom) < 0.0005) zoomAnchor = null;
+      } catch (e) { zoomAnchor = null; }
+    }
+  }
+
   // Foco de entidad: zoom y camara clavados en la entidad. Va DESPUES del zoom
   // suave y ANTES de dibujar, asi la camara se recalcula con el zoom de este
   // mismo fotograma y la entidad no se va de lado.
@@ -20318,8 +20342,12 @@ function render() {
   }
   // smooth center target
   if (targetCam) {
-    camX = lerp(camX, targetCam.x, 0.12);
-    camY = lerp(camY, targetCam.y, 0.12);
+    // El zoom de la rueda se interpola durante varios fotogramas: mientras dura,
+    // la cámara se clava en el objetivo (k = 1). Con el suavizado normal (12 %
+    // por fotograma) la cámara se quedaba atrás y el mundo se deslizaba de lado.
+    const k = (zoomAnimating && performance.now() < zoomRuedaHasta) ? 1 : 0.12;
+    camX = lerp(camX, targetCam.x, k);
+    camY = lerp(camY, targetCam.y, k);
     clampCamera();
     if (Math.hypot(camX-targetCam.x, camY-targetCam.y) < 0.5) targetCam = null;
   }
@@ -25353,6 +25381,7 @@ function iniciarFocoEntidad(ent) {
   // El gesto deja de ser un arrastre de zoom: se corta aquí para que la cámara no
   // siga al ratón mientras se enfoca.
   isZooming = false;
+  zoomAnchor = null;
   rightDown = false;
   rightMoved = false;
   try { canvas.style.cursor = ''; } catch (e) {}
@@ -30765,6 +30794,7 @@ canvas.addEventListener('mousedown', e => {
   }
   if (e.button === 1 || (e.button === 0 && panMode)) {
     markCameraInput();
+    zoomAnchor = null;   // arrastrar manda sobre el anclaje del zoom de rueda
     isPanning = true;
     panStartX = e.clientX; panStartY = e.clientY;
     camStartX = camX; camStartY = camY;
@@ -30773,6 +30803,7 @@ canvas.addEventListener('mousedown', e => {
     e.preventDefault();
   } else if (e.button === 2) {
     markCameraInput();
+    zoomAnchor = null;   // el zoom por arrastre recalcula la cámara él mismo
     isZooming = true;
     rightDown = true; rightDownX = e.clientX; rightDownY = e.clientY; rightMoved = false;
     zoomStartY = e.clientY;
@@ -31110,14 +31141,17 @@ canvas.addEventListener('wheel', (ev) => {
   const factor = delta > 0 ? 0.92 : 1.08;
   const newTarget = Math.max(0.4, Math.min(2.5, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
-  // compute an approximate camera adjustment so the cursor remains over the same world point
-  // we estimate using ratio between target and current zoom to avoid calling worldToScreen with a custom zoom
-  const ratio = newTarget / zoom;
-  camX = mx - ((mx - camX) * ratio);
-  camY = my - ((my - camY) * ratio);
+  // La cámara NO se toca aquí: el zoom se interpola en `render()` y allí se
+  // reancla el punto del mundo que hay bajo el cursor (ver `zoomAnchor`). Antes
+  // se compensaba la cámara de golpe con la razón del zoom OBJETIVO —que aún no
+  // se había aplicado— y la vista se desplazaba hacia un lado para luego volver.
+  // Si la cámara sigue al jugador no se ancla al cursor: se queda clavada en él.
+  zoomAnchor = followPlayer ? null : { sx: mx, sy: my, wx: world.x, wy: world.y };
+  zoomRuedaHasta = performance.now() + 1200;
+  if (!followPlayer) targetCam = null;
+  camVX = 0; camVY = 0;
   targetZoom = newTarget;
   markCameraInput();
-  clampCamera();
   // NOTE: cache is always at base TILE size — zoom does NOT invalidate it.
   // Removing the dirty flag here eliminates the per-tile fallback flicker during zoom animation.
   try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
