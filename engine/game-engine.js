@@ -7189,6 +7189,16 @@ let isZooming = false, zoomStartY = 0, zoomStart = 1;
   const FOLLOW_SMOOTH = 0.16;
 let targetCam = null; // {x,y} for smooth centering
 let fitTransition = null; // { startZoom, targetZoom, startTime, duration }
+// Zoom con la rueda: punto del mundo (wx,wy) bajo el cursor (sx,sy) que debe
+// quedarse clavado en esa misma posición de pantalla mientras el zoom se
+// interpola. Se reancla cada fotograma con el zoom REAL: así el zoom crece
+// exactamente sobre el cursor, sin que la vista se vaya hacia un lado.
+let zoomAnchor = null;    // { sx, sy, wx, wy }
+// Subpíxel: mientras la cámara se mueve o el zoom se interpola, el mundo se pinta
+// con posiciones y escalas fraccionarias (y suavizado), para que no "salte" de
+// píxel en píxel. En reposo se vuelve al píxel entero y al pixel-art nítido.
+let _renderSubpixel = false;
+const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
@@ -7663,17 +7673,17 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
         // fijo de la dirección se reutilizaría el bitmap del fotograma anterior.
         const bmp = getSpriteBitmap(claveArte, gw, gh, w, h, def.pixels);
         if (bmp) {
-          const dx = Math.round(x + caja * 0.5 - w * 0.5);
-          const dy = Math.round(y + caja - h);
+          const dx = _snapPx(x + caja * 0.5 - w * 0.5);
+          const dy = _snapPx(y + caja - h);
           ctx.save();
-          ctx.imageSmoothingEnabled = false;
+          ctx.imageSmoothingEnabled = _renderSubpixel;
           // Si sólo hay arte para un lado, se espeja (el original también lo hace).
           if (espejo) {
             ctx.translate(dx + w, dy);
             ctx.scale(-1, 1);
-            ctx.drawImage(bmp, 0, 0, Math.round(w), Math.round(h));
+            ctx.drawImage(bmp, 0, 0, _renderSubpixel ? w : Math.round(w), _renderSubpixel ? h : Math.round(h));
           } else {
-            ctx.drawImage(bmp, dx, dy, Math.round(w), Math.round(h));
+            ctx.drawImage(bmp, dx, dy, _renderSubpixel ? w : Math.round(w), _renderSubpixel ? h : Math.round(h));
           }
           ctx.restore();
           return;
@@ -9174,7 +9184,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
 
     // Shadow
     ctx.save();
-    try { ctx.imageSmoothingEnabled = false; } catch (e) {}
+    try { ctx.imageSmoothingEnabled = _renderSubpixel; } catch (e) {}
     if (!(options && options.noShadow)) {
       try {
         const sx = Math.round(x), sy = Math.round(y - Math.max(6, drawH * 0.06));
@@ -9243,8 +9253,8 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
             // Tamaño exacto (el bitmap está rasterizado en un tamaño redondeado):
             // así el sprite crece de forma continua al hacer zoom, sin saltos.
             const _ds = spriteBitmapSizeForDraw(bmp, spriteW, spriteH);
-            const _dx = Math.round(x - spriteW / 2);
-            const _dy = Math.round(y - spriteH + drawH * 0.08);
+            const _dx = _snapPx(x - spriteW / 2);
+            const _dy = _snapPx(y - spriteH + drawH * 0.08);
             if (Math.abs(_ds.w - bmp.width) < 0.01 && Math.abs(_ds.h - bmp.height) < 0.01) {
               ctx.drawImage(lienzo, _dx, _dy);
             } else {
@@ -9271,9 +9281,9 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
             const _kx = spriteW / _wq;
             const _ky = spriteH / _hq;
             if (Math.abs(_kx - 1) < 0.002 && Math.abs(_ky - 1) < 0.002) {
-              ctx.drawImage(lienzo, Math.round(offX) - recPre.pad, Math.round(offY) - recPre.pad);
+              ctx.drawImage(lienzo, _snapPx(offX) - recPre.pad, _snapPx(offY) - recPre.pad);
             } else {
-              ctx.drawImage(lienzo, Math.round(offX) - recPre.pad * _kx, Math.round(offY) - recPre.pad * _ky, recPre.canvas.width * _kx, recPre.canvas.height * _ky);
+              ctx.drawImage(lienzo, _snapPx(offX) - recPre.pad * _kx, _snapPx(offY) - recPre.pad * _ky, recPre.canvas.width * _kx, recPre.canvas.height * _ky);
             }
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
@@ -9290,7 +9300,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           const rec = getSwayBitmap(name, def, gw, gh, scale, bendArt);
           if (rec) {
             const lienzo = plantTint ? _lienzoConTinteSequia(rec.canvas) : rec.canvas;
-            ctx.drawImage(lienzo, Math.round(offX - rec.pad * scale), Math.round(offY), Math.round(rec.canvas.width * scale), Math.round(rec.canvas.height * scale));
+            ctx.drawImage(lienzo, _snapPx(offX - rec.pad * scale), _snapPx(offY), _renderSubpixel ? (rec.canvas.width * scale) : Math.round(rec.canvas.width * scale), _renderSubpixel ? (rec.canvas.height * scale) : Math.round(rec.canvas.height * scale));
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
               try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -17207,9 +17217,14 @@ function render() {
   // smooth wheel-based zoom target (set by wheel handler)
   if (typeof targetZoom !== 'undefined') {
     if (Math.abs(zoom - targetZoom) > 0.0001) {
-      // lerp towards targetZoom each frame for smoothness
+      // Suavizado INDEPENDIENTE DE LOS FPS. Con un factor fijo por fotograma el
+      // zoom corría más lento cuando el juego iba a 30 fps y se notaba a tirones;
+      // ahora se usa el delta de tiempo real (misma sensación a cualquier fps).
       const zspeed = (typeof zoomLerpSpeed !== 'undefined') ? zoomLerpSpeed : 0.18;
-      zoom = lerp(zoom, targetZoom, Math.min(0.95, zspeed + 0.02));
+      const paso = Math.min(0.9, zspeed + 0.02);
+      const tau = -0.0167 / Math.log(1 - paso);   // ≈ 0,075 s con el valor por defecto
+      const k = 1 - Math.exp(-Math.max(0, realDt) / Math.max(0.01, tau));
+      zoom = lerp(zoom, targetZoom, Math.min(0.95, k));
       // update slider value for visual feedback but avoid rebuilding cache every frame
       try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(zoom); } catch (e) {}
       zoomAnimating = true;
@@ -17219,6 +17234,25 @@ function render() {
         zoom = targetZoom;
         zoomAnimating = false;
       }
+    }
+  }
+
+  // Ancla del zoom: el punto del mundo que estaba bajo el cursor se queda en la
+  // misma posición de pantalla. Se recalcula con el zoom REAL de este fotograma,
+  // así el zoom crece exactamente sobre el cursor y la vista no se desplaza.
+  if (zoomAnchor) {
+    if (followPlayer || _focoEntidad) {
+      zoomAnchor = null;
+    } else {
+      try {
+        const pa = worldToScreen(zoomAnchor.wx, zoomAnchor.wy);
+        if (Number.isFinite(pa.x) && Number.isFinite(pa.y)) {
+          camX += zoomAnchor.sx - pa.x;
+          camY += zoomAnchor.sy - pa.y;
+          clampCamera();
+        }
+        if (Math.abs(zoom - targetZoom) < 0.0008) zoomAnchor = null;
+      } catch (e) { zoomAnchor = null; }
     }
   }
 
@@ -17251,6 +17285,9 @@ function render() {
   try { window._entitiesDrawn = 0; } catch (e) {}
   const isoSize = getIsoTileSize();
   const cameraBusy = isPanning || isZooming || zoomAnimating || (now - lastCameraInputAt) < 220;
+  // Durante el movimiento/zoom se pinta en subpíxel (fluido); en reposo, a píxel
+  // entero y sin suavizado (pixel-art nítido).
+  _renderSubpixel = cameraBusy || Math.abs(zoom - targetZoom) > 0.0005;
   // low-detail mode when zoomed out, or when camera is moving AND we're not close to the world
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
   const lowDetail = false; // Always max detail regardless of zoom
@@ -18268,7 +18305,9 @@ function render() {
   if (_terrainCached && !window.currentInterior) {
     const scale = zoom; // la caché está siempre a cacheZoom = 1
     const prevSmoothing = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = false;   // pixel-art: sin suavizado (más nítido y rápido)
+    // En reposo, pixel-art nítido; mientras la cámara/zoom se mueve, suavizado
+    // (con escala y posición fraccionarias el terreno dejaría de "saltar").
+    ctx.imageSmoothingEnabled = _renderSubpixel;
     // Si la caché se está construyendo por partes, antes de volcar se remata la
     // zona visible: si el jugador ha caminado hacia terreno aún sin pintar, se
     // pinta aquí mismo (una vez por celda: el registro de pintadas lo anota) y
@@ -18294,9 +18333,15 @@ function render() {
         const sy = Math.max(0, Math.floor((iy0 - destY0) / scale) - 1);
         const sw = Math.min(_mc.width - sx, Math.ceil((ix1 - ix0) / scale) + 3);
         const sh = Math.min(_mc.height - sy, Math.ceil((iy1 - iy0) / scale) + 3);
-        const dx = Math.round(destX0 + sx * scale);
-        const dy = Math.round(destY0 + sy * scale);
-        ctx.drawImage(_mc, sx, sy, sw, sh, dx, dy, Math.round(sw * scale), Math.round(sh * scale));
+        // La posición y la escala van con la MISMA precisión que el resto del
+        // mundo: si se redondeaban a píxel entero, el terreno se movía/re-escalaba
+        // a saltos de 1 px mientras los sprites lo hacían de forma continua y el
+        // zoom se veía "a golpes".
+        const dx = _snapPx(destX0 + sx * scale);
+        const dy = _snapPx(destY0 + sy * scale);
+        const dW = _renderSubpixel ? (sw * scale) : Math.round(sw * scale);
+        const dH = _renderSubpixel ? (sh * scale) : Math.round(sh * scale);
+        ctx.drawImage(_mc, sx, sy, sw, sh, dx, dy, dW, dH);
         try { window._terrainBlitRect = { sx, sy, sw, sh }; } catch (e) {}
       }
     }
@@ -25410,6 +25455,7 @@ function iniciarFocoEntidad(ent) {
   // El gesto deja de ser un arrastre de zoom: se corta aquí para que la cámara no
   // siga al ratón mientras se enfoca.
   isZooming = false;
+  zoomAnchor = null;
   rightDown = false;
   rightMoved = false;
   try { canvas.style.cursor = ''; } catch (e) {}
@@ -30032,7 +30078,7 @@ function drawFogOfWar(now) {
     // El rectángulo del mundo mide COLS celdas de ancho y ROWS de alto. Antes se
     // usaba `COLS * ts` también de ALTO (mezclaba columnas y filas): la niebla se
     // pintaba enorme y, al alejar en isométrico, tapaba toda la escena.
-    ctx.drawImage(_fogCanvas, 0, 0, COLS, ROWS, Math.round(origin.x), Math.round(origin.y), Math.round(COLS * ts), Math.round(ROWS * ts));
+    ctx.drawImage(_fogCanvas, 0, 0, COLS, ROWS, _snapPx(origin.x), _snapPx(origin.y), _renderSubpixel ? (COLS * ts) : Math.round(COLS * ts), _renderSubpixel ? (ROWS * ts) : Math.round(ROWS * ts));
     ctx.imageSmoothingEnabled = prevSmoothing;
   } catch (e) {}
 }
@@ -30862,6 +30908,7 @@ canvas.addEventListener('mousedown', e => {
   }
   if (e.button === 1 || (e.button === 0 && panMode)) {
     markCameraInput();
+    zoomAnchor = null;   // arrastrar manda sobre el anclaje del zoom
     isPanning = true;
     panStartX = e.clientX; panStartY = e.clientY;
     camStartX = camX; camStartY = camY;
@@ -30870,6 +30917,7 @@ canvas.addEventListener('mousedown', e => {
     e.preventDefault();
   } else if (e.button === 2) {
     markCameraInput();
+    zoomAnchor = null;   // el zoom por arrastre recalcula la cámara él mismo
     isZooming = true;
     rightDown = true; rightDownX = e.clientX; rightDownY = e.clientY; rightMoved = false;
     zoomStartY = e.clientY;
@@ -31203,18 +31251,20 @@ canvas.addEventListener('wheel', (ev) => {
   // adjust target zoom factor (do not apply instantly)
   const delta = ev.deltaY;
   const factor = delta > 0 ? 0.92 : 1.08;
-  const newTarget = Math.max(0.4, Math.min(2.5, targetZoom * factor));
+  const newTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
-  // compute an approximate camera adjustment so the cursor remains over the same world point
-  // we estimate using ratio between target and current zoom to avoid calling worldToScreen with a custom zoom
-  // Con la cámara FIJADA al personaje (T) no se compensa: la cámara la lleva el
-  // seguimiento y moverla aquí la haría deslizarse de lado mientras se hace zoom.
+  // El zoom se ancla EXACTAMENTE al punto del mundo que hay bajo el cursor: aquí
+  // sólo se guarda ese punto, y `render()` recoloca la cámara cada fotograma con
+  // el zoom que hay en ese momento. Compensar aquí la cámara con el zoom OBJETIVO
+  // (que aún no se ha aplicado) era lo que hacía que la vista se fuese de lado.
   if (!followPlayer) {
-    const ratio = newTarget / zoom;
-    camX = mx - ((mx - camX) * ratio);
-    camY = my - ((my - camY) * ratio);
-    clampCamera();
+    const w = screenToWorldFloat(mx, my);
+    zoomAnchor = { sx: mx, sy: my, wx: w.x, wy: w.y };
+    targetCam = null;
+  } else {
+    zoomAnchor = null;   // con la cámara fijada al personaje manda el seguimiento
   }
+  camVX = 0; camVY = 0;
   targetZoom = newTarget;
   markCameraInput();
   // NOTE: cache is always at base TILE size — zoom does NOT invalidate it.
@@ -31464,6 +31514,7 @@ const ZOOM_IR_A_JUGADOR = 1.5;
 function irAlJugadorConZoom() {
   try {
     if (_focoEntidad) { try { cerrarFocoEntidad(); } catch (e) {} }
+    zoomAnchor = null;
     setCameraFollow(true, { silent: true });
     const destino = Math.max(zoom, targetZoom, ZOOM_IR_A_JUGADOR);
     targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, destino));
