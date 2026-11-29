@@ -59,8 +59,10 @@
     <div class="quest-hud-desc" id="quest-hud-desc"></div>
   </div>
 
-  <!-- TOP BAR (recursos + turno). El cartel del título se quitó: ocupaba sitio
-       en mitad de la escena y no aportaba nada (el nombre ya está en el menú). -->
+  <!-- TOP BAR (recursos). El cartel del título se quitó: ocupaba sitio
+       en mitad de la escena y no aportaba nada (el nombre ya está en el menú).
+       La tarjeta de turno (Turno N + «Siguiente Turno») también se ha quitado:
+       el día avanza solo (reloj) y al cumplir un objetivo, sin botón que pulsar. -->
   <div id="topbar">
     <div class="res-group">
       <div class="res-item">
@@ -78,10 +80,6 @@
         <span id="label-res-pop">Población:</span>
         <span class="res-val" id="res-pop">0</span>
       </div>
-    </div>
-    <div class="topbar-turn">
-      <div id="turn-info">Turno <span id="turn-num">1</span></div>
-      <button id="btn-endturn">Siguiente Turno &#x25B6;</button>
     </div>
   </div>
 
@@ -211,7 +209,7 @@
       </div>
 
       <div class="panel-section">
-        <div class="panel-title" id="panel-title-production">Producción / Turno</div>
+        <div class="panel-title" id="panel-title-production">Producción / Día</div>
         <div style="font-size:0.65rem;color:var(--ui-dim);line-height:1.8;">
           <div>&#x1F33E; <span id="prod-wheat">+0</span> <span id="prod-label-wheat">trigo</span></div>
           <div>&#x1F9F1; <span id="prod-brick">+0</span> <span id="prod-label-brick">ladrillos</span></div>

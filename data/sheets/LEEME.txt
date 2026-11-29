@@ -17,6 +17,12 @@ un PNG del disco sin guardarlo en el proyecto (dura lo que dure la pestaña).
 
 Formatos: PNG con fondo transparente (lo transparente se ignora al recortar).
 
+IMPORTANTE AL RECORTAR: cada rectángulo debe ceñirse al contorno alfa de UN
+solo sprite. Si cruza el hueco entre dos dibujos o corta el borde de uno, el
+motor dibuja una franja del sprite vecino y la pieza se ve partida. En los
+arcos, el rótulo de la hoja («PUERTA MONUMENTAL...») es un componente aparte:
+deja el recorte justo antes del texto.
+
 
 CABALLOS (hoja de animaciones, no del editor de entidades)
 ----------------------------------------------------------

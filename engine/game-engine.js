@@ -182,6 +182,28 @@ function contarEdificiosDelJugador(tipo) {
   } catch (e) { return 0; }
 }
 
+// ── AUTO-AVANCE DEL DÍA AL CUMPLIR UN OBJETIVO ─────────────────────────────
+// El botón «Siguiente Turno» se ha eliminado: no es un juego por turnos. El día
+// avanza solo con el reloj (2 minutos reales) y, además, en cuanto se cumple un
+// objetivo de la colonia se cierra el día al momento (con un pequeño retardo
+// para que dé tiempo a leer el aviso). La guarda evita que dos objetivos en
+// cadena encadenen dos días seguidos.
+let _diaAutoEnCurso = false;
+function avanzarDiaPorObjetivo() {
+  if (_diaAutoEnCurso) return false;
+  _diaAutoEnCurso = true;
+  try {
+    setTimeout(() => {
+      try { applyDailyProduction(); } catch (e) { console.warn('avance de día por objetivo', e); }
+      _diaAutoEnCurso = false;
+    }, 1200);
+    return true;
+  } catch (e) {
+    _diaAutoEnCurso = false;
+    return false;
+  }
+}
+
 function evaluarObjetivosDeColonia(avisar) {
   if (!MODO_COLONIA) return _objetivoColonia;
   try {
@@ -209,6 +231,8 @@ function evaluarObjetivosDeColonia(avisar) {
       }
     }
     if (cumplidos > 0) { try { actualizarHudDeColonia(); } catch (e) {} }
+    // Cumplir objetivo = cerrar el día. Sin botón: la producción llega sola.
+    if (cumplidos > 0) { try { avanzarDiaPorObjetivo(); } catch (e) {} }
   } catch (e) {}
   return _objetivoColonia;
 }
@@ -2078,11 +2102,11 @@ const BUILDINGS = {
   hut:     { name:'Choza',   costBrick:1, costWheat:0, prodPop:1, prodWheat:0, prodBrick:0, color:'#D9C08A', roofColor:'#F2D16B', desc:'Choza de paja.', size:{ w:2, h:2 } },
   longhouse: { name:'Casa comunal', costBrick:10, costWheat:2, prodPop:6, prodWheat:0, prodBrick:0, color:'#C9B07A', roofColor:'#8A5F2A', desc:'Vivienda larga comunal.', size:{ w:5, h:2 } },
   stone_house: { name:'Casa de piedra', costBrick:14, costWheat:2, prodPop:6, prodWheat:0, prodBrick:0, color:'#9A9EA3', roofColor:'#6E6E6E', desc:'Construcción en piedra.', size:{ w:3, h:3 } },
-  farm:     { name:'Granja',  costBrick:1,  costWheat:3,  prodPop:0,  prodWheat:4, prodBrick:0, color:'#4A7C3F', roofColor:'#2E5028', desc:'Produce 4 trigo/turno.', size:{ w:2, h:2 } },
+  farm:     { name:'Granja',  costBrick:1,  costWheat:3,  prodPop:0,  prodWheat:4, prodBrick:0, color:'#4A7C3F', roofColor:'#2E5028', desc:'Produce 4 trigo/día.', size:{ w:2, h:2 } },
   farm_plot:{ name:'Parcela', costBrick:0, costWheat:0, prodPop:0, prodWheat:1, prodBrick:0, color:'#4A7C3F', roofColor:'#2E5028', desc:'Parcela cultivada con azada.', size:{ w:1, h:1 } },
   temple:   { name:'Templo',  costBrick:15, costWheat:5,  prodPop:5,  prodWheat:1, prodBrick:1, color:'#E8D5A3', roofColor:'#A0522D', desc:'+5 pop, +1 trigo, +1 ladrillo.', size:{ w:4, h:4 } },
   market:   { name:'Mercado', costBrick:8,  costWheat:4,  prodPop:2,  prodWheat:2, prodBrick:2, color:'#D2691E', roofColor:'#8B4513', desc:'+2 trigo, +2 ladrillos.', size:{ w:4, h:3 } },
-  granary:  { name:'Granero', costBrick:6,  costWheat:0,  prodPop:0,  prodWheat:0, prodBrick:3, color:'#B8860B', roofColor:'#8B6914', desc:'+3 ladrillos/turno.', size:{ w:3, h:3 } },
+  granary:  { name:'Granero', costBrick:6,  costWheat:0,  prodPop:0,  prodWheat:0, prodBrick:3, color:'#B8860B', roofColor:'#8B6914', desc:'+3 ladrillos/día.', size:{ w:3, h:3 } },
   ziggurat: { name:'Zigurat', costBrick:30, costWheat:10, prodPop:10, prodWheat:3, prodBrick:3, color:'#F5ECD7', roofColor:'#C8A84B', desc:'Maravilla: +10 pop, +3 todo.', size:{ w:12, h:12 } },
 };
 
@@ -2112,7 +2136,7 @@ BUILDINGS.soviet_block = { name:'Bloque residencial', costBrick:10, costWheat:3,
 BUILDINGS.soviet_superblock = { name:'Superbloque residencial', costBrick:16, costWheat:5, prodPop:10, prodWheat:0, prodBrick:0, color:'#7D838C', roofColor:'#4A5D6B', desc:'Gran bloque residencial de alta densidad.', size:{ w:5, h:5 } };
 BUILDINGS.soviet_superblock_b = { name:'Superbloque residencial B', costBrick:15, costWheat:5, prodPop:9, prodWheat:0, prodBrick:0, color:'#5E6570', roofColor:'#4A4E54', desc:'Variante de superbloque residencial de alta densidad.', size:{ w:5, h:5 } };
 BUILDINGS.party_hq = { name:'Casa del Soviet', costBrick:24, costWheat:8, prodPop:12, prodWheat:0, prodBrick:0, color:'#9A3A3F', roofColor:'#5D1F24', desc:'Centro administrativo del distrito.', size:{ w:5, h:5 } };
-BUILDINGS.collective_farm = { name:'Granja colectiva', costBrick:1, costWheat:3, prodPop:0, prodWheat:4, prodBrick:0, color:'#5E7E52', roofColor:'#415B3A', desc:'Produce 4 comida/turno.', size:{ w:3, h:2 } };
+BUILDINGS.collective_farm = { name:'Granja colectiva', costBrick:1, costWheat:3, prodPop:0, prodWheat:4, prodBrick:0, color:'#5E7E52', roofColor:'#415B3A', desc:'Produce 4 comida/día.', size:{ w:3, h:2 } };
 BUILDINGS.factory = { name:'Fábrica', costBrick:15, costWheat:5, prodPop:4, prodWheat:1, prodBrick:2, color:'#6D7078', roofColor:'#4F525A', desc:'+4 población, +1 comida, +2 suministros.', size:{ w:5, h:4 } };
 BUILDINGS.state_warehouse = { name:'Almacén estatal', costBrick:8, costWheat:4, prodPop:1, prodWheat:1, prodBrick:2, color:'#8C7A5E', roofColor:'#675540', desc:'+1 comida, +2 suministros.', size:{ w:4, h:3 } };
 BUILDINGS.steel_foundry = { name:'Complejo metalúrgico', costBrick:30, costWheat:10, prodPop:10, prodWheat:2, prodBrick:4, color:'#70747D', roofColor:'#4B4E55', desc:'Proyecto mayor: +10 población, +2 comida, +4 suministros.', size:{ w:10, h:10 } };
@@ -2370,7 +2394,7 @@ const EPOCH_UI_PROFILES = {
     buildings: {},
     texts: {
       buildPanelTitle: 'Construir',
-      productionPanelTitle: 'Producción / Turno',
+      productionPanelTitle: 'Producción / Día',
       demolishName: 'Demoler',
       demolishDesc: 'Recupera 50%',
       riverName: 'Éufrates',
@@ -2393,16 +2417,16 @@ const EPOCH_UI_PROFILES = {
     buildings: {
       house: { name: 'Bloque vecinal', desc: 'Aloja 5 habitantes.' },
       mesopotamian_villa_detailed: { name: 'Casa del Partido', desc: 'Residencia amplia para cuadros del distrito.' },
-      farm: { name: 'Granja colectiva', desc: 'Produce 4 comida/turno.' },
+      farm: { name: 'Granja colectiva', desc: 'Produce 4 comida/día.' },
       temple: { name: 'Casa del Soviet', desc: '+5 población, +1 comida, +1 suministros.' },
       market: { name: 'Cooperativa', desc: '+2 comida, +2 suministros.' },
-      granary: { name: 'Almacén estatal', desc: '+3 suministros/turno.' },
+      granary: { name: 'Almacén estatal', desc: '+3 suministros/día.' },
       ziggurat: { name: 'Palacio de planificación', desc: 'Proyecto emblemático: +10 población, +3 de todo.' },
       road: { name: 'Carretera', desc: 'Conecta edificios.' }
     },
     texts: {
       buildPanelTitle: 'Planificación',
-      productionPanelTitle: 'Producción / Turno',
+      productionPanelTitle: 'Producción / Día',
       demolishName: 'Desmantelar',
       demolishDesc: 'Recupera 50%',
       riverName: 'Corredor logístico',
@@ -2425,16 +2449,16 @@ const EPOCH_UI_PROFILES = {
     buildings: {
       house: { name: 'Casa aldeana', desc: 'Aloja 5 habitantes.' },
       mesopotamian_villa_detailed: { name: 'Manor', desc: 'Residencia amplia para la nobleza local.' },
-      farm: { name: 'Campo de cultivo', desc: 'Produce 4 grano/turno.' },
+      farm: { name: 'Campo de cultivo', desc: 'Produce 4 grano/día.' },
       temple: { name: 'Capilla', desc: '+5 población, +1 grano, +1 piedra.' },
       market: { name: 'Plaza del mercado', desc: '+2 grano, +2 piedra.' },
-      granary: { name: 'Granero real', desc: '+3 piedra/turno.' },
+      granary: { name: 'Granero real', desc: '+3 piedra/día.' },
       ziggurat: { name: 'Castillo', desc: 'Maravilla defensiva: +10 población, +3 de todo.' },
       road: { name: 'Camino real', desc: 'Conecta edificios.' }
     },
     texts: {
       buildPanelTitle: 'Construcción',
-      productionPanelTitle: 'Producción / Turno',
+      productionPanelTitle: 'Producción / Día',
       demolishName: 'Derribar',
       demolishDesc: 'Recupera 50%',
       riverName: 'Río del reino',
@@ -2644,7 +2668,7 @@ function updateStaticEpochUI() {
     setText('label-res-brick', `${brick.label}:`);
     setText('label-res-pop', `${pop.label}:`);
     setText('panel-title-build', getEpochText('buildPanelTitle', 'Construir'));
-    setText('panel-title-production', getEpochText('productionPanelTitle', 'Producción / Turno'));
+    setText('panel-title-production', getEpochText('productionPanelTitle', 'Producción / Día'));
     setText('prod-label-wheat', wheat.productionLabel || wheat.label.toLowerCase());
     setText('prod-label-brick', brick.productionLabel || brick.label.toLowerCase());
     setText('prod-label-pop', pop.productionLabel || pop.label.toLowerCase());
@@ -2859,6 +2883,9 @@ function saveAppState() {
       effectParticles: (typeof effectParticles !== 'undefined' && Array.isArray(effectParticles)) ? effectParticles.map(p => ({ ...p })) : [],
       floatingTexts: (typeof window.floatingTexts !== 'undefined' && Array.isArray(window.floatingTexts)) ? window.floatingTexts.map(t => ({ ...t })) : [],
       villages: (window._VILLAGES && Array.isArray(window._VILLAGES)) ? window._VILLAGES.map(v => ({ ...v })) : [],
+      // Centro de la zona de sigilo: al cargar se vuelve a levantar EN EL MISMO
+      // sitio (si no, cada carga añadía un recinto amurallado nuevo al mapa).
+      zonaSigilo: (() => { try { const z = stealth.zona(); return z && z.centro ? { centro: { cx: z.centro.cx, cy: z.centro.cy } } : null; } catch (e) { return null; } })(),
       structures: (() => { try { return structureSystem.listPlaced(); } catch (e) { return []; } })(),
       interiorDoors: (window.INTERIOR_DOORS && Array.isArray(window.INTERIOR_DOORS)) ? window.INTERIOR_DOORS.map(d => ({ ...d })) : [],
       storyChapter: window._storyChapter || 0,
@@ -3069,6 +3096,12 @@ function loadAppState() {
       }
       if (s.villages && Array.isArray(s.villages)) {
         try { window._VILLAGES = s.villages.map(v => ({ ...v })); } catch (e) { window._VILLAGES = window._VILLAGES || []; }
+      }
+      // Centro de la zona de sigilo: sin esto, cada carga de partida levantaba
+      // OTRO recinto amurallado (el anterior sigue en la rejilla restaurada) y el
+      // mapa acababa lleno de murallas sueltas. Ver `construirZona` en stealth.js.
+      if (s.zonaSigilo && s.zonaSigilo.centro && Number.isFinite(s.zonaSigilo.centro.cx)) {
+        window._ZONA_SIGILO = { centro: { cx: s.zonaSigilo.centro.cx, cy: s.zonaSigilo.centro.cy } };
       }
       if (s.structures && Array.isArray(s.structures)) {
         try { structureSystem.restorePlaced(s.structures); } catch (e) { console.warn('structures restore skipped', e); }
@@ -3518,9 +3551,11 @@ function openPetRadialMenu() {
   petRadialMenuMode = 'main';
   petRadialSelection = -1;
   if (petRadialTimeScaleBackup === null) {
-    petRadialTimeScaleBackup = window._timeScale || 1;
+    // Se guarda también el 0 (tiempo detenido): `0 || 1` devolvería 1 y al
+    // cerrar el menú reanudaría una partida que estaba en pausa.
+    petRadialTimeScaleBackup = (window._timeScale === undefined || window._timeScale === null) ? 1 : window._timeScale;
   }
-  window._timeScale = 0.25;
+  window._timeScale = 0.15;
 }
 
 function closePetRadialMenu() {
@@ -5031,10 +5066,47 @@ function openWallGatesForRoads(opts) {
   return report;
 }
 
+// Partidas guardadas antiguas pueden tener soldados con `_gateId` pero sin su
+// registro en `window._GATES` (se restaura el mundo, no la lista de vanos). Sin
+// esto, esos guardias no frenarían a nadie. Se reconstruye el registro a partir
+// del propio destacamento: la id acaba en «...-col-fila».
+function ensureGateRecordsFromGuards() {
+  try {
+    const reg = window._GATES || (window._GATES = []);
+    const conocidas = new Set(reg.map(g => g && g.id).filter(Boolean));
+    const grupos = new Map();
+    for (const e of (entities || [])) {
+      if (!e || !e.isGateGuard || !e._gateId || conocidas.has(e._gateId)) continue;
+      if (!grupos.has(e._gateId)) grupos.set(e._gateId, []);
+      grupos.get(e._gateId).push(e);
+    }
+    for (const [id, lista] of grupos) {
+      const m = /-(\d+)-(\d+)$/.exec(String(id));
+      if (!m) continue;
+      const c = Number(m[1]), r = Number(m[2]);
+      if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
+      // La orientación se deduce de la ronda (cruza el vano) o de las celdas.
+      let orient = 'h';
+      const ruta = lista[0] && Array.isArray(lista[0].patrolRoute) ? lista[0].patrolRoute : null;
+      if (ruta && ruta.length >= 2) {
+        const dr = Math.abs((ruta[1].r || 0) - (ruta[0].r || 0));
+        const dc = Math.abs((ruta[1].c || 0) - (ruta[0].c || 0));
+        orient = (dc > dr) ? 'v' : 'h';
+      } else if (lista.length >= 2) {
+        const fila = lista.every(g => Math.round(g.row) === Math.round(lista[0].row));
+        const columna = lista.every(g => Math.round(g.col) === Math.round(lista[0].col));
+        if (!fila && columna) orient = 'v';
+      }
+      reg.push({ id, c, r, orient, _derived: true });
+    }
+  } catch (e) {}
+}
+
 // Aviso del control de paso: la primera vez que el jugador se acerca a una
 // puerta, el guardia le da el alto (texto flotante) y se gira hacia él.
 function updateGateGuards(now) {
   try {
+    ensureGateRecordsFromGuards();
     const gates = window._GATES || [];
     if (!gates.length) return;
     // Red de seguridad: si el diálogo se cerró por otra vía, el jugador no
@@ -14216,6 +14288,9 @@ function limpiarMundoParaGenerar() {
   try { structureSystem.clearPlaced(); } catch (e) {}
   try { window._VILLAGES = []; } catch (e) {}
   try { window._GATES = []; } catch (e) {}
+  // Mundo nuevo ⇒ la zona de sigilo se levantará en un claro nuevo (si no, se
+  // reconstruiría en el centro de la partida anterior).
+  try { window._ZONA_SIGILO = null; } catch (e) {}
   try { window._savedExterior = null; } catch (e) {}
   try { window._homePrologue = null; } catch (e) {}
   try { if (window._explored && window._explored.fill) window._explored.fill(0); } catch (e) {}
@@ -14465,27 +14540,47 @@ function generateMapInner(mapType, opts) {
   try {
     const villages = window._VILLAGES || [];
     if (villages.length >= 2) {
+      // Ancla de la carretera: la PUERTA del asentamiento más cercana al destino
+      // (si tiene muralla y arcos). Antes se tendía la recta al CENTRO: cruzaba
+      // la ciudad de parte a parte y abría un boquete nuevo en la muralla allí
+      // donde tocaba, así que la capital acababa con cinco o seis puertas
+      // seguidas en la misma pared y la muralla parecía rota.
+      const archAnchor = (v, toC, toR) => {
+        const cx = Math.floor((v.minC + v.maxC) / 2);
+        const cy = Math.floor((v.minR + v.maxR) / 2);
+        let best = { c: cx, r: cy }, bestD = Infinity;
+        for (let i = 0; i < entities.length; i++) {
+          const e = entities[i];
+          if (!e || e.kind !== 'ambient') continue;
+          if (e.subtype !== 'mesopotamian_arch' && e.subtype !== 'mesopotamian_gate_v') continue;
+          const c = Math.round(e.col), r = Math.round(e.row);
+          if (c < v.minC - 2 || c > v.maxC + 2 || r < v.minR - 2 || r > v.maxR + 2) continue;
+          const d = Math.hypot(c - toC, r - toR);
+          if (d < bestD) { bestD = d; best = { c, r }; }
+        }
+        return best;
+      };
       // Connect capital to nearest villages
       const capital = villages.find(v => v.type === 'capital');
       if (capital) {
         const others = villages.filter(v => v.id !== capital.id);
         for (const other of others) {
-          const midC = Math.floor((capital.minC + capital.maxC) / 2);
-          const midR = Math.floor((capital.minR + capital.maxR) / 2);
           const oMidC = Math.floor((other.minC + other.maxC) / 2);
           const oMidR = Math.floor((other.minR + other.maxR) / 2);
-          carveRoadPath(midC, midR, oMidC, oMidR);
+          const a = archAnchor(capital, oMidC, oMidR);
+          const b = archAnchor(other, a.c, a.r);
+          carveRoadPath(a.c, a.r, b.c, b.r);
         }
       }
       // Connect remaining villages in a chain
       for (let i = 1; i < villages.length; i++) {
         const v1 = villages[i - 1];
         const v2 = villages[i];
-        const c1 = Math.floor((v1.minC + v1.maxC) / 2);
-        const r1 = Math.floor((v1.minR + v1.maxR) / 2);
         const c2 = Math.floor((v2.minC + v2.maxC) / 2);
         const r2 = Math.floor((v2.minR + v2.maxR) / 2);
-        carveRoadPath(c1, r1, c2, r2);
+        const a = archAnchor(v1, c2, r2);
+        const b = archAnchor(v2, a.c, a.r);
+        carveRoadPath(a.c, a.r, b.c, b.r);
       }
     }
   } catch (e) {}
@@ -17004,12 +17099,16 @@ function render() {
   const _ptStart = window._perfSections ? performance.now() : 0;
   const now = Date.now();
   try { window._lastRenderAt = now; window._rafPendiente = false; } catch (e) {}
-  const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+  const realDt = Math.min(0.05, (now - lastFrameTime) / 1000);
   lastFrameTime = now;
   cleanupExpiredCorpses(now);
   actualizarVision();
   // gdt = game delta-time; 0 when paused, scaled otherwise
-  const gdt = dt * (window._timeScale || 1.0); // game delta-time; 0 when paused, scaled otherwise
+  const gdt = realDt * (window._timeScale || 1.0); // game delta-time; 0 when paused, scaled otherwise
+  // A partir de aquí `dt` es el delta del JUEGO (ya escalado): la cámara lenta
+  // (menú del perro, visión de enemigos) frena también NPCs, animales y perro.
+  // `realDt` se queda para lo que debe ir a velocidad real (avisos, HUD de FPS).
+  const dt = gdt;
   // tick EventManager (schedules hybrid events) (moved to top of render loop)
   try { if (window.EventManager && typeof window.EventManager.tick === 'function') { try { window.EventManager.tick(gdt); } catch (e) {} } } catch (e) {}
   // If the game hasn't been started from the main menu, don't run the simulation loop.
@@ -17182,7 +17281,11 @@ function render() {
     } catch (e) {}
 
     // decorative mountain background (behind map)
-    try { drawMountainsBackground(ctx, W, H); } catch (e) {}
+    try {
+      // Las montañas decorativas sólo tienen sentido en isométrico, donde se ven
+      // los huecos del rombo. En ortogonal el fondo es el rectángulo del mundo.
+      if (viewMode === 'iso') drawMountainsBackground(ctx, W, H);
+    } catch (e) {}
 
   // Update player movement in free mode (continuous)
   if (!editMode && !worldMapOverlayVisible && !observatory.estaAbierto() && !isPlayerDowned(now) && !isPrologueMovementLocked() && !player._gateCheckLock) {
@@ -17612,11 +17715,52 @@ function render() {
   // Estilo: pastilla de vidrio con el reloj y tres barras finas (sin marco grueso
   // ni etiquetas «♥ Vida / ✦ Hambre / ≋ Sed» del panel antiguo): icono a la
   // izquierda, valor a la derecha y color sólo en la barra.
-
+  //
+  // VISIBILIDAD ORGÁNICA: oculto por defecto. Se enciende cuando cambia de verdad
+  // algún valor (vida, hambre, sed o infección) y se apaga solo a los ~4 s, igual
+  // que la ventanita de recursos. Si la salud está crítica se queda puesto: nadie
+  // debe perder vida sin verlo.
+  // OJO: el estado va en `window` y NO en variables locales de esta función: está
+  // definida dentro de `render()`, así que una `let` de aquí se reiniciaría en
+  // cada fotograma (el panel nunca llegaba a mostrarse).
+  function _survHudEstado() {
+    if (!window._survHudEstado) window._survHudEstado = { alpha: 0, until: 0, firma: '', init: false, lastAt: 0 };
+    return window._survHudEstado;
+  }
 
   function drawSurvivalHud(ctx, W, H) {
   try {
     if (!cinematicActive && window._hudVisible) {
+      const ahoraHud = Date.now();
+      const _st = _survHudEstado();
+      const _infAhora = (() => { try { return estadoInfeccion(); } catch (e) { return { infectado: false }; } })();
+      const firma = [
+        Math.round(char.hp || 0),
+        Math.round(char.hunger || 0),
+        Math.round(char.thirst || 0),
+        _infAhora.infectado ? 1 : 0
+      ].join('|');
+      // En la primera pasada se enciende un momento para que el jugador sepa que
+      // el panel existe; después sólo cuando cambia algo.
+      if (!_st.init) { _st.init = true; _st.firma = firma; _st.until = ahoraHud + 4000; }
+      else if (firma !== _st.firma) { _st.firma = firma; _st.until = ahoraHud + 4200; }
+      const critico = (char.hp / Math.max(1, char.maxHp)) < 0.35 ||
+        (char.hunger / Math.max(1, char.maxHunger)) < 0.3 ||
+        (char.thirst / Math.max(1, char.maxThirst)) < 0.3;
+      const quiere = ahoraHud < _st.until || critico;
+      // Fundido independiente de los fps: con la pestaña en segundo plano el
+      // navegador dibuja ~1 vez por segundo y un factor "por fotograma" dejaría
+      // el panel a media opacidad.
+      const dtHud = Math.min(0.25, Math.max(0, (ahoraHud - (_st.lastAt || ahoraHud)) / 1000));
+      _st.lastAt = ahoraHud;
+      _st.alpha += ((quiere ? 1 : 0) - _st.alpha) * Math.min(1, dtHud * (quiere ? 8 : 4));
+      // Diagnóstico (mismo estilo que `_mouseDiag`/`_perfSections`): se reutiliza
+      // el objeto de estado para no crear basura en cada fotograma.
+      _st.quiere = quiere; _st.critico = critico; _st.dt = dtHud;
+      try { window._survHudDiag = _st; } catch (e) {}
+      if (_st.alpha < 0.02) return;
+      ctx.save();
+      ctx.globalAlpha = _st.alpha;
       const pad = 14;
       const hudW = 178;
       const barH = 4;
@@ -17704,9 +17848,9 @@ function render() {
         if (w > 0.5) {
           roundRectPath(trackX, y - 3, Math.max(barH, w), barH, barH / 2);
           ctx.fillStyle = b.color;
-          ctx.globalAlpha = 0.92;
+          ctx.globalAlpha = 0.92 * _st.alpha;
           ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = _st.alpha;
         }
         // valor
         ctx.font = '700 10.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -17715,6 +17859,7 @@ function render() {
         ctx.fillText(b.valor != null ? String(b.valor) : String(Math.round(b.pct * 100)), hx + hudW - 13, y - 1);
         ctx.restore();
       });
+      ctx.restore();   // cierra el globalAlpha del fundido
     }
   } catch (e) {}
   }   // fin de drawSurvivalHud (se llama al final del fotograma)
@@ -20526,9 +20671,10 @@ function render() {
         else if (bestGrave) _interactionScanCache = { kind: 'grave', ref: bestGrave, actionText: `Leer: ${bestGrave.name}`, showPrompt: true };
         else if (bestScene) _interactionScanCache = { kind: 'map-scene', ref: bestScene, actionText: bestScene.prompt || 'Examinar', showPrompt: true };
         else if (bestNpc) _interactionScanCache = { kind: 'player', ref: bestNpc, actionText: 'Hablar', showPrompt: true };
-        else if (bestPet) {
-          const llevaCarga = !!(bestPet._stash && Object.keys(bestPet._stash).length);
-          _interactionScanCache = { kind: 'pet', ref: bestPet, actionText: llevaCarga ? 'Recoger carga del perro' : `Acariciar a ${bestPet.name || 'Kidu'}`, showPrompt: true };
+        // Al perro sólo se le ofrece recuperar la carga: acariciarlo no es una
+        // acción con aviso de tecla, se hace desde su menú (K) o con clic en él.
+        else if (bestPet && bestPet._stash && Object.keys(bestPet._stash).length) {
+          _interactionScanCache = { kind: 'pet', ref: bestPet, actionText: 'Recoger carga del perro', showPrompt: true };
         }
         else if (bestRes) _interactionScanCache = { kind: 'resource', ref: bestRes, actionText: bestRes.subtype ? ('Recoger ' + bestRes.subtype) : 'Recoger', showPrompt: true };
         else if (bestTree) _interactionScanCache = { kind: 'tree', ref: bestTree, actionText: 'Talar', showPrompt: false };
@@ -20541,7 +20687,7 @@ function render() {
   } catch (e) {}
 
   // Aviso de acción: lo pinta `pintarAvisoDeAccion` (acción + tecla, con fundido).
-  try { pintarAvisoDeAccion(dt); } catch (e) {}
+  try { pintarAvisoDeAccion(realDt); } catch (e) {}
 
   // HOVER PREVIEW (a partir de aquí: interfaz y avisos)
   _mark('deferred');
@@ -20969,11 +21115,12 @@ function render() {
     if (_hudDibujar && !worldMapOverlayVisible && window._gameStarted && !cinematicActive && hudVisibleAhora()) drawMiniMap(_hudCtx, W, H);
   } catch (e) {}
   // HUD de supervivencia: reloj + vitalidad/hambre/sed (arriba a la derecha).
-  // Va aquí, al final del fotograma, para que nada lo tape. Se enseña al recibir
-  // daño, al comer/beber o cuando alguna barra está baja.
+  // Va aquí, al final del fotograma, para que nada lo tape. Ahora está OCULTO por
+  // defecto: `drawSurvivalHud` decide cuándo verse (al cambiar un valor) y se
+  // funde solo, así que aquí no se condiciona a `hudOn('salud')` — si no, el
+  // fundido de salida se cortaría de golpe.
   try {
-    const _saludBaja = (typeof char !== 'undefined' && char) ? ((char.hp / Math.max(1, char.maxHp)) < 0.65 || (char.hunger / Math.max(1, char.maxHunger)) < 0.5 || (char.thirst / Math.max(1, char.maxThirst)) < 0.5) : false;
-    if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !editMode && window._hudVisible && (hudOn('salud') || _saludBaja)) drawSurvivalHud(_hudCtx, W, H);
+    if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !editMode && window._hudVisible) drawSurvivalHud(_hudCtx, W, H);
   } catch (e) {}
   // Story objective HUD (top-left): aparece al cambiar de objetivo y se retira.
   try { if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible && hudOn('objetivo')) drawStoryObjectiveHUD(_hudCtx, W, H); } catch (e) {}
@@ -21043,7 +21190,7 @@ function render() {
       diag.textContent = `Engine: ${s.fps} FPS | ${s.ms} ms | draw:${draw} | terreno:${cached ? 'caché' : 'vivo'} | sprites:${_spriteBitmaps.size} | ents:${ents}`;
     }
   } catch (e) {}
-  try { drawPerfHud(dt); } catch (e) {}
+  try { drawPerfHud(realDt); } catch (e) {}
   _mark('diag');
   try {
     const shots = window._shotProjectiles;
@@ -21272,7 +21419,7 @@ function spawnWave(def) {
 
 function tickEnemies(now) {
   try {
-    const dt = Math.min(0.05, (now - (tickEnemies._last || now)) / 1000);
+    const dt = Math.min(0.05, (now - (tickEnemies._last || now)) / 1000) * (window._timeScale || 1.0);
     tickEnemies._last = now;
     // move enemies toward center (or player if free-mode)
     const targetX = (player && typeof player.x === 'number') ? player.x : (COLS/2);
@@ -24569,23 +24716,17 @@ function createMenuBar() {
   let _isHoveringTopBar = false;
   let _topBarPinned = false;
 
-  // ── Dónde se abre la barra: DEBAJO de la tarjeta del título ──────────────
-  // Antes se abría en top:0 y tapaba los botones de la tarjeta (✕ cerrar,
-  // «Siguiente turno», los contadores): con la barra abierta, esos clics no
-  // llegaban. Ahora se coloca justo bajo la tarjeta (y se recoloca con ella).
-  function topBarVisibleTop() {
-    try {
-      const card = document.getElementById('topbar');
-      const r = card ? card.getBoundingClientRect() : null;
-      return (r && r.height > 0) ? Math.max(24, Math.round(r.bottom)) : 34;
-    } catch (e) { return 34; }
-  }
-
+  // ── Dónde se abre la barra: PEGADA al borde superior ─────────────────────
+  // Antes se abría justo debajo de la tarjeta de turnos y quedaba un hueco
+  // encima; ahora ocupa el borde de la pantalla. Mientras está abierta, la
+  // tarjeta de turnos baja (`body.menubar-open`) para no quedar debajo y el asa
+  // ☰ se oculta, porque el menú ya está a la vista.
   function showTopBar() {
     if (_topBarTimer) { clearTimeout(_topBarTimer); _topBarTimer = null; }
-    bar.style.top = topBarVisibleTop() + 'px';
+    bar.style.top = '0px';
     bar.style.opacity = '1';
     bar.style.pointerEvents = 'auto';
+    try { document.body.classList.add('menubar-open'); } catch (e) {}
     try { updatePinButton(); } catch (e) {}
     // El botón de edición se aparta para no quedar debajo de la barra.
     try { if (window.positionEditModeButton) window.positionEditModeButton(document.getElementById('btn-editmode')); } catch (e) {}
@@ -24595,6 +24736,7 @@ function createMenuBar() {
     bar.style.top = '-44px';
     bar.style.opacity = '0';
     bar.style.pointerEvents = 'none';
+    try { document.body.classList.remove('menubar-open'); } catch (e) {}
     try { if (window.positionEditModeButton) window.positionEditModeButton(document.getElementById('btn-editmode')); } catch (e) {}
   }
   function hideTopBarSoon(delay = 800) {
@@ -26952,20 +27094,17 @@ function positionEditModeButton(btn) {
     if (!btn) return;
     const topbar = document.getElementById('topbar');
     const r = topbar ? topbar.getBoundingClientRect() : null;
-    let top = (r && r.height > 0) ? Math.round(r.bottom + 8) : 76;
-    // Si el menú superior está abierto (se abre justo bajo la tarjeta), el botón
-    // se aparta hacia abajo para no quedar debajo de «Ver»/«📷».
-    // Se miran los estilos EN LÍNEA (no getComputedStyle): showTopBar los pone de
-    // golpe, mientras que el valor calculado todavía arrastra la transición de opacidad.
     const bar = document.getElementById('top-menubar');
-    if (bar) {
-      const st = bar.style;
-      const abierto = (st.pointerEvents === 'auto' || st.opacity === '1');
-      const cerrado = (st.pointerEvents === 'none' || st.opacity === '0');
-      if (abierto && !cerrado) top += (bar.offsetHeight || 34) + 2;
-    }
-    const left = (r && r.width > 0) ? Math.round(r.left + 6) : 12;
-    btn.style.top = Math.max(40, top) + 'px';
+    const barraAbierta = !!(bar && bar.style.pointerEvents === 'auto');
+    // `r.bottom` YA incluye el hueco del menú cuando está abierto: en ese estado
+    // la tarjeta baja por CSS (`body.menubar-open #topbar`) y el menú queda POR
+    // ENCIMA, así que no hay que sumar su alto otra vez.
+    // Sin tarjeta (colonia: los contadores viven en `#res-float`), el botón va
+    // arriba, bajo el menú si está desplegado.
+    const hayTarjeta = !!(r && r.height > 0 && r.width > 0);
+    const top = hayTarjeta ? Math.round(r.bottom + 8) : (barraAbierta ? 34 + 8 : 8);
+    const left = hayTarjeta ? Math.round(r.left + 6) : 12;
+    btn.style.top = Math.max(8, top) + 'px';
     btn.style.left = Math.max(8, left) + 'px';
   } catch (e) {}
 }
@@ -27799,6 +27938,10 @@ function ensureResourceFloatPanel() {
     }
     const grupo = document.querySelector('#topbar .res-group') || document.querySelector('.res-group');
     if (grupo && grupo.parentElement !== panel) panel.appendChild(grupo);
+    // La tarjeta `#topbar` se queda sin contenido (sus recursos viven ahora en
+    // `#res-float`) y sin tarjeta de turno: se oculta para no dejar una pastilla
+    // vacía en la esquina.
+    try { const _tb = document.getElementById('topbar'); if (_tb) _tb.classList.add('sin-recursos'); } catch (e) {}
     if (!panel._mesoDrag) {
       panel._mesoDrag = true;
       const handle = panel.querySelector('.res-float-handle');
@@ -29789,6 +29932,9 @@ function drawFogOfWar(now) {
     const origin = worldToScreen(0, 0);
     const prevSmoothing = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = true;
+    // El rectángulo del mundo mide COLS celdas de ancho y ROWS de alto. Antes se
+    // usaba `COLS * ts` también de ALTO (mezclaba columnas y filas): la niebla se
+    // pintaba enorme y, al alejar en isométrico, tapaba toda la escena.
     ctx.drawImage(_fogCanvas, 0, 0, COLS, ROWS, Math.round(origin.x), Math.round(origin.y), Math.round(COLS * ts), Math.round(ROWS * ts));
     ctx.imageSmoothingEnabled = prevSmoothing;
   } catch (e) {}
@@ -30375,7 +30521,8 @@ function iconoCanvasParaItem(item, size) {
   try {
     const cv = document.createElement('canvas');
     cv.width = size; cv.height = size;
-    drawItemIcon(cv.getContext('2d'), item, size, size);
+    const iconItem = item === 'cebada' ? 'wheat' : (item === 'madera' ? 'wood' : item);
+    drawItemIcon(cv.getContext('2d'), iconItem, size, size);
     _iconosItemParaVuelo.set(key, cv);
     return cv;
   } catch (e) {
@@ -31027,7 +31174,12 @@ document.getElementById('btn-demolish').addEventListener('click', () => {
     }
 });
 
-document.getElementById('btn-endturn').addEventListener('click', endTurn);
+// La tarjeta de turno ya no existe (el día avanza solo y al cumplir objetivo),
+// pero `endTurn()` se mantiene por compatibilidad con partidas/consola viejas.
+{
+  const _btnTurno = document.getElementById('btn-endturn');
+  if (_btnTurno) _btnTurno.addEventListener('click', endTurn);
+}
 
 function setViewMode(mode) {
   viewMode = mode;
@@ -31834,13 +31986,10 @@ document.addEventListener('keydown', e => {
         e.preventDefault();
         return;
       }
-      // Perro: si guarda la carga que le dejaste en la puerta, te la devuelve;
-      // si no, se le acaricia como siempre.
+      // Perro: recuperar la carga que le dejaste en la puerta. Acariciarlo va
+      // por su menú (K) o por el panel al hacer clic sobre él.
       if (it.kind === 'pet' && it.ref) {
-        try {
-          if (it.ref._stash && Object.keys(it.ref._stash).length) recoverDogStash(it.ref);
-          else { setPlayerPose('pet', 1800); interactWithPetDog('pet', it.ref); }
-        } catch (ee) {}
+        try { recoverDogStash(it.ref); } catch (ee) {}
         e.preventDefault();
         return;
       }
@@ -32410,8 +32559,13 @@ function postMapInit() {
   // cuando se quiera; la misión la ofrece el primer NPC con el que se habla.
   try {
     if (!stealth.zona()) {
-      stealth.construirZona({});
-      addLog('Se rumorea que el recaudador guarda su alijo en un almacén vigilado.');
+      // Si la partida trae el centro guardado, se reconstruye EN EL MISMO sitio:
+      // sus muros ya están en la rejilla restaurada y levantar otro recinto en
+      // otro claro dejaba el mapa con dos murallas (una por carga).
+      const zonaPrevia = window._ZONA_SIGILO;
+      const centro = (zonaPrevia && zonaPrevia.centro && Number.isFinite(zonaPrevia.centro.cx)) ? zonaPrevia.centro : null;
+      stealth.construirZona(centro ? { centro } : {});
+      if (!centro) addLog('Se rumorea que el recaudador guarda su alijo en un almacén vigilado.');
     }
   } catch (e) { console.warn('zona de sigilo', e); }
 

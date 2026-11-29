@@ -13,16 +13,21 @@
 // Modelo nuevo (determinista y legible)
 // -------------------------------------
 //   1. La ciudad se organiza en una RETÍCULA: un núcleo reservado en el
-//      centro, y alrededor anillos de MANZANAS separadas por CALLES de 1
-//      celda. La retícula tiene paso constante, así que las calles se cruzan
-//      siempre y el viario queda conexo por construcción.
+//      centro, y alrededor anillos de MANZANAS separadas por CALLES de 2
+//      celdas (3 en la base militar) y, dentro de la manzana, por un callejón
+//      de 1–2 celdas. La retícula tiene paso constante y la mitad del recinto
+//      se mide por su extremo más lejano, así que las calles se cruzan siempre,
+//      el viario queda conexo por construcción y la muralla tiene calle
+//      perimetral en los cuatro lados.
 //   2. Cada manzana tiene un DISTRITO (cívico / residencial / industrial /
 //      agrícola / militar) y se llena por BANDAS: una fila de edificios que da
-//      a la calle de arriba y otra que da a la de abajo. Los edificios se
-//      empaquetan de izquierda a derecha respetando su huella real, así que no
-//      hay solapes ni huecos sin sentido.
+//      a la calle de arriba y otra que da a la de abajo. El número de bandas y
+//      su alto se calculan para llenar el solar con el edificio más bajo del
+//      catálogo del distrito, y los edificios se empaquetan de izquierda a
+//      derecha respetando su huella real: ni solapes ni franjas muertas.
 //   3. Los muros recorren el perímetro y sólo se abren en las puertas, que se
-//      sitúan siempre sobre una avenida (nunca sobre una manzana).
+//      sitúan siempre sobre una avenida (nunca sobre una manzana), enfrentadas
+//      de dos en dos, con las torres de flanqueo hacia fuera.
 //   4. El mobiliario urbano (farolas, palmeras, garitas, cajas) va a espaciado
 //      fijo sobre las intersecciones, no esparcido al azar.
 //
@@ -66,7 +71,7 @@ const DISTRICTS = {
     stables: ['sheepfold', 'farm', 'hut']
   },
   urss: {
-    residential: ['soviet_block', 'soviet_block', 'soviet_block', 'soviet_superblock', 'house_small'],
+    residential: ['soviet_block', 'soviet_block', 'soviet_block', 'soviet_superblock', 'soviet_superblock'],
     civic: ['party_hq', 'state_clinic', 'soviet_block'],
     industrial: ['state_warehouse', 'factory', 'state_warehouse', 'soviet_block'],
     agricultural: ['collective_farm', 'collective_farm', 'sheepfold', 'state_warehouse'],
@@ -94,12 +99,22 @@ const DISTRICTS = {
 const TEMPLATES = {
   capital: {
     kind: 'capital',
-    block: { w: 6, h: 6 },
-    street: 3,
+    // Manzana de 7 (impar) × calle de 2: la retícula queda centrada en 0, así
+    // que las calles y la muralla son iguales en los cuatro lados. Con 7 caben
+    // una banda de 3 (casas mesopotámicas 3×3, bloques soviéticos 3×3) y otra
+    // de 2 en cada manzana.
+    block: { w: 7, h: 7 },
+    street: 2,
     setback: 0,
-    coreRings: 2,            // recinto monumental (una corona de celdas): el
-                             // zigurat (12×12) respira dentro de su explanada
-    rings: 1,                // una corona de manzanas alrededor
+    coreRings: 1,            // recinto monumental (3×3 celdas): el núcleo mide
+                             // 25×25, que es lo que ocupa el zigurat con su
+                             // explanada. Con 2 coronas el recinto medía 42×42 y
+                             // la ciudad se veía como una muralla alrededor de un
+                             // descampado, con una sola hilera de casas pegada
+                             // al muro.
+    rings: 2,                // dos coronas de manzanas: la ciudad se llena de
+                             // casas hasta la muralla en vez de dejar un anillo
+                             // suelto y un vacío central.
     perimeter: 1,
     wall: true,
     noWallEpochs: ['urss'],      // la capital soviética usa bulevares y controles de acceso
@@ -149,7 +164,7 @@ const TEMPLATES = {
     coreTemplate: null,
     gates: [],
     coreBuildings: ['well'],
-    maxBuildingsPerBlock: 2,
+    maxBuildingsPerBlock: 4,
     props: true
   },
   trading_post: {
@@ -165,7 +180,7 @@ const TEMPLATES = {
     coreTemplate: null,
     gates: [],
     coreBuildings: ['market'],
-    maxBuildingsPerBlock: 2,
+    maxBuildingsPerBlock: 4,
     props: true
   }
 };
@@ -192,10 +207,19 @@ export function createSettlementPlanner(deps) {
     const startC = (i) => i * pitchC - Math.floor(block.w / 2);
     const startR = (j) => j * pitchR - Math.floor(block.h / 2);
     const halfBlocks = coreRings + rings;            // índice máximo de celda
-    const outerC = startC(halfBlocks) + block.w - 1; // última columna de manzana
+    const outerC = startC(halfBlocks) + block.w - 1; // última columna de manzana (este)
     const outerR = startR(halfBlocks) + block.h - 1;
-    const perC = outerC + (perimeter ? 1 : 0);
-    const perR = outerR + (perimeter ? 1 : 0);
+    // La retícula no queda centrada en 0 cuando la manzana tiene ancho par (una
+    // manzana de 6 va de -3 a +2), así que la mitad del recinto se toma como el
+    // MAYOR de los dos extremos. Antes se usaba sólo el extremo este/sur y en el
+    // oeste y el norte la manzana exterior quedaba pegada a la muralla (sin
+    // calle perimetral): se veía una segunda fila de «muro» hecha de fachadas.
+    const minC = startC(-halfBlocks);
+    const minR = startR(-halfBlocks);
+    const spanC = Math.max(outerC, -minC);
+    const spanR = Math.max(outerR, -minR);
+    const perC = spanC + (perimeter ? 1 : 0);
+    const perR = spanR + (perimeter ? 1 : 0);
     const wallC = perC + (wall ? 1 : 0);
     const wallR = perR + (wall ? 1 : 0);
     const coreCells = coreRings * 2 + 1;
@@ -224,28 +248,18 @@ export function createSettlementPlanner(deps) {
       if (cfg.roles[key]) return cfg.roles[key];
     }
     if (cfg.kind === 'village' || cfg.kind === 'trading_post') {
-      return j < 0 ? 'residential' : 'agricultural';
+      // El pueblo es sobre todo casas alrededor de la plaza; sólo la corona
+      // del fondo son huertas (antes la mitad del pueblo eran parcelas).
+      return j > 0 ? 'agricultural' : 'residential';
     }
     // Capital: la fachada norte del recinto es el barrio cívico (templos,
     // villas, baños), el resto del norte es residencial, la banda central es
-    // industrial y sólo las esquinas del sur quedan como campos de cultivo.
+    // industrial y en el sur sólo las esquinas del anillo exterior quedan como
+    // huertas. Antes todo el sur era campo de cultivo DENTRO de la muralla.
     if (j < 0) return Math.abs(i) <= 1 ? 'civic' : 'residential';
-    if (j === 0) return 'industrial';
-    if (j === 1) return 'industrial';
-    return Math.abs(i) <= 1 ? 'industrial' : 'agricultural';
-  }
-
-  // Bandas horizontales de una manzana (de arriba abajo).
-  function bandsOf(h) {
-    const bandH = h >= 5 ? 3 : 2;
-    const bands = [];
-    let rem = h;
-    while (rem > 0) {
-      const b = Math.min(bandH, rem);
-      bands.push(b);
-      rem -= b;
-    }
-    return bands;
+    if (j <= 1) return 'industrial';
+    if (j === 2) return Math.abs(i) <= 1 ? 'industrial' : 'residential';
+    return Math.abs(i) >= 3 ? 'agricultural' : 'residential';
   }
 
   // ── Llenado de una manzana ──────────────────────────────────────────────
@@ -279,8 +293,49 @@ export function createSettlementPlanner(deps) {
     if (usable.w < 1 || usable.h < 1) return out;
     const sizes = pool.map(t => ({ t, s: getSize(t) }));
 
+    // Bandas: se separan también en VERTICAL con el mismo callejón que en
+    // horizontal (antes se apilaban pegadas y dos casas de bandas contiguas
+    // quedaban adosadas por el tejado). El alto se calcula para LLENAR el solar
+    // con el edificio sólido más bajo del catálogo de la manzana (2 celdas en
+    // Mesopotamia, 3 en la URSS), que es el que más veces cabe. Antes se elegía
+    // la banda «a ojo» y en una manzana de 6 quedaba una franja de 1 celda al
+    // fondo donde sólo caben pozos: salían manzanas con tres brocales en fila y
+    // media manzana vacía. Si con el callejón de la plantilla sólo cabe una
+    // banda, se estrecha a 1 para que quepan dos.
+    const solidHeights = sizes.filter(x => x.s.w > 1 && x.s.h <= usable.h).map(x => x.s.h);
+    const bandPref = solidHeights.length ? Math.min(...solidHeights) : Math.min(2, usable.h);
+    let bandGap = gap;
+    if (bandPref * 2 + bandGap > usable.h && bandPref * 2 + 1 <= usable.h) bandGap = 1;
+    const bands = [];
+    let rest = usable.h;
+    while (rest > 0) {
+      const bh = Math.min(bandPref, rest);
+      if (bands.length && bh < bandPref) {
+        // Cola demasiado baja para una banda de verdad: se funde con la anterior.
+        bands[bands.length - 1] += bh;
+        rest = 0;
+        break;
+      }
+      bands.push(bh);
+      rest -= bh;
+      if (rest <= 0) break;
+      if (rest >= bandGap + 1) rest -= bandGap;
+      else { bands[bands.length - 1] += rest; rest = 0; }
+    }
+    if (bands.length) {
+      const used = bands.reduce((a, b) => a + b, 0) + (bands.length - 1) * bandGap;
+      const extra = usable.h - used;
+      if (extra > 0 && extra < bandPref) bands[bands.length - 1] += extra;
+    }
+    const tallestBand = Math.max(...bands);
+
+    // Monumento: lo que no cabe en una banda normal (templo, villa, mercado)
+    // ocupa la manzana entera, centrado y con su margen. Antes sólo se miraba si
+    // «cabía casi exacto» y en las manzanas de 7 no entraba ningún monumento, así
+    // que la capital se quedaba sin templos ni villas.
     const monuments = sizes
-      .filter(x => x.s.w >= usable.w - 1 && x.s.h >= usable.h - 1)
+      .filter(x => x.s.w <= usable.w && x.s.h <= usable.h &&
+        ((x.s.h > tallestBand && x.s.h >= 4) || (x.s.w >= usable.w - 1 && x.s.h >= usable.h - 1)))
       .sort((a, b) => (b.s.w * b.s.h) - (a.s.w * a.s.h));
     if (monuments.length && rng() < 0.35) {
       const m = monuments[0];
@@ -313,33 +368,35 @@ export function createSettlementPlanner(deps) {
     // En manzanas no residenciales se evita repetir el mismo taller varias
     // veces en la misma manzana (si no, salían 19 alfarerías seguidas).
     const usedTypes = new Set();
-    // Las bandas se separan también en VERTICAL (misma `gap`): antes se apilaban
-    // pegadas (`r += bandH`) y dos casas de bandas contiguas quedaban adosadas
-    // por el tejado, que es lo que hacía que los pueblos pareciesen un bloque.
-    while (r < usable.r + usable.h) {
+    for (const bh of bands) {
       const remainingH = usable.r + usable.h - r;
-      const bandH = Math.min(remainingH >= 5 ? 3 : 2, remainingH);
-      if (bandH < 1) break;
+      if (remainingH <= 0) break;
+      const hBand = Math.min(bh, remainingH);
       let c = usable.c;
       let guard = 0;
-      let colocadosEnBanda = 0;
       while (c + 1 <= usable.c + usable.w && out.length < maxB && guard++ < 12) {
         const free = usable.c + usable.w - c;
-        const candidates = sizes.filter(x => x.s.h <= bandH && x.s.w <= free);
+        const candidates = sizes.filter(x => x.s.h <= hBand && x.s.w <= free);
         if (!candidates.length) break;
-        const fresh = district === 'residential' ? candidates : candidates.filter(x => !usedTypes.has(x.t));
-        const pool2 = fresh.length ? fresh : candidates;
+        // Preferir un edificio con fachada antes que un pozo o una parcela de
+        // 1 celda: si no, los huecos se rellenaban con brocales en mitad de la
+        // manzana.
+        const solid = candidates.filter(x => x.s.w > 1);
+        const base = solid.length ? solid : candidates;
+        const fresh = district === 'residential' ? base : base.filter(x => !usedTypes.has(x.t));
+        const pool2 = fresh.length ? fresh : base;
         const choice = pool2[Math.floor(rng() * pool2.length)];
         usedTypes.add(choice.t);
         out.push({
-          c, r: r + (bandH - choice.s.h),
+          c, r: r + (hBand - choice.s.h),
           w: choice.s.w, h: choice.s.h, type: choice.t, district
         });
-        colocadosEnBanda++;
         c += choice.s.w + gap;
       }
-      if (!colocadosEnBanda) break;   // ya no cabe nada más en esta manzana
-      r += bandH + gap;
+      // Si la banda era demasiado baja para el catálogo del distrito no se
+      // coloca nada, pero se sigue con las demás (antes se abortaba la manzana
+      // entera y quedaba medio solar vacío).
+      r += hBand + bandGap;
     }
     return out;
   }
@@ -468,13 +525,19 @@ export function createSettlementPlanner(deps) {
     list.forEach(g => {
       const lines = (g.side === 'N' || g.side === 'S') ? fullCols : fullRows;
       if (!lines.length) return;
-      let best = null;
+      // Se busca la avenida por MAGNITUD y luego se aplica el signo de la
+      // puerta: así las puertas de lados opuestos quedan enfrentadas. Antes se
+      // buscaba la línea más cercana con signo incluido y la del norte caía en
+      // +12 mientras la del sur caía en -13: las entradas quedaban cruzadas.
+      const sign = g.at < 0 ? -1 : 1;
+      let bestMag = null;
       let bestD = Infinity;
       lines.forEach(v => {
-        const d = Math.abs(v - g.at);
-        if (d < bestD) { bestD = d; best = v; }
+        const mag = Math.abs(v);
+        const d = Math.abs(mag - Math.abs(g.at));
+        if (d < bestD) { bestD = d; bestMag = mag; }
       });
-      if (best !== null) g.at = best;
+      if (bestMag !== null) g.at = sign * bestMag;
     });
     return list;
   }
@@ -521,14 +584,16 @@ export function createSettlementPlanner(deps) {
         });
       }
     }
-    // Torres flanqueando cada puerta, proyectadas hacia fuera
+    // Torres flanqueando cada puerta, SIEMPRE proyectadas hacia fuera. Antes las
+    // del sur y el este se metían hacia dentro y parecía que había un segundo
+    // muro dentro de la ciudad.
     gates.forEach(g => {
       if (g.side === 'N' || g.side === 'S') {
-        const r = g.side === 'N' ? -wallR - 1 : wallR - 1;
+        const r = g.side === 'N' ? -wallR - 1 : wallR;
         towers.push({ c: g.at - 2, r, w: 2, h: 2, gate: g.side });
         towers.push({ c: g.at + g.len, r, w: 2, h: 2, gate: g.side });
       } else {
-        const c = g.side === 'W' ? -wallC - 1 : wallC - 1;
+        const c = g.side === 'W' ? -wallC - 1 : wallC;
         towers.push({ c, r: g.at - 2, w: 2, h: 2, gate: g.side });
         towers.push({ c, r: g.at + g.len, w: 2, h: 2, gate: g.side });
       }
@@ -602,12 +667,15 @@ export function createSettlementPlanner(deps) {
         props.push({ subtype: soviet ? 'soviet_streetlight' : 'lamp_post', c, r: core.r + core.h, size: 1 });
       }
     }
-    // Garitas junto a las puertas (las alineadas con las avenidas)
+    // Garitas junto a las puertas (las alineadas con las avenidas). Van en la
+    // calzada de dentro, una celda por delante del vano, en los cuatro lados:
+    // antes S y E caían sobre una manzana y se descartaban, así que sólo dos
+    // puertas tenían garita.
     (geo.gates || cfg.gates || []).forEach(g => {
-      if (g.side === 'N') props.push({ subtype: 'guard_booth', c: g.at + 1, r: -geo.wallR + 1, size: 0.95 });
-      if (g.side === 'S') props.push({ subtype: 'guard_booth', c: g.at + g.len, r: geo.wallR - 1, size: 0.95 });
-      if (g.side === 'W') props.push({ subtype: 'guard_booth', c: -geo.wallC + 1, r: g.at - 1, size: 0.95 });
-      if (g.side === 'E') props.push({ subtype: 'guard_booth', c: geo.wallC - 1, r: g.at + g.len, size: 0.95 });
+      if (g.side === 'N') props.push({ subtype: 'guard_booth', c: g.at, r: -geo.wallR + 1, size: 0.95 });
+      if (g.side === 'S') props.push({ subtype: 'guard_booth', c: g.at, r: geo.wallR - 1, size: 0.95 });
+      if (g.side === 'W') props.push({ subtype: 'guard_booth', c: -geo.wallC + 1, r: g.at, size: 0.95 });
+      if (g.side === 'E') props.push({ subtype: 'guard_booth', c: geo.wallC - 1, r: g.at, size: 0.95 });
     });
     // Cajas de suministros en las manzanas industriales o de almacén
     blocks.forEach(b => {
@@ -616,7 +684,19 @@ export function createSettlementPlanner(deps) {
       if (rng() < 0.5) return;
       props.push({ subtype: 'crate_stack', c: b.c + Math.floor(b.w / 2), r: b.r + Math.floor(b.h / 2), size: 0.95 });
     });
-    return props;
+    // Dos props en la misma celda se dibujaban uno encima de otro (una farola
+    // dentro de la garita de la puerta). Se queda el último añadido, que es el
+    // específico del sitio (garita, cajas).
+    const seen = new Set();
+    const unique = [];
+    for (let i = props.length - 1; i >= 0; i--) {
+      const p = props[i];
+      const k = p.r * 10000 + p.c;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      unique.push(p);
+    }
+    return unique.reverse();
   }
 
   /**
