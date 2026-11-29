@@ -7192,6 +7192,7 @@ let fitTransition = null; // { startZoom, targetZoom, startTime, duration }
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
+let _viajeJugadorHasta = 0;  // hasta cuándo la cámara viaja al jugador (tecla T)
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
 const HUD_ZOOM_LEJOS = 0.9;
@@ -8830,11 +8831,10 @@ let _spriteBitmapBytes = 0;
 // llenar la caché. Cuando se llenaba, getSpriteBitmap devolvía null y TODOS los
 // edificios volvían a dibujarse píxel a píxel: medido, un asentamiento pasaba de
 // 15 ms a 97 ms por fotograma (edificios 1,1 → 33 ms). Ahora el tamaño se
-// cuantiza (para que dos peticiones casi iguales compartan bitmap) y la caché se
-// vacía al cambiar el zoom y desaloja lo más viejo si se pasa.
+// cuantiza (para que dos peticiones casi iguales compartan bitmap) y la caché
+// desaloja lo más viejo cuando se pasa.
 const SPRITE_BITMAP_MAX_BYTES = 12 * 1024 * 1024;
 const SPRITE_BITMAP_MAX_ENTRIES = 400;
-let _spriteBitmapZoom = null;
 
 // Mismo tamaño visual con menos variantes: pasos de 1 px en los sprites
 // pequeños, 2 px hasta 40 y 4 px a partir de ahí. La diferencia con el tamaño
@@ -8845,6 +8845,18 @@ function snapSpriteSize(v) {
   if (n <= 12) return n;
   if (n <= 40) return Math.round(n / 2) * 2;
   return Math.round(n / 4) * 4;
+}
+
+// Tamaño EXACTO al que hay que pintar un bitmap cacheado. La caché rasteriza los
+// sprites en tamaños redondeados (snapSpriteSize) para no llenarse de variantes,
+// pero si se pintan a su tamaño natural el sprite cambia de tamaño a saltos de 2-4
+// px mientras se interpola el zoom: la escena entera "va a golpes". Escalando el
+// bitmap por la diferencia, el tamaño crece de forma continua y, con
+// `imageSmoothingEnabled = false`, el pixel art sigue nítido.
+function spriteBitmapSizeForDraw(bmp, tw, th) {
+  const ws = Math.max(1, snapSpriteSize(tw));
+  const hs = Math.max(1, snapSpriteSize(th));
+  return { w: bmp.width * (tw / ws), h: bmp.height * (th / hs) };
 }
 
 function evictSpriteBitmaps() {
@@ -9089,16 +9101,11 @@ try { window.prewarmSpriteSources = prewarmSpriteSources; } catch (e) {}
 // solar en cuanto el zoom no era un múltiplo exacto.
 function getSpriteBitmap(name, gw, gh, tw, th, pixels) {
   try {
-    // El zoom cambia el tamaño final de TODOS los sprites: la caché del zoom
-    // anterior no sirve para nada, así que se tira entera. Con tolerancia (3 %),
-    // porque el zoom se interpola: si se vaciara en cada fotograma de una
-    // transición de zoom no se cachearía nada.
-    const z = Number.isFinite(zoom) ? zoom : 0;
-    if (_spriteBitmapZoom === null || Math.abs(z - _spriteBitmapZoom) > Math.max(0.02, _spriteBitmapZoom * 0.03)) {
-      _spriteBitmaps.clear();
-      _spriteBitmapBytes = 0;
-      _spriteBitmapZoom = z;
-    }
+    // El zoom cambia el tamaño final de los sprites, pero NO se vacía la caché al
+    // cambiar de nivel: con el tamaño redondeado (snapSpriteSize) cada sprite sólo
+    // tiene unas pocas variantes y el desalojo por entradas/bytes ya tira las
+    // viejas. Vaciar todo en cada 3 % de zoom re-rasterizaba la escena entera a
+    // mitad de la animación y se notaban tirones justo al hacer zoom.
     const w = Math.max(1, snapSpriteSize(tw)), h = Math.max(1, snapSpriteSize(th));
     // OJO: Math.max(1, NaN) es NaN, y un tamaño NaN envenenaría el contador de
     // bytes de la caché (se queda en NaN y el tope de memoria deja de funcionar).
@@ -9233,7 +9240,16 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
             // arte sobresale (cara lateral o zócalo), ese sobrante se dibuja igual
             // y el edificio sigue centrado en su casilla.
             const lienzo = plantTint ? _lienzoConTinteSequia(bmp) : bmp;
-            ctx.drawImage(lienzo, Math.round(x - spriteW / 2), Math.round(y - spriteH + drawH * 0.08));
+            // Tamaño exacto (el bitmap está rasterizado en un tamaño redondeado):
+            // así el sprite crece de forma continua al hacer zoom, sin saltos.
+            const _ds = spriteBitmapSizeForDraw(bmp, spriteW, spriteH);
+            const _dx = Math.round(x - spriteW / 2);
+            const _dy = Math.round(y - spriteH + drawH * 0.08);
+            if (Math.abs(_ds.w - bmp.width) < 0.01 && Math.abs(_ds.h - bmp.height) < 0.01) {
+              ctx.drawImage(lienzo, _dx, _dy);
+            } else {
+              ctx.drawImage(lienzo, _dx, _dy, _ds.w, _ds.h);
+            }
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
               try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -9248,7 +9264,17 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           const recPre = getSwayBitmapFinal(name, def, gw, gh, spriteW, spriteH, swayPx);
           if (recPre) {
             const lienzo = plantTint ? _lienzoConTinteSequia(recPre.canvas) : recPre.canvas;
-            ctx.drawImage(lienzo, Math.round(offX) - recPre.pad, Math.round(offY) - recPre.pad);
+            // La caché de balanceo cuantiza el lienzo a pasos de 8 px; se pinta al
+            // tamaño exacto para que el zoom no haga saltar árboles y matas.
+            const _wq = Math.max(1, recPre.canvas.width - recPre.pad * 2);
+            const _hq = Math.max(1, recPre.canvas.height - recPre.pad * 2);
+            const _kx = spriteW / _wq;
+            const _ky = spriteH / _hq;
+            if (Math.abs(_kx - 1) < 0.002 && Math.abs(_ky - 1) < 0.002) {
+              ctx.drawImage(lienzo, Math.round(offX) - recPre.pad, Math.round(offY) - recPre.pad);
+            } else {
+              ctx.drawImage(lienzo, Math.round(offX) - recPre.pad * _kx, Math.round(offY) - recPre.pad * _ky, recPre.canvas.width * _kx, recPre.canvas.height * _ky);
+            }
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
               try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -20338,9 +20364,19 @@ function render() {
   }
   // smooth center target
   if (targetCam) {
-    camX = lerp(camX, targetCam.x, 0.12);
-    camY = lerp(camY, targetCam.y, 0.12);
-    clampCamera();
+    // Con la cámara FIJADA al personaje (T) y el zoom interpolándose, la cámara se
+    // clava en el objetivo: con el lerp del 12 % se quedaba atrás y el personaje se
+    // deslizaba de lado mientras se hacía zoom. El viaje de la T usa un paso rápido
+    // pero sin teletransporte.
+    const _viajando = performance.now() < _viajeJugadorHasta;
+    const k = _viajando ? 0.22 : ((followPlayer && zoomAnimating) ? 1 : 0.12);
+    camX = lerp(camX, targetCam.x, k);
+    camY = lerp(camY, targetCam.y, k);
+    // Con la cámara FIJADA al personaje no se recorta contra el borde del mapa: si
+    // el personaje está cerca del límite, el recorte lo dejaba descentrado y al
+    // hacer zoom parecía que se iba de lado. En cámara libre se recorta igual que
+    // siempre.
+    if (!followPlayer) clampCamera();
     if (Math.hypot(camX-targetCam.x, camY-targetCam.y) < 0.5) targetCam = null;
   }
 
@@ -31171,12 +31207,16 @@ canvas.addEventListener('wheel', (ev) => {
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
   // compute an approximate camera adjustment so the cursor remains over the same world point
   // we estimate using ratio between target and current zoom to avoid calling worldToScreen with a custom zoom
-  const ratio = newTarget / zoom;
-  camX = mx - ((mx - camX) * ratio);
-  camY = my - ((my - camY) * ratio);
+  // Con la cámara FIJADA al personaje (T) no se compensa: la cámara la lleva el
+  // seguimiento y moverla aquí la haría deslizarse de lado mientras se hace zoom.
+  if (!followPlayer) {
+    const ratio = newTarget / zoom;
+    camX = mx - ((mx - camX) * ratio);
+    camY = my - ((my - camY) * ratio);
+    clampCamera();
+  }
   targetZoom = newTarget;
   markCameraInput();
-  clampCamera();
   // NOTE: cache is always at base TILE size — zoom does NOT invalidate it.
   // Removing the dirty flag here eliminates the per-tile fallback flicker during zoom animation.
   try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
@@ -31341,9 +31381,9 @@ function setEditMode(enabled) {
   if (!editMode) {
     selectedTool = null;
     document.querySelectorAll('.build-btn, #btn-demolish').forEach(b => b.classList.remove('selected'));
-    // In free mode the camera automatically follows the player
-    followPlayer = true;
-    notify('Modo libre: cámara sigue al jugador');
+    // La cámara NO se engancha sola al jugador: por defecto es libre y el zoom
+    // sigue al cursor. Para fijarla en el personaje se pulsa T (o el botón
+    // «Ir a jugador»).
     // Zoom in to show terrain detail (if currently zoomed out)
     if (zoom < 1.0) {
       targetZoom = 1.2;
@@ -31427,6 +31467,7 @@ function irAlJugadorConZoom() {
     setCameraFollow(true, { silent: true });
     const destino = Math.max(zoom, targetZoom, ZOOM_IR_A_JUGADOR);
     targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, destino));
+    _viajeJugadorHasta = performance.now() + 1600;
     try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
     markCameraInput();
     try { notify('Cámara: al jugador (T)'); } catch (e) {}
@@ -31769,12 +31810,12 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
-  // Ir al jugador con zoom: T (L se mantiene por compatibilidad). Enciende el
-  // seguimiento, centra la cámara y acerca el zoom. Para soltar la cámara está el
-  // botón «Ir a jugador — Seguir: ON» del panel lateral.
+  // Fijar / liberar la cámara en el personaje: T (L se mantiene por
+  // compatibilidad). Al fijarla, la cámara viaja al jugador y acerca el zoom; al
+  // soltarla vuelve la cámara libre y el zoom sigue al cursor.
   if (e.key && (e.key.toLowerCase() === 't' || e.key.toLowerCase() === 'l')) {
     if (e.ctrlKey || e.metaKey || e.altKey) return; // no pisar atajos con modificador
-    irAlJugadorConZoom();
+    toggleCameraFollow();
     e.preventDefault();
     return;
   }
