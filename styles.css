@@ -2726,3 +2726,21 @@ button svg, .action-bar-icon svg, .pm-box button svg { vertical-align: -2px; fle
 #btn-actions-open svg, #btn-editmode svg { vertical-align: -2px; margin-right: 5px; }
 #action-list-panel .pa-ico svg { vertical-align: -3px; }
 #meso-debug-panel .mdp-title svg, #meso-debug-panel .mdp-btn svg { vertical-align: -2px; margin-right: 5px; }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   AVISOS CLICABLES — cuando el aviso tiene un destino, se puede pulsar para
+   llevar la cámara al lugar del suceso (sequía, festival, cosecha...).
+   ═══════════════════════════════════════════════════════════════════════════ */
+#notif.notif-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  border-color: #D8B24A;
+}
+#notif.notif-clickable::after {
+  content: ' ➤';
+  color: #FFD27A;
+}
+#notif.notif-clickable:hover {
+  background: rgba(46, 34, 8, 0.98);
+  box-shadow: 0 0 0 1px rgba(255, 210, 122, 0.35);
+}

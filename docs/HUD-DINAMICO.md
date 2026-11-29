@@ -122,3 +122,32 @@ window.MESO_DEBUG.testDraw.perf.frame(60);
 window.MESO_DEBUG.testDraw.perf.sections();
 window._perfSections = false;
 ```
+
+## 5. Avisos con destino: clic para ir al suceso
+
+Todos los avisos de evento llevan ahora un **destino** (`{ col, row, label }`) y se
+pueden pulsar:
+
+* **Toast de la esquina** (`#meso-notif-stack`, `window.showGameNotification`):
+  se apilan arriba a la derecha, se pausan al pasar el ratón y, si llevan
+  `focus`, muestran «Clic para ver …». Al pulsarlos llaman a
+  `window.focusWorldTarget(focus)`, que cierra cualquier foco de entidad, centra
+  la cámara (`centerCameraOnWorld`), acerca el zoom si estaba muy lejos y deja un
+  **anillo dorado** (`window._focusPing`) señalando el punto.
+* **Aviso del HUD** (`notify(msg, { focus })`): `#notif` recibe la clase
+  `notif-clickable`, cambia el cursor y alarga su estancia a 4,2 s para que dé
+  tiempo a pulsarlo. El clic lleva la cámara al destino.
+* **Historial de eventos** (`#event-history`): cada entrada guarda su `focus` y
+  también es clicable.
+
+Destinos por evento (`_focoParaEvento`):
+
+| Evento | A dónde lleva |
+| --- | --- |
+| `drought`, `locusts` | la primera parcela sembrada (o la granja más cercana) |
+| `raiders` | el granero/mercado/almacén más cercano |
+| `festival` | el centro de la fiesta en la aldea |
+
+Además, la maduración de una parcela lleva a la primera cosecha lista, y los
+avisos de NPC (te ha visto, completó una tarea) llevan al propio personaje.
+Sin destino no hay clic: el aviso se comporta como siempre.

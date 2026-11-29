@@ -2682,35 +2682,121 @@
 </script>
 <!-- Notification helpers -->
 <style>
-  /* Warm notification bubble */
-  .meso-notif {
-    position:fixed; right:18px; top:18px; z-index:100010; max-width:360px; background:linear-gradient(180deg,#1a1710,#221b12); color:#FFDFAF; border-radius:10px; padding:12px 14px; box-shadow:0 8px 30px rgba(0,0,0,0.6); border:1px solid rgba(255,215,122,0.08); font-family: sans-serif; font-size:13px;
+  /* Pila de avisos: se apilan arriba a la derecha y no se pisan entre ellos. */
+  #meso-notif-stack {
+    position:fixed; right:18px; top:18px; z-index:100010;
+    display:flex; flex-direction:column; gap:10px;
+    width:min(380px, calc(100vw - 36px));
+    pointer-events:none;
   }
-  .meso-notif .title { font-weight:700; color:#FFD27A; margin-bottom:6px }
-  .meso-notif .desc { color:#E8DCC2; font-size:12px; line-height:1.3 }
+  .meso-notif {
+    pointer-events:auto; position:relative;
+    background:linear-gradient(180deg,#1a1710,#221b12); color:#FFDFAF;
+    border-radius:10px; padding:12px 14px 11px;
+    box-shadow:0 8px 30px rgba(0,0,0,0.6); border:1px solid rgba(255,215,122,0.18);
+    font-family: sans-serif; font-size:13px;
+    opacity:0; transform:translateX(26px);
+    transition:opacity .22s ease, transform .22s ease, background .15s ease, border-color .15s ease;
+  }
+  .meso-notif.show { opacity:1; transform:none; }
+  .meso-notif.clickable { cursor:pointer; }
+  .meso-notif.clickable:hover {
+    background:linear-gradient(180deg,#241f14,#2c2417);
+    border-color:rgba(255,210,120,0.55);
+  }
+  .meso-notif .title { font-weight:700; color:#FFD27A; margin-bottom:5px }
+  .meso-notif .desc { color:#E8DCC2; font-size:12px; line-height:1.35 }
+  .meso-notif .hint {
+    margin-top:8px; font-size:11px; color:#FFD27A;
+    display:flex; align-items:center; gap:6px; opacity:.92;
+  }
+  .meso-notif .hint .pin {
+    width:7px; height:7px; border-radius:50%; background:#FFD27A;
+    box-shadow:0 0 0 0 rgba(255,210,122,0.8);
+    animation:mesoPin 1.8s infinite;
+  }
+  @keyframes mesoPin {
+    0% { box-shadow:0 0 0 0 rgba(255,210,122,0.7); }
+    70% { box-shadow:0 0 0 7px rgba(255,210,122,0); }
+    100% { box-shadow:0 0 0 0 rgba(255,210,122,0); }
+  }
 </style>
 <script>
-  // show a brief in-game notification
-  window.showGameNotification = function(title, desc, timeout = 6000) {
+  // Aviso del juego. `opts` puede ser un número (duración) o un objeto:
+  //   { timeout, focus: { col, row, label } }
+  // Con `focus`, el aviso es CLICABLE y lleva la cámara al lugar del suceso.
+  window.showGameNotification = function(title, desc, opts) {
     try {
-      const el = document.createElement('div'); el.className = 'meso-notif';
-      el.innerHTML = `<div class="title">${title}</div><div class="desc">${desc}</div>`;
-      document.body.appendChild(el);
-      setTimeout(() => { try { el.style.transition = 'opacity 280ms ease'; el.style.opacity = '0'; setTimeout(() => { try { el.remove(); } catch (e) {} }, 320); } catch (e) {} }, timeout);
+      let timeout = 6000, focus = null;
+      if (typeof opts === 'number') timeout = opts;
+      else if (opts && typeof opts === 'object') {
+        timeout = Number(opts.timeout) || 6000;
+        focus = opts.focus || null;
+      }
+      let stack = document.getElementById('meso-notif-stack');
+      if (!stack) {
+        stack = document.createElement('div');
+        stack.id = 'meso-notif-stack';
+        document.body.appendChild(stack);
+      }
+      while (stack.children.length >= 4) {
+        try { stack.removeChild(stack.firstElementChild); } catch (e) { break; }
+      }
+      const el = document.createElement('div');
+      el.className = 'meso-notif';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'title';
+      titleEl.textContent = title || 'Evento';
+      const descEl = document.createElement('div');
+      descEl.className = 'desc';
+      descEl.textContent = desc || '';
+      el.appendChild(titleEl);
+      el.appendChild(descEl);
+      stack.appendChild(el);
+
+      let timer = null;
+      const cerrar = (delay) => {
+        try { clearTimeout(timer); } catch (e) {}
+        timer = setTimeout(() => {
+          try {
+            el.classList.remove('show');
+            setTimeout(() => { try { el.remove(); } catch (e) {} }, 260);
+          } catch (e) {}
+        }, Math.max(0, delay));
+      };
+
+      if (focus) {
+        el.classList.add('clickable');
+        el.tabIndex = 0;
+        el.setAttribute('role', 'button');
+        el.title = 'Clic para ver ' + (focus.label || 'ver el suceso');
+        const hint = document.createElement('div');
+        hint.className = 'hint';
+        const pin = document.createElement('span');
+        pin.className = 'pin';
+        const txt = document.createElement('span');
+        txt.textContent = 'Clic para ver ' + (focus.label || 'ver el suceso');
+        hint.appendChild(pin);
+        hint.appendChild(txt);
+        el.appendChild(hint);
+        const ir = () => {
+          try { if (typeof window.focusWorldTarget === 'function') window.focusWorldTarget(focus); } catch (e) {}
+          cerrar(0);
+        };
+        el.addEventListener('click', ir);
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir(); }
+        });
+      }
+
+      // La entrada se anima en el siguiente fotograma para que la transición se vea.
+      requestAnimationFrame(() => { try { el.classList.add('show'); } catch (e) {} });
+      timer = setTimeout(() => cerrar(0), Math.max(1200, timeout));
+      // Con el ratón encima no desaparece: da tiempo a leer y a pulsar.
+      el.addEventListener('mouseenter', () => { try { clearTimeout(timer); } catch (e) {} });
+      el.addEventListener('mouseleave', () => cerrar(2200));
     } catch (e) { console.warn('showGameNotification', e); }
   };
-
-  // listen to events dispatched by EventManager
-  window.addEventListener('meso:game-event', (ev) => {
-    try {
-      const d = ev.detail && ev.detail.event;
-      if (!d) return;
-      const title = d.title || 'Evento';
-      const desc = d.desc || '';
-      showGameNotification(title, desc, 8000);
-      // allow the engine to also respond; we simply provide a friendly UX layer
-    } catch (e) {}
-  });
 
   // Remove splash screen after animation completes
   window.addEventListener('load', () => {

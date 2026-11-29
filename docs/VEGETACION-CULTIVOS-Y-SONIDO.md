@@ -130,3 +130,45 @@ MESO_DEBUG.testDraw.sounds.volume(0.7)    // o sin argumento: consulta
 MESO_DEBUG.testDraw.sounds.mute(false)
 MESO_DEBUG.testDraw.sounds.enabled(true)
 ```
+
+## 5. Sequía visible y festival del pueblo
+
+### La sequía se VE en las plantas
+
+El evento `drought` de `engine/event-manager.js` ya no es sólo un aviso: el motor
+guarda un estado de clima (`SEQUIA`) que avanza con el reloj de juego (`gdt`), así
+que **se detiene al pausar** y se guarda con la partida (`clima` en el guardado).
+
+* **Amarilleo progresivo.** `nivelSequiaActual()` sube de 0 a 1 durante el primer
+  35 % de la sequía y baja al terminar. Ese nivel se cuantiza en pasos de 0,25 y
+  se aplica a los sprites **ya cacheados** de árboles, matas y cultivos con
+  `_lienzoConTinteSequia()` (un `source-atop` ocre sobre el lienzo) o
+  `_colorConTinteSequia()` en el camino que pinta píxel a píxel. No cuesta un
+  `fillRect` de más por planta y conserva luces y sombras del pixel-art.
+* **La caché se tira al cambiar de paso**: sólo vive en memoria el tinte del
+  nivel actual (si no, se acumulaban 5-6 copias de cada árbol).
+* **Consecuencias jugables**: el crecimiento en tiempo real va hasta un **40 %
+  más lento** y la cosecha diaria baja hasta un **40 %**. El HUD muestra
+  `Día N · SEQUÍA`.
+* Al terminar, el amarillo se retira en ~28 s de juego y sale el aviso
+  «La sequía amaina».
+
+### El festival mueve a la gente
+
+`iniciarFestival()` elige la aldea más cercana, busca su plaza (templo, zigurat,
+mercado…) y marca hasta 45 vecinos con `_fiesta`. Los que están lejos (fuera de
+pantalla) se acercan a las afueras de la plaza: como los NPC sólo avanzan cuando
+se dibujan, si vinieran desde su casa la plaza estaría vacía al llegar la cámara.
+En la simulación de NPC, los marcados caminan al centro y, al llegar, se paran,
+miran a la plaza y alternan las poses `dance`/`cheer` con frases («¡Por la
+cosecha!»). El evento suena con el efecto `festival` y suma 2 de población.
+
+```js
+MESO_CLIMA.sequia(6)        // 6 horas de juego de sequía
+MESO_CLIMA.festival()       // fiesta en la aldea más cercana (60 s)
+MESO_CLIMA.estado()         // { inicio, fin, dur, nivel, tinte… }
+MESO_CLIMA.terminarFestival()
+
+MESO_DEBUG.testDraw.clima.sequia(6)
+MESO_DEBUG.testDraw.clima.festival()
+```

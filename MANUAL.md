@@ -116,6 +116,21 @@ DAY_SECONDS = 120  // 1 día de juego = 2 minutos reales
 El botón **Ir a jugador** del panel lateral hace lo mismo (centra y alterna el
 seguimiento) y su etiqueta indica el estado: *Seguir: ON*.
 
+### Foco de entidad (clic derecho mantenido)
+
+| Gesto | Acción |
+|---|---|
+| Clic derecho rápido sobre algo | Ficha de la entidad (lo de siempre) |
+| **Mantener** el clic derecho ~0,4 s sobre un NPC, animal o edificio | Zoom progresivo sobre esa entidad y panel de interacción |
+| **Ver detalle** (en el panel del foco) | Retrato de la entidad a pantalla completa, sobre fondo negro |
+| Clic derecho, clic izquierdo o `Esc` | Salir del foco: la cámara vuelve a donde estaba |
+
+Durante el foco la cámara queda **clavada en la entidad** (el zoom crece
+alrededor de ella, sin desplazarse de lado) y el HUD se desvanece —paneles,
+reloj, minimapa, barra de acciones y avisos— para dejar limpia la vista; vuelve
+al salir. Arrastrar con el botón derecho sigue siendo el zoom vertical de
+siempre.
+
 ### Construir (sólo en modo edición)
 
 | Tecla | Edificio |

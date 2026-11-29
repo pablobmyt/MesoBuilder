@@ -403,7 +403,7 @@ function actualizarHudDeColonia() {
     const siguiente = COLONIA_HITOS[_coloniaHito + 1] || null;
     const set = (id, txt) => { const n = document.getElementById(id); if (n) n.textContent = txt; };
     set('ch-hito', String(hito.nombre).toUpperCase());
-    set('ch-dia', 'Día ' + dayCount + (crecidaActiva() ? ' · CRECIDA' : ''));
+    set('ch-dia', 'Día ' + dayCount + (crecidaActiva() ? ' · CRECIDA' : '') + (nivelSequiaActual() > 0.05 ? ' · SEQUÍA' : ''));
     set('ch-cifras', `Adobes ${res.brick} · Cebada ${res.wheat} · Población ${res.pop}/${_coloniaCapacidad}`);
     const act = objetivoActualDeColonia();
     set('ch-objetivo', act ? ('▸ ' + act.titulo) : 'Colonia terminada: sigue creciendo');
@@ -533,7 +533,10 @@ function iniciarCrecida() {
     }
     _crecida = { activa: true, celdas, empezada: dayCount };
     try { mapCacheDirty = true; rebuildMapCacheDebounced(); } catch (e) {}
-    notify('¡La crecida cubre la vega! Se ha llevado ' + parcelas + ' parcelas.');
+    const focoCrecida = celdas.length
+      ? { col: celdas[0].c + 0.5, row: celdas[0].r + 0.5, label: 'la crecida' }
+      : null;
+    notify('¡La crecida cubre la vega! Se ha llevado ' + parcelas + ' parcelas.', { focus: focoCrecida });
     addLog('── CRECIDA: el río sube (' + celdas.length + ' celdas anegadas).');
     try { sfx('wind', { volume: 0.8 }); } catch (e) {}
     actualizarHudDeColonia();
@@ -2819,6 +2822,15 @@ function saveAppState() {
           return out;
         } catch (e) { return []; }
       })(),
+      // El clima viaja con la partida: si guardas en plena sequía y vuelves,
+      // las plantas siguen amarilleando donde lo dejaste (y no se reinicia).
+      clima: {
+        t: SEQUIA.t,
+        inicio: SEQUIA.inicio,
+        fin: SEQUIA.fin,
+        dur: SEQUIA.dur,
+        finAvisada: !!SEQUIA.finAvisada
+      },
       // keep turn and flags
       turn: typeof turn === 'number' ? turn : 0,
       epoch: window._currentEpoch || 'mesopotamia',
@@ -2977,6 +2989,17 @@ function loadAppState() {
         });
       }
     } catch (e) { console.warn('crops restore skipped', e); }
+    // Clima: se retoma el reloj de la sequía tal y como estaba.
+    try {
+      if (s.clima && typeof s.clima === 'object') {
+        SEQUIA.t = Number(s.clima.t) || 0;
+        SEQUIA.inicio = (s.clima.inicio !== null && s.clima.inicio !== undefined && Number(s.clima.inicio) >= 0) ? Number(s.clima.inicio) : -1;
+        SEQUIA.fin = (s.clima.fin !== null && s.clima.fin !== undefined) ? Number(s.clima.fin) : -1;
+        SEQUIA.dur = Number(s.clima.dur) || 0;
+        SEQUIA.finAvisada = !!s.clima.finAvisada;
+        if (SEQUIA.inicio < 0) { SEQUIA.fin = -1; SEQUIA.dur = 0; }
+      }
+    } catch (e) { console.warn('clima restore skipped', e); }
     try {
       if (s.entities && Array.isArray(s.entities)) {
         entities.length = 0;
@@ -4047,7 +4070,7 @@ function enemigoTeVeAlJugador(npc, v) {
     npc._alertedAt = ahora;
     if (!npc._nextAttack || npc._nextAttack < ahora) npc._nextAttack = ahora + 500 + Math.floor(Math.random() * 700);
     npc.moveTarget = { x: (player.x || 0) + 0.5, y: (player.y || 0) + 0.5 };
-    notify(`${npc.name || 'Un enemigo'} te ha visto y viene a por ti.`);
+    notify(`${npc.name || 'Un enemigo'} te ha visto y viene a por ti.`, { focus: _focoDeEntidad(npc, npc.name || 'el enemigo') });
     addLog(`${npc.name || 'Un enemigo'} te ha descubierto (${v && v.nombre ? v.nombre : 'visión directa'}).`);
     // Si viene a por ti, sí avisa a los de al lado (es lo que hace que la ciudad
     // reaccione cuando la lías), pero SÓLO con motivo.
@@ -6169,6 +6192,15 @@ const debugTools = createDebugTools({
       typeName: (t) => cropTypeName(t),
       sprites: () => (window._WHEAT_SPRITE_KEYS || []).slice()
     },
+    // Clima y festivales: lanzar una sequía o una fiesta sin esperar al azar.
+    clima: {
+      sequia: (horas) => { const r = iniciarSequia(horas); return { ...r, nivel: nivelSequiaActual(), tinte: _tinteSequiaPaso }; },
+      festival: () => { const f = iniciarFestival({ impact: { duration: 60 } }); return { ...f, vecinos: f.vecinos }; },
+      terminarFestival: () => { terminarFestival(); return true; },
+      nivel: () => nivelSequiaActual(),
+      estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso }),
+      ir: (col, row, label) => focusWorldTarget({ col, row, label })
+    },
     // Sonido: catálogo, reproducción forzada y control de volumen (pruebas).
     sounds: {
       catalog: () => { try { return SoundManager.catalog(); } catch (e) { return []; } },
@@ -6798,6 +6830,19 @@ function cropCount() { return _crops.size; }
 function cropStageName(stage) { const n = WHEAT_STAGE_NAMES || []; return n[stage] || ('Fase ' + stage); }
 function cropTypeName(type) { return (CROP_TYPE_NAMES && CROP_TYPE_NAMES[type]) || 'Cultivo'; }
 
+// Destino para los avisos de cosecha: la primera parcela madura.
+function _focoPrimerCultivoMaduro() {
+  try {
+    let encontrado = null;
+    _crops.forEach((crop, key) => {
+      if (encontrado || crop.stage < 3) return;
+      const p = String(key).split(',');
+      encontrado = { col: Number(p[0]) + 0.5, row: Number(p[1]) + 0.5, label: 'la cosecha' };
+    });
+    return encontrado;
+  } catch (e) { return null; }
+}
+
 // Familia de cultivo de una parcela. Es DETERMINISTA por celda (hash de la
 // posición + el grano del mundo), así que la misma parcela siempre sale del
 // mismo tipo — incluso al recargar la partida— y un campo grande queda variado.
@@ -6865,7 +6910,7 @@ function advanceCrops() {
     window._cropsReady = maduras;
     if (maduras > 0 && !window._cropsReadyAvisado) {
       window._cropsReadyAvisado = true;
-      notify(`${getResourceDisplay(epoch === 'urss' ? 'wheat' : 'wheat').label} maduro en ${maduras} parcela(s): písala para cosechar.`);
+      notify(`${getResourceDisplay(epoch === 'urss' ? 'wheat' : 'wheat').label} maduro en ${maduras} parcela(s): písala para cosechar.`, { focus: _focoPrimerCultivoMaduro() });
     }
     if (maduras === 0) window._cropsReadyAvisado = false;
     return maduras;
@@ -6898,6 +6943,10 @@ function tickCropsRealTime(nowMs, opts = {}) {
     // directo de las pruebas (`opts.dt`) se aplica DESPUÉS, sin ese tope.
     dt = Math.max(0, Math.min(20, dt));
     if (Number.isFinite(opts.dt)) dt = Math.max(0, opts.dt);
+    // La sequía frena el crecimiento: con el nivel al máximo, un 40 % más lento.
+    // Va aquí (y no en la producción diaria) para que el efecto se note jugando.
+    const alivioSequia = 1 - 0.4 * nivelSequiaActual();
+    if (alivioSequia < 1) dt *= Math.max(0.2, alivioSequia);
     let avanzadas = 0, maduras = 0;
     _crops.forEach((crop, key) => {
       if (crop.stage >= 3) { maduras++; return; }
@@ -6920,7 +6969,7 @@ function tickCropsRealTime(nowMs, opts = {}) {
     window._cropsReady = maduras;
     if (maduras > 0 && !window._cropsReadyAvisado) {
       window._cropsReadyAvisado = true;
-      notify(`${getResourceDisplay('wheat').label} maduro en ${maduras} parcela(s): písala para cosechar.`);
+      notify(`${getResourceDisplay('wheat').label} maduro en ${maduras} parcela(s): písala para cosechar.`, { focus: _focoPrimerCultivoMaduro() });
     }
     return avanzadas;
   } catch (e) { return 0; }
@@ -6989,7 +7038,7 @@ function drawCropsVisible(minC, minR, maxC, maxR) {
       const escala = stage === 0 ? 0.92 : 0.62 + stage * 0.13;          // la planta crece con la fase
       const sz = Math.max(6, tileSize * escala);
       drawEntitySpriteAt(spriteKey, x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, {
-        noShadow: true, sway: 1.4, phase: treeSwayPhase(c, r)
+        noShadow: true, sway: 1.4, phase: treeSwayPhase(c, r), plantTint: true
       });
     });
   } catch (e) {}
@@ -7071,6 +7120,29 @@ let fitTransition = null; // { startZoom, targetZoom, startTime, duration }
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
+
+// ── FOCO DE ENTIDAD (mantener el clic derecho) ────────────────────────────
+// El estado vive aquí, junto a la cámara, porque este bloque se ejecuta antes de
+// que `render()` pueda correr (el primer fotograma llega al redimensionar).
+const FOCO_ESPERA_MS = 420;   // cuánto hay que mantener pulsado el botón derecho
+const FOCO_ZOOM = 5.0;        // zoom del foco (la rueda normal llega a ZOOM_MAX = 2,5)
+let _focoTimer = null;        // espera en curso antes de enfocar
+let _focoEntidad = null;      // entidad enfocada (null = sin foco)
+let _focoPrevCam = null;      // cámara/zoom a los que volver al salir del foco
+let _focoConsumirClic = 0;    // hasta cuándo ignorar el `contextmenu` de ese mismo clic
+let _focoPanel = null;        // panel DOM con la información y las opciones
+let _focoDetalle = false;     // retrato a pantalla completa abierto
+let _focoDetalleEl = null;
+let _focoDetalleCv = null;
+let _focoDetalleT0 = 0;
+let _focoDetalleRaf = 0;
+let _focoTragarClicHasta = 0; // el clic que cierra el foco no debe hacer nada más
+let _focoAnim = null;         // { t0, dur, zoom0, zoom1 }: zoom progresivo del foco
+let _focoHudOculto = false;   // el HUD se desvanece mientras dura el foco
+let _focoHudCv = null;        // lienzo aparte donde se pinta el HUD para fundirlo
+let _focoHudAlpha = 1;        // opacidad animada del HUD dibujado en el lienzo
+let _focoHudAlphaAt = 0;      // último fotograma en que se actualizó esa opacidad
+
 // Time scale: 0 = paused, 0.5 = half speed, 1 = normal, 2/4 = fast forward
 window._timeScale = window._timeScale !== undefined ? window._timeScale : 1.0;
 let viewMode = 'ortho';
@@ -7160,6 +7232,22 @@ const DAY_SECONDS = 120; // one in-game day = 120 real seconds
 let dayHour = 8.0; // 0-24
 let prevDayHour = dayHour;
 let dayCount = 1;
+// ── ESTADO DEL CLIMA (sequía) ──────────────────────────────────────────────
+// Vive aquí, antes de `saveAppState`, porque el guardado lo lee. El resto de la
+// lógica (nivel, tinte de plantas, avisos) está más abajo, junto a los eventos.
+const SEQUIA = {
+  inicio: -1,      // reloj de juego (s) en el que empezó; -1 = no hay sequía
+  fin: -1,
+  dur: 0,
+  fadeDur: 28,     // segundos de juego que tarda el amarillo en retirarse
+  finAvisada: false,
+  t: 0,            // reloj de juego acumulado (avanza con gdt, se para al pausar)
+  nivel: 0
+};
+let _tinteSequiaPaso = 0;
+let _tinteSequiaCache = new WeakMap();
+let _tinteSequiaPasoCache = -1;
+const _tinteSequiaColores = new Map();
 
 // ═══════════════════════════════════════════════════════════════
 //  PIXEL-ART ICON DRAWING HELPERS
@@ -8969,6 +9057,9 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
   try {
     const dbgEnt = (options && options.ent) ? options.ent : null;
     const standaloneScale = (options && options.ignoreEntityScale) ? 1 : getStandaloneEditorEntityScale();
+    // `plantTint` sólo lo piden las plantas (cultivos, matas, árboles): así la
+    // sequía no tiñe casas, muros ni personajes.
+    const plantTint = !!(options && options.plantTint) && _tinteSequiaPaso > 0;
     let drawW = w * standaloneScale;
     let drawH = h * standaloneScale;
 
@@ -9059,7 +9150,8 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
             // El anclaje lo marca la HUELLA (spriteW × spriteH), no el lienzo: si el
             // arte sobresale (cara lateral o zócalo), ese sobrante se dibuja igual
             // y el edificio sigue centrado en su casilla.
-            ctx.drawImage(bmp, Math.round(x - spriteW / 2), Math.round(y - spriteH + drawH * 0.08));
+            const lienzo = plantTint ? _lienzoConTinteSequia(bmp) : bmp;
+            ctx.drawImage(lienzo, Math.round(x - spriteW / 2), Math.round(y - spriteH + drawH * 0.08));
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
               try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -9073,7 +9165,8 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           // matas cuando la escala no es entera.
           const recPre = getSwayBitmapFinal(name, def, gw, gh, spriteW, spriteH, swayPx);
           if (recPre) {
-            ctx.drawImage(recPre.canvas, Math.round(offX) - recPre.pad, Math.round(offY) - recPre.pad);
+            const lienzo = plantTint ? _lienzoConTinteSequia(recPre.canvas) : recPre.canvas;
+            ctx.drawImage(lienzo, Math.round(offX) - recPre.pad, Math.round(offY) - recPre.pad);
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
               try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -9088,7 +9181,8 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           const bendArt = Math.max(-3, Math.min(3, Math.round(swayPx / Math.max(1, scale))));
           const rec = getSwayBitmap(name, def, gw, gh, scale, bendArt);
           if (rec) {
-            ctx.drawImage(rec.canvas, Math.round(offX - rec.pad * scale), Math.round(offY), Math.round(rec.canvas.width * scale), Math.round(rec.canvas.height * scale));
+            const lienzo = plantTint ? _lienzoConTinteSequia(rec.canvas) : rec.canvas;
+            ctx.drawImage(lienzo, Math.round(offX - rec.pad * scale), Math.round(offY), Math.round(rec.canvas.width * scale), Math.round(rec.canvas.height * scale));
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
             if (dbgEnt && window._mesoDebugActive) {
               try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -9101,7 +9195,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           const p = def.pixels[i];
           if (p && p[2]) {
             const bend = swaySpan ? swayPx * ((swaySpan - Math.min(swaySpan, p[1])) / swaySpan) : 0;
-            ctx.fillStyle = p[2];
+            ctx.fillStyle = plantTint ? _colorConTinteSequia(p[2]) : p[2];
             ctx.fillRect(Math.round(offX + p[0] * scale + bend), Math.round(offY + p[1] * scale), cellPx, cellPx);
           }
         }
@@ -9122,7 +9216,10 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
       const px = Math.round(x - drawW/2);
       const py = Math.round(y - drawH + (drawH*0.08));
       if (dbgAlpha !== 1) ctx.globalAlpha = dbgAlpha;
-      try { ctx.drawImage(img, px, py, drawW, drawH); } catch (e) {}
+      try {
+        const lienzo = plantTint ? _lienzoConTinteSequia(img) : img;
+        ctx.drawImage(lienzo, px, py, drawW, drawH);
+      } catch (e) {}
       try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
       if (dbgEnt && window._mesoDebugActive) {
         try { dbgEnt._dbgRect = { x: px, y: py, w: drawW, h: drawH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
@@ -16340,7 +16437,7 @@ function redibujarElementoDeCola(it) {
       if (it.f.arte) {
         const fase = it.f.fase || treeSwayPhase(it.f.col || 0, it.f.row || 0);
         if (dibujarArbolArteDirecto(it.f.arte, it.f.cx, it.f.cy, it.f.w, it.f.h, fase)) return;
-        drawEntitySpriteAt(it.f.arte, it.f.cx, it.f.cy, it.f.w, it.f.h, { noShadow: true, sway: 0.8, phase: fase });
+        drawEntitySpriteAt(it.f.arte, it.f.cx, it.f.cy, it.f.w, it.f.h, { noShadow: true, sway: 0.8, phase: fase, plantTint: true });
         return;
       }
       drawTreeTemplateSway(it.f.tpl, it.f.scale, it.f.cx, it.f.cy, it.f.bend);
@@ -16839,7 +16936,8 @@ function pintarAvisoDeAccion(dt) {
     const objetivo = window._interactionTarget;
     const quiere = !!(objetivo && objetivo.showPrompt !== false && objetivo.showTip !== false &&
       window._gameStarted && !editMode && !worldMapOverlayVisible &&
-      !window.currentInterior && !isCinematicActive());
+      !window.currentInterior && !isCinematicActive() &&
+      !_focoEntidad && !_focoDetalle);
     if (quiere) {
       const texto = String(objetivo.actionText || objetivo.prompt || objetivo.name || '').trim();
       if (texto) _avisoTexto = texto;
@@ -16988,6 +17086,11 @@ function render() {
       }
     }
   }
+
+  // Foco de entidad: zoom y camara clavados en la entidad. Va DESPUES del zoom
+  // suave y ANTES de dibujar, asi la camara se recalcula con el zoom de este
+  // mismo fotograma y la entidad no se va de lado.
+  if (_focoEntidad) { try { _actualizarFoco(now); } catch (e) {} }
   const tileSize = getTileSize();
   // ── Desglose de tiempos por sección (diagnóstico) ──────────────────────
   // Con `window._perfSections = true` se cronometra cada tramo del fotograma y
@@ -17383,6 +17486,9 @@ function render() {
   prevDayHour = dayHour;
   dayHour += gdt * 24 / DAY_SECONDS;
   if (dayHour >= 24) dayHour -= 24;
+  // Clima: reloj de la sequía y nivel de amarilleo de las plantas. Avanza con
+  // `gdt`, así que se detiene cuando el juego está en pausa.
+  try { tickClima(gdt); } catch (e) {}
   // if day wrapped, apply daily production
   if (prevDayHour > dayHour) {
     applyDailyProduction();
@@ -18600,7 +18706,7 @@ function render() {
             ctx.fillRect(tx - 1, ty - 3, 2, 5);
           }
           // Draw pixel-art sprite on top (uses hard fillRect fallback if drawImage fails)
-          drawEntitySpriteAt('weed', x + ww * 0.5, y + wh * 0.95, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent) });
+          drawEntitySpriteAt('weed', x + ww * 0.5, y + wh * 0.95, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
         } else if (subtype === 'stone') {
           const rw = Math.max(10, Math.floor(w * 0.7 * pulse));
           const rh = Math.max(10, Math.floor(h * 0.7 * pulse));
@@ -18703,7 +18809,7 @@ function render() {
             ctx.fillRect(tx - 1, ty - 3, 2, 5);
           }
           // Draw pixel-art sprite on top (uses hard fillRect fallback if drawImage fails)
-          drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, wSz, wSz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent) });
+          drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, wSz, wSz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
         } else if (subtype === 'stone') {
           const stoneSprite = (window._ENTITY_BITMAPS && window._ENTITY_BITMAPS['stone']) || (window._SPRITE_IMAGES && window._SPRITE_IMAGES['stone']);
           if (stoneSprite) {
@@ -19183,7 +19289,7 @@ function render() {
           const cx = Math.floor(x + tileSize * 0.5);
           const cy = Math.floor(y + tileSize - 2);
           ctx.save();
-          ctx.fillStyle = '#327a2a';
+          ctx.fillStyle = _tinteSequiaPaso > 0 ? _colorConTinteSequia('#327a2a') : '#327a2a';
           ctx.beginPath(); ctx.ellipse(cx, cy - 4, Math.max(2, tileSize * 0.18), Math.max(2, tileSize * 0.08), 0, 0, Math.PI*2); ctx.fill();
           ctx.restore();
         } catch (e) {}
@@ -19195,7 +19301,7 @@ function render() {
         // weed: prefer sprite path (legacy tree-kind weed saved in old games)
         if (variant === 'weed' && hasRegisteredSprite('weed')) {
           const sz = Math.max(5, Math.round(tileSize * (ent.size || 0.95) * 1.38 * VEGETATION_SIZE_SCALE));
-          drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent) });
+          drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
           return;
         }
         const tpl = GLOBAL_TREE_TEMPLATES[6];
@@ -19224,7 +19330,7 @@ function render() {
           const aspect = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(renderVariant)));
           const spriteW = Math.max(tileSize * 0.46, Math.round(spriteH * aspect));
           const jitterX = Math.floor((tileNoise(ent.col||0, ent.row||0, 7, 8) - 0.5) * tileSize * 0.18);
-          drawEntitySpriteAt(renderVariant, x + tileSize * 0.5 + jitterX, y + tileSize, spriteW, spriteH, { noShadow: true, ent, sway: 0.9, phase: swayPhaseOf(ent) });
+          drawEntitySpriteAt(renderVariant, x + tileSize * 0.5 + jitterX, y + tileSize, spriteW, spriteH, { noShadow: true, ent, sway: 0.9, phase: swayPhaseOf(ent), plantTint: true });
         } else {
         // NOTA: aquí estaba el camino del ATLAS, que dibujaba el árbol con
         // `ctx.rotate()` sobre un destino de tamaño no múltiplo del atlas. Eso se
@@ -20151,7 +20257,7 @@ function render() {
               continue;
             }
             drawEntitySpriteAt(it.f.arte, it.f.cx, it.f.cy, it.f.w, it.f.h,
-              { noShadow: true, sway: 0.8, phase: treeSwayPhase(it.f.col || 0, it.f.row || 0) });
+              { noShadow: true, sway: 0.8, phase: treeSwayPhase(it.f.col || 0, it.f.row || 0), plantTint: true });
             const rectA2 = { x: it.f.cx - it.f.w / 2, y: it.f.cy - it.f.h, w: it.f.w, h: it.f.h };
             _tapadoArbol.push(rectA2); _apuntarTapa(rectA2, it);
             continue;
@@ -20574,7 +20680,7 @@ function render() {
         else if (t.id === 'trade') { addToInventory('brick', 1); }
         else if (t.id === 'build') { /* could auto-place small structure later */ }
         else if (t.id === 'ritual') { notify(`${en.name||'Aldeano'} completó un ritual.`); }
-        notify(`${en.name||'Aldeano'} completó: ${t.id}`);
+        notify(`${en.name||'Aldeano'} completó: ${t.id}`, { focus: _focoDeEntidad(en, en.name || 'el aldeano') });
         // clear task
         delete en.task;
         if (window.renderNPCList) window.renderNPCList();
@@ -20590,6 +20696,52 @@ function render() {
       if (isDownedEntity(en, nowNpc)) continue;
       // throttle AI updates for distant NPCs (story NPCs are always updated)
       try { if (!shouldUpdateEntity(en, { near: 3, far: 36, baseIntervalMs: 1000 })) continue; } catch (e) {}
+      // ── FESTIVAL: los vecinos van a la plaza y celebran ──────────────────
+      // Va ANTES del sueño nocturno: durante una fiesta la gente sale aunque
+      // sea de noche (si no, el aviso «el pueblo festeja» no se vería).
+      const fiesta = en._fiesta;
+      if (fiesta) {
+        if (nowNpc >= fiesta.until) {
+          delete en._fiesta;
+          delete en._pose;
+          delete en._fiestaFrase;
+          if (en._fiestaVelOriginal !== undefined) { en.speed = en._fiestaVelOriginal; delete en._fiestaVelOriginal; }
+        } else {
+          if (en.col === -999 && en._prevCol !== undefined) {
+            en.col = en._prevCol || 0; en.row = en._prevRow || 0;
+            en.x = en.col; en.y = en.row;
+            delete en._prevCol; delete en._prevRow;
+          }
+          const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+          const ey = (typeof en.y === 'number' ? en.y : en.row) + 0.5;
+          const distFiesta = Math.hypot(fiesta.x - ex, fiesta.y - ey);
+          // El radio de "ya está en la fiesta" es amplio: con 2,3 los vecinos se
+          // quedaban clavados a dos casillas y medio sin bailar (parecía un
+          // corrillo quieto). A 3,6 se ve el grupo alrededor de la plaza.
+          if (distFiesta > 3.6) {
+            // Todavía viene de camino: se le da un punto alrededor de la plaza.
+            if (!en.moveTarget || nowNpc >= (en._fiestaPaso || 0)) {
+              const ang = Math.random() * Math.PI * 2;
+              const rad = Math.random() * 2.6;
+              en.moveTarget = { x: fiesta.x + Math.cos(ang) * rad, y: fiesta.y + Math.sin(ang) * rad };
+              en._fiestaPaso = nowNpc + 1800 + Math.floor(Math.random() * 1800);
+            }
+          } else {
+            // Ya está en la fiesta: se para, mira al centro y baila/celebra.
+            if (en.moveTarget) delete en.moveTarget;
+            if (Math.abs(fiesta.x - ex) > Math.abs(fiesta.y - ey)) en.dir = fiesta.x < ex ? 'left' : 'right';
+            else en.dir = fiesta.y < ey ? 'up' : 'down';
+            const baile = ((en.id.length + en.id.charCodeAt(en.id.length - 1)) % 2 === 0) ? 'dance' : 'cheer';
+            en._pose = { name: baile, until: nowNpc + 2200 };
+            if (!en._fiestaFrase || nowNpc - en._fiestaFrase > 6500) {
+              en._fiestaFrase = nowNpc;
+              const frases = ['¡Viva!', '¡Que empiece la fiesta!', '¡Por la cosecha!', '¡Música, música!', '¡Bailemos todos!'];
+              try { spawnFloatingText(ex, ey - 0.9, frases[Math.floor(Math.random() * frases.length)], { color: '#FFE8A0', force: true }); } catch (e) {}
+            }
+          }
+          continue;
+        }
+      }
       // NPCs sleep at night (22:00 - 05:00): they stay hidden inside their house
       const isNightNpc = (dayHour >= 22 || dayHour < 5);
       if (isNightNpc && !en._interiorNpc) {
@@ -20801,25 +20953,41 @@ function render() {
   }
   // Niebla de guerra: tapa lo no explorado (terreno, edificios y entidades)
   try { drawFogOfWar(now); } catch (e) {}
+  // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
+  try { drawFocusPing(); } catch (e) {}
+  // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): mientras dura
+  // el foco de entidad se pinta en un lienzo aparte y se compone con opacidad, de
+  // modo que se funde igual que los paneles DOM.
+  const _hudAlpha = _actualizarAlphaHudDeFoco(now);
+  const _hudDibujar = _hudAlpha > 0.01;   // del todo fundido: no se pinta ni se compone
+  const _hudCtx = (_hudDibujar && _hudAlpha < 0.999) ? _lienzoHudParaFoco() : ctx;
   // Mini-map overlay (bottom-right corner). El minimapa es FIJO: se pinta siempre
   // que el juego esté en marcha. Antes dependía de `hudOn('mapa')` (que sólo se
   // despertaba 9 s al empezar y con la entrada del jugador) y de `editMode`, así
   // que aparecía y desaparecía solo: se percibía como que «el minimapa no está».
   try {
-    if (!worldMapOverlayVisible && window._gameStarted && !cinematicActive && hudVisibleAhora()) drawMiniMap(ctx, W, H);
+    if (_hudDibujar && !worldMapOverlayVisible && window._gameStarted && !cinematicActive && hudVisibleAhora()) drawMiniMap(_hudCtx, W, H);
   } catch (e) {}
   // HUD de supervivencia: reloj + vitalidad/hambre/sed (arriba a la derecha).
   // Va aquí, al final del fotograma, para que nada lo tape. Se enseña al recibir
   // daño, al comer/beber o cuando alguna barra está baja.
   try {
     const _saludBaja = (typeof char !== 'undefined' && char) ? ((char.hp / Math.max(1, char.maxHp)) < 0.65 || (char.hunger / Math.max(1, char.maxHunger)) < 0.5 || (char.thirst / Math.max(1, char.maxThirst)) < 0.5) : false;
-    if (window._gameStarted && !worldMapOverlayVisible && !editMode && window._hudVisible && (hudOn('salud') || _saludBaja)) drawSurvivalHud(ctx, W, H);
+    if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !editMode && window._hudVisible && (hudOn('salud') || _saludBaja)) drawSurvivalHud(_hudCtx, W, H);
   } catch (e) {}
   // Story objective HUD (top-left): aparece al cambiar de objetivo y se retira.
-  try { if (window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible && hudOn('objetivo')) drawStoryObjectiveHUD(ctx, W, H); } catch (e) {}
-  try { if (window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible) drawStoryTargetGuidance(ctx, W, H); } catch (e) {}
+  try { if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible && hudOn('objetivo')) drawStoryObjectiveHUD(_hudCtx, W, H); } catch (e) {}
+  try { if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible) drawStoryTargetGuidance(_hudCtx, W, H); } catch (e) {}
   // Guía rápida: se enseña al empezar o al pulsar Enter, no siempre.
-  try { if (window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible && hudOn('guia')) drawCompactGuideOverlay(ctx, W, H); } catch (e) {}
+  try { if (_hudDibujar && window._gameStarted && !worldMapOverlayVisible && !cinematicActive && window._hudVisible && hudOn('guia')) drawCompactGuideOverlay(_hudCtx, W, H); } catch (e) {}
+  // Volcado del HUD aparte con la opacidad del fundido (si se estaba fundiendo).
+  if (_hudDibujar && _hudCtx !== ctx && _focoHudCv) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = Math.max(0, Math.min(1, _hudAlpha));
+    try { ctx.drawImage(_focoHudCv, 0, 0); } catch (e) {}
+    ctx.restore();
+  }
   try { if (window._gameStarted) drawPetRadialMenu(ctx, W, H); } catch (e) {}
   // Cinemática de bienvenida (carruaje de Adapa): va la última, sobre todo lo demás.
   try { if (window._cartScene) drawCartWelcomeScene(ctx, W, H); } catch (e) {}
@@ -21420,6 +21588,9 @@ function applyDailyProduction() {
       dPop   += (b.prodPop || 0);
     }
   }
+  // La sequía reduce la cosecha diaria (hasta un 40 % con el nivel al máximo).
+  const castigoSequia = nivelSequiaActual();
+  if (castigoSequia > 0.01) dWheat = Math.floor(dWheat * (1 - 0.4 * castigoSequia));
   // Consumption
   const consumption = Math.floor(res.pop * (MODO_COLONIA ? 0.25 : 0.1));
   dWheat -= consumption;
@@ -21442,7 +21613,7 @@ function applyDailyProduction() {
     try {
       const ciclo = dayCount % CRECIDA_PERIODO;
       if (ciclo === CRECIDA_PERIODO - 1) {
-        notify('Los ríos suben: mañana llega la crecida. Levanta un dique o trabaja en alto.');
+        notify('Los ríos suben: mañana llega la crecida. Levanta un dique o trabaja en alto.', { focus: _focoCultivos(player.x || 0, player.y || 0) });
         try { showInstruction('La crecida llega mañana', 'Los ríos suben y el agua se queda 2 días en la vega. Se lleva las parcelas labradas; los edificios hacen de dique. Los avisos son los días 5, 11, 17…', 9000); } catch (e) {}
       } else if (ciclo === 0 && dayCount > 1) {
         iniciarCrecida();
@@ -22246,17 +22417,47 @@ function addLog(msg) {
 }
 
 // ── NOTIFICATION ─────────────────────────────────────────-----
+// `opts.focus` = { col, row, label } convierte el aviso en CLICABLE: al pulsarlo
+// la cámara viaja al lugar del suceso (ver focusWorldTarget más abajo).
 let notifTimer = null;
-function notify(msg) {
+let _notifFocus = null;
+function notify(msg, opts) {
   const el = document.getElementById('notif');
   el.textContent = msg;
   el.style.opacity = '1';
+  _notifFocus = (opts && opts.focus) ? opts.focus : null;
+  try {
+    el.classList.toggle('notif-clickable', !!_notifFocus);
+    el.title = _notifFocus ? ('Clic para ver ' + (_notifFocus.label || 'ver el suceso')) : '';
+  } catch (e) {}
   despertarHud('aviso', 5000);
   try { sfx(/no (se )?pued|falta|no tienes|no hay|error|herida|peligro/i.test(String(msg)) ? 'notifyBad' : 'notify'); } catch (e) {}
   if (notifTimer) clearTimeout(notifTimer);
-  notifTimer = setTimeout(() => { el.style.opacity = '0'; }, 2000);
+  notifTimer = setTimeout(() => {
+    el.style.opacity = '0';
+    // Al ocultarse deja de ser clicable: si no, su caja invisible seguía
+    // capturando clics en la parte de arriba y movía la cámara sin querer.
+    _notifFocus = null;
+    try { el.classList.remove('notif-clickable'); el.title = ''; } catch (e) {}
+  }, _notifFocus ? 4200 : 2000);
 }
 try { window.notify = notify; } catch (e) {}
+// Clic en el aviso del HUD: lleva la cámara al destino y lo retira.
+try {
+  const _notifEl = document.getElementById('notif');
+  if (_notifEl) {
+    _notifEl.addEventListener('click', () => {
+      try {
+        if (!_notifFocus) return;
+        const destino = _notifFocus;
+        _notifFocus = null;
+        _notifEl.classList.remove('notif-clickable');
+        _notifEl.style.opacity = '0';
+        focusWorldTarget(destino);
+      } catch (e) {}
+    });
+  }
+} catch (e) {}
 
 // Show instruction box with title and text (robust version)
 function showInstruction(title, text, duration = 7000) {
@@ -23400,10 +23601,19 @@ function createAbilityBarAndMissions() {
       const el = document.createElement('div'); el.style.padding = '8px'; el.style.borderBottom = '1px solid rgba(255,255,255,0.03)'; el.style.fontSize = '12px';
       const t = document.createElement('div'); t.textContent = it.title || 'Evento'; t.style.fontWeight = '700'; t.style.color = '#FFD27A';
       const d = document.createElement('div'); d.textContent = it.desc || ''; d.style.color = '#E8DCC2'; d.style.marginTop = '4px'; d.style.fontSize = '12px';
-      el.appendChild(t); el.appendChild(d); list.appendChild(el);
+      el.appendChild(t); el.appendChild(d);
+      // Cada suceso del historial conserva su DESTINO: pulsarlo lleva la cámara.
+      if (it.focus) {
+        el.style.cursor = 'pointer';
+        el.title = 'Clic para ver ' + (it.focus.label || 'ver el suceso');
+        el.addEventListener('mouseenter', () => { el.style.background = 'rgba(255,210,122,0.08)'; });
+        el.addEventListener('mouseleave', () => { el.style.background = ''; });
+        el.addEventListener('click', () => { try { focusWorldTarget(it.focus); } catch (e) {} });
+      }
+      list.appendChild(el);
     });
   }
-  window.addGameEventHistory = function(ev) { try { window._eventHistory = window._eventHistory || []; window._eventHistory.push({ time: Date.now(), title: ev.title || ev.event && ev.event.title, desc: ev.desc || ev.event && ev.event.desc }); renderEventHistory(); } catch (e) {} };
+  window.addGameEventHistory = function(ev) { try { window._eventHistory = window._eventHistory || []; window._eventHistory.push({ time: Date.now(), title: ev.title || ev.event && ev.event.title, desc: ev.desc || ev.event && ev.event.desc, focus: ev.focus || null }); renderEventHistory(); } catch (e) {} };
 
   // ability use logic
   function useAbility(idx) {
@@ -24778,6 +24988,601 @@ function showEntityInfo(ent) {
   }, 20);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  FOCO DE ENTIDAD — mantener el clic derecho sobre un NPC, animal o edificio
+// ═══════════════════════════════════════════════════════════════════════════
+// Un clic derecho RÁPIDO sigue abriendo la ficha de la entidad (`showEntityInfo`).
+// Si en vez de soltar se MANTIENE pulsado ~0,4 s sobre algo, la cámara hace un zoom
+// progresivo sobre esa entidad y aparece un panel de interacción. Ese panel tiene
+// «Ver detalle»: la entidad se pinta sola, en grande y sobre fondo negro.
+//
+// Sólo en partida normal: ni en el editor, ni en el editor de entidades suelto, ni
+// con el observatorio abierto.
+// (El estado y las constantes están declarados arriba, junto a la cámara.)
+
+function _escaparHtml(txt) {
+  return String(txt == null ? '' : txt)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// ¿Se puede enfocar ahora mismo? (partida normal, sin editor ni observatorio)
+function _puedeEnfocarEntidades() {
+  try {
+    if (!window._gameStarted || startLocked) return false;
+    if (editMode || window._standaloneEditorMode) return false;
+    if (observatory.estaAbierto()) return false;
+    return true;
+  } catch (e) { return false; }
+}
+
+// Posición (en celdas de mundo) del CENTRO de la entidad, que es a lo que se
+// enfoca la cámara. Un edificio se centra en su huella; un bicho en su tile.
+function _posDeEntidad(ent) {
+  if (!ent) return { x: 0, y: 0 };
+  try {
+    if (ent.kind === 'building') {
+      const w = (ent.size && ent.size.w) || 1;
+      const h = (ent.size && ent.size.h) || 1;
+      return { x: (ent.baseCol || 0) + w / 2, y: (ent.baseRow || 0) + h / 2 };
+    }
+    const x = (typeof ent.x === 'number') ? ent.x : (ent.col || 0);
+    const y = (typeof ent.y === 'number') ? ent.y : (ent.row || 0);
+    // Los personajes se dibujan con los pies en el borde inferior de su tile.
+    return { x: x + 0.5, y: y + 0.4 };
+  } catch (e) { return { x: 0, y: 0 }; }
+}
+
+function _nombreDeEntidad(ent) {
+  if (!ent) return 'Entidad';
+  if (ent.name) return ent.name;
+  if (ent.kind === 'building') {
+    const def = BUILDINGS[ent.type];
+    return (def && def.name) || ent.type || 'Edificio';
+  }
+  if (ent.kind === 'pet' && ent.petType === 'dog') return 'Kidu';
+  if (ent.kind === 'resource') return ent.subtype || 'Recurso';
+  if (ent.kind === 'horse') return 'Caballo';
+  return ent.kind || 'Entidad';
+}
+
+function _tipoDeEntidad(ent) {
+  if (!ent) return '';
+  if (ent.kind === 'building') {
+    const def = BUILDINGS[ent.type];
+    return 'Edificio' + (def && def.desc ? '' : '');
+  }
+  if (ent.kind === 'player') {
+    const roles = {
+      villager: 'Aldeano', farmer: 'Campesino', shepherd: 'Pastor', guard: 'Guardia',
+      merchant: 'Mercader', elder: 'Veterano', survivor: 'Superviviente'
+    };
+    return roles[ent.npcType] || (ent.npcType ? String(ent.npcType) : 'Personaje');
+  }
+  if (ent.kind === 'pet' && ent.petType === 'dog') return 'Mascota compañera';
+  if (ent.kind === 'resource') return 'Recurso';
+  if (ent.kind === 'horse') return 'Montura';
+  return ent.kind ? String(ent.kind) : 'Entidad';
+}
+
+// Filas de datos que se enseñan en el panel del foco.
+function _datosDeEntidadParaFoco(ent) {
+  const filas = [];
+  const fila = (etq, val) => {
+    if (val == null || val === '') return;
+    filas.push(`<div style="margin:2px 0"><span style="color:#a8a8a8">${_escaparHtml(etq)}:</span> ${_escaparHtml(val)}</div>`);
+  };
+  if (!ent) return '';
+  if (ent.kind === 'pet' && ent.petType === 'dog') {
+    fila('Estado', ent.behavior === 'stay' ? 'Quieto' : 'Siguiendo');
+    fila('Modo combate', ent.combatMode ? 'Activo' : 'Pasivo');
+    fila('Lealtad', `${Math.max(0, Math.min(100, Math.floor(ent.loyalty || 60)))}/100`);
+    fila('Vida', `${ent.hp || 0}/${ent.maxHp || 0}`);
+  } else if (ent.kind === 'player') {
+    fila('Rol', _tipoDeEntidad(ent));
+    fila('Vida', `${ent.hp || 0}/${ent.maxHp || 0}`);
+    if (ent.backstory) fila('Historia', ent.backstory);
+  } else if (ent.kind === 'building') {
+    const def = BUILDINGS[ent.type];
+    if (def && def.desc) filas.push(`<div style="margin:2px 0;color:#ddd">${_escaparHtml(def.desc)}</div>`);
+    if (ent.size) fila('Tamaño', `${ent.size.w}×${ent.size.h}`);
+  } else if (ent.kind === 'resource') {
+    fila('Recurso', ent.subtype || '—');
+    fila('Posición', `${Math.floor(ent.col || 0)}, ${Math.floor(ent.row || 0)}`);
+  } else {
+    fila('Tipo', _tipoDeEntidad(ent));
+    if (ent.hp != null) fila('Vida', `${ent.hp || 0}/${ent.maxHp || 0}`);
+  }
+  return filas.join('');
+}
+
+function _crearPanelDeFoco() {
+  if (_focoPanel && document.body.contains(_focoPanel)) return _focoPanel;
+  const p = document.createElement('div');
+  p.id = 'entity-focus-panel';
+  p.style.position = 'fixed';
+  p.style.right = '18px';
+  p.style.top = '50%';
+  p.style.transform = 'translateY(-50%)';
+  p.style.width = '304px';
+  p.style.maxWidth = '86vw';
+  p.style.maxHeight = '72vh';
+  p.style.overflow = 'auto';
+  p.style.zIndex = '100200';
+  p.style.display = 'none';
+  stylePanel(p);
+  document.body.appendChild(p);
+  _focoPanel = p;
+  return p;
+}
+
+function _botonFocoHtml(id, texto, bg, color) {
+  return `<button id="${id}" style="padding:7px 10px;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:${bg};color:${color};font-size:12px;cursor:pointer">${_escaparHtml(texto)}</button>`;
+}
+
+// Pinta (o repinta) el panel del foco con la ficha y las opciones de la entidad.
+function _mostrarPanelDeFoco(ent) {
+  const panel = _crearPanelDeFoco();
+  if (!panel || !ent) return;
+  const esPerro = ent.kind === 'pet' && ent.petType === 'dog';
+  const esNpc = ent.kind === 'player';
+  const acciones = [];
+  if (esPerro) {
+    acciones.push(_botonFocoHtml('focus-btn-pet', 'Acariciar', '#2A4A2A', '#E8FFD0'));
+    acciones.push(_botonFocoHtml('focus-btn-feed', 'Dar comida', '#6E5A2A', '#FFF0C0'));
+    acciones.push(_botonFocoHtml('focus-btn-follow', ent.behavior === 'stay' ? 'Seguirme' : 'Quedarse', '#224466', '#D8EDFF'));
+    acciones.push(_botonFocoHtml('focus-btn-attack-mode', ent.combatMode ? 'Ataque: ON' : 'Ataque: OFF', ent.combatMode ? '#7A1B1B' : '#4A4A4A', '#FFE8E8'));
+  } else if (esNpc) {
+    acciones.push(_botonFocoHtml('focus-btn-follow-npc', 'Seguir', '#224466', '#D8EDFF'));
+    acciones.push(_botonFocoHtml('focus-btn-attack', 'Atacar', '#8B0000', '#FFFFFF'));
+  }
+  panel.innerHTML = `
+    <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px">
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:700;font-size:15px;color:#FFD27A;line-height:1.2">${_escaparHtml(_nombreDeEntidad(ent))}</div>
+        <div style="font-size:11px;color:#aaa;margin-top:2px">${_escaparHtml(_tipoDeEntidad(ent))}</div>
+      </div>
+      <button id="focus-btn-close" title="Cerrar" style="padding:2px 7px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:#222;color:#ddd;font-size:13px;cursor:pointer">✕</button>
+    </div>
+    <div style="font-size:12px;color:#eee;line-height:1.45">${_datosDeEntidadParaFoco(ent)}</div>
+    ${acciones.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${acciones.join('')}</div>` : ''}
+    <div style="display:flex;gap:6px;margin-top:10px">
+      ${_botonFocoHtml('focus-btn-detail', 'Ver detalle', '#3A2F1B', '#FFD27A')}
+    </div>`;
+  panel.style.display = 'block';
+
+  const cablear = (id, fn) => {
+    const el = panel.querySelector('#' + id);
+    if (!el) return;
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      try { fn(); } catch (e) { try { console.warn('Foco de entidad:', e); } catch (ee) {} }
+    });
+  };
+  cablear('focus-btn-close', () => cerrarFocoEntidad());
+  cablear('focus-btn-detail', () => abrirDetalleDeFoco());
+  if (esPerro) {
+    cablear('focus-btn-pet', () => { interactWithPetDog('pet', ent); _mostrarPanelDeFoco(ent); });
+    cablear('focus-btn-feed', () => { interactWithPetDog('feed', ent); _mostrarPanelDeFoco(ent); });
+    cablear('focus-btn-follow', () => { interactWithPetDog('toggle-follow', ent); _mostrarPanelDeFoco(ent); });
+    cablear('focus-btn-attack-mode', () => { interactWithPetDog('toggle-attack', ent); _mostrarPanelDeFoco(ent); });
+  }
+  if (esNpc) {
+    // «Seguir» y «Atacar» cambian la cámara / disparan una acción del jugador: se
+    // cierra el foco para no dejar la cámara atada a la entidad mientras el mundo
+    // sigue (es lo mismo que hacía la ficha de siempre).
+    cablear('focus-btn-follow-npc', () => { followPlayer = true; notify('Siguiendo entidad'); cerrarFocoEntidad(); });
+    cablear('focus-btn-attack', () => { try { performAction('attack'); } catch (e) { notify('Atacar (error)'); } cerrarFocoEntidad(); });
+  }
+}
+
+function _ocultarPanelDeFoco() {
+  try { if (_focoPanel) _focoPanel.style.display = 'none'; } catch (e) {}
+}
+
+// El gesto: al pulsar el botón derecho sobre algo se arma una espera. Si se suelta
+// o se arrastra antes de que venza, todo sigue como siempre (zoom con el botón
+// derecho y, al soltar, la ficha de un clic).
+function iniciarEsperaDeFoco(ev) {
+  cancelarEsperaDeFoco();
+  if (!_puedeEnfocarEntidades()) return;
+  let ent = null;
+  try {
+    const ptr = getCanvasPointerPosition(ev);
+    const w = screenToWorldFloat(ptr.x, ptr.y);
+    ent = findEntityAtWorld(w.x, w.y);
+  } catch (e) { ent = null; }
+  if (!ent) return;
+  _focoTimer = setTimeout(() => {
+    _focoTimer = null;
+    if (!rightDown || rightMoved) return;   // ya se soltó o se está arrastrando
+    try { iniciarFocoEntidad(ent); } catch (e) {}
+  }, FOCO_ESPERA_MS);
+}
+
+function cancelarEsperaDeFoco() {
+  if (_focoTimer) { try { clearTimeout(_focoTimer); } catch (e) {} _focoTimer = null; }
+}
+
+function iniciarFocoEntidad(ent) {
+  if (!ent || !_puedeEnfocarEntidades()) return;
+  cancelarEsperaDeFoco();
+  // El gesto deja de ser un arrastre de zoom: se corta aquí para que la cámara no
+  // siga al ratón mientras se enfoca.
+  isZooming = false;
+  rightDown = false;
+  rightMoved = false;
+  try { canvas.style.cursor = ''; } catch (e) {}
+  _focoConsumirClic = performance.now() + 900;
+  if (!_focoEntidad) {
+    _focoPrevCam = { zoom: zoom, camX, camY, followPlayer: !!followPlayer };
+  }
+  _focoEntidad = ent;
+  followPlayer = false;
+  camVX = 0; camVY = 0;
+  targetCam = null;
+  // Zoom progresivo (lo aplica `_actualizarFoco`): la cámara se centra con el
+  // zoom de cada fotograma, así que la entidad no se mueve de sitio.
+  _focoAnim = { t0: Date.now(), dur: 950, zoom0: zoom, zoom1: FOCO_ZOOM };
+  targetZoom = FOCO_ZOOM;
+  markCameraInput();
+  _desvanecerHudParaFoco();
+  _mostrarPanelDeFoco(ent);
+}
+
+function cerrarFocoEntidad() {
+  cancelarEsperaDeFoco();
+  cerrarDetalleDeFoco();
+  _ocultarPanelDeFoco();
+  _restaurarHudTrasFoco();
+  const prev = _focoPrevCam;
+  _focoEntidad = null;
+  _focoPrevCam = null;
+  _focoAnim = null;
+  _focoConsumirClic = 0;
+  if (prev) {
+    targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, prev.zoom));
+    try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
+    followPlayer = !!prev.followPlayer;
+    // Si se estaba siguiendo al jugador, basta con devolverle el mando; si no, la
+    // cámara vuelve suavemente (el bucle de render la interpola) a donde estaba.
+    targetCam = followPlayer ? null : { x: prev.camX, y: prev.camY };
+    markCameraInput();
+  }
+}
+
+// ── HUD: se desvanece mientras dura el foco ────────────────────────────────
+// Se oculta todo lo que cuelga del <body> menos el lienzo, el panel del foco y
+// el retrato. Se hace con una clase en el body + hoja de estilos inyectada (y no
+// elemento a elemento) para que también se esfume lo que aparezca entretanto.
+function _asegurarCssDeFoco() {
+  if (document.getElementById('entity-focus-style')) return;
+  const st = document.createElement('style');
+  st.id = 'entity-focus-style';
+  st.textContent = [
+    // El HUD está repartido en tres sitios: hijos del <body>, hijos de #app
+    // (menos #main) y dentro de #main (menos el propio lienzo). Se apagan los tres.
+    'body.meso-foco-hud > *:not(#app):not(#entity-focus-panel):not(#entity-focus-detail),',
+    'body.meso-foco-hud #app > *:not(#main),',
+    'body.meso-foco-hud #main > *:not(canvas) { transition: opacity 300ms ease; }',
+    'body.meso-foco-entidad > *:not(#app):not(#entity-focus-panel):not(#entity-focus-detail),',
+    'body.meso-foco-entidad #app > *:not(#main),',
+    'body.meso-foco-entidad #main > *:not(canvas) { opacity: 0 !important; pointer-events: none !important; }'
+  ].join('\n');
+  document.head.appendChild(st);
+}
+
+function _desvanecerHudParaFoco() {
+  try {
+    _asegurarCssDeFoco();
+    _focoHudOculto = true;
+    document.body.classList.add('meso-foco-hud', 'meso-foco-entidad');
+  } catch (e) {}
+}
+
+function _restaurarHudTrasFoco() {
+  if (!_focoHudOculto) return;
+  _focoHudOculto = false;
+  try {
+    document.body.classList.remove('meso-foco-entidad');
+    // La clase de la transición se retira cuando ya ha terminado el fundido.
+    setTimeout(() => {
+      try { if (!_focoHudOculto) document.body.classList.remove('meso-foco-hud'); } catch (e) {}
+    }, 360);
+  } catch (e) {}
+}
+
+// Opacidad animada del HUD DIBUJADO EN EL LIENZO (reloj, minimapa, objetivo,
+// guía...). No es DOM, así que no se le puede poner una transición CSS: se
+// funde a mano fotograma a fotograma mientras dura el foco (o el retrato).
+function _actualizarAlphaHudDeFoco(now) {
+  const t = Number(now) || Date.now();
+  const dt = _focoHudAlphaAt ? Math.min(0.25, Math.max(0, (t - _focoHudAlphaAt) / 1000)) : 0;
+  _focoHudAlphaAt = t;
+  const objetivo = (_focoEntidad || _focoDetalle) ? 0 : 1;
+  if (dt > 0) {
+    const paso = dt / 0.28;   // fundido de ~280 ms
+    if (_focoHudAlpha > objetivo) _focoHudAlpha = Math.max(objetivo, _focoHudAlpha - paso);
+    else if (_focoHudAlpha < objetivo) _focoHudAlpha = Math.min(objetivo, _focoHudAlpha + paso);
+  } else if (!_focoEntidad && !_focoDetalle) {
+    _focoHudAlpha = 1;
+  }
+  return _focoHudAlpha;
+}
+
+// Lienzo temporal del tamaño del principal donde se pinta el HUD para poder
+// volcarlo con opacidad. Se limpia en cada uso.
+function _lienzoHudParaFoco() {
+  if (!_focoHudCv) _focoHudCv = document.createElement('canvas');
+  if (_focoHudCv.width !== canvas.width || _focoHudCv.height !== canvas.height) {
+    _focoHudCv.width = canvas.width;
+    _focoHudCv.height = canvas.height;
+  }
+  const g = _focoHudCv.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, _focoHudCv.width, _focoHudCv.height);
+  try { g.setTransform(ESCALA_RENDER, 0, 0, ESCALA_RENDER, 0, 0); } catch (e) {}
+  g.imageSmoothingEnabled = false;
+  return g;
+}
+
+// Cada fotograma, con el foco activo: interpolación del zoom y cámara SIEMPRE
+// centrada en la entidad. Al centrar con el zoom ya aplicado, la imagen crece
+// alrededor de la entidad (dolly-in) en vez de desplazarse de lado.
+function _centrarCamaraEnEntidad(ent) {
+  const p = _posDeEntidad(ent);
+  if (viewMode === 'iso') {
+    const pr = projectIso(p.x, p.y);
+    camX = anchoVista() / 2 - pr.x;
+    camY = altoVista() / 2 - pr.y;
+  } else {
+    const ts = getTileSize();
+    camX = anchoVista() / 2 - p.x * ts;
+    camY = altoVista() / 2 - p.y * ts;
+  }
+  clampCamera();
+}
+
+function _actualizarFoco(now) {
+  const ent = _focoEntidad;
+  if (!ent) return false;
+  // Si la entidad se murió o desapareció, el foco ya no tiene sentido.
+  try {
+    if (ent !== player && ent.kind !== 'building' && entities.indexOf(ent) < 0) {
+      cerrarFocoEntidad();
+      return false;
+    }
+  } catch (e) {}
+  try {
+    let z = FOCO_ZOOM;
+    if (_focoAnim) {
+      const t = Math.max(0, Math.min(1, (now - _focoAnim.t0) / _focoAnim.dur));
+      const suave = t * t * (3 - 2 * t);
+      z = _focoAnim.zoom0 + (_focoAnim.zoom1 - _focoAnim.zoom0) * suave;
+      if (t >= 1) _focoAnim = null;
+    }
+    zoom = z;
+    targetZoom = z;
+    zoomAnimating = false;
+    camVX = 0; camVY = 0;
+    targetCam = null;
+    _centrarCamaraEnEntidad(ent);
+    markCameraInput();
+    try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(z); } catch (e) {}
+  } catch (e) {}
+  return true;
+}
+
+// ── RETRATO A PANTALLA COMPLETA («Ver detalle») ────────────────────────────
+function _crearDetalleDeFoco() {
+  if (_focoDetalleEl && document.body.contains(_focoDetalleEl)) return _focoDetalleEl;
+  const el = document.createElement('div');
+  el.id = 'entity-focus-detail';
+  el.style.position = 'fixed';
+  el.style.left = '0'; el.style.top = '0';
+  el.style.width = '100%'; el.style.height = '100%';
+  el.style.background = '#000';
+  el.style.zIndex = '100500';
+  el.style.display = 'none';
+  el.style.opacity = '0';
+  el.style.transition = 'opacity 240ms ease';
+  const cv = document.createElement('canvas');
+  cv.style.width = '100%'; cv.style.height = '100%'; cv.style.display = 'block';
+  el.appendChild(cv);
+  const pista = document.createElement('div');
+  pista.textContent = 'Clic derecho o Esc para volver';
+  pista.style.position = 'absolute';
+  pista.style.left = '50%';
+  pista.style.bottom = '20px';
+  pista.style.transform = 'translateX(-50%)';
+  pista.style.color = 'rgba(255,210,122,0.75)';
+  pista.style.font = '13px sans-serif';
+  pista.style.pointerEvents = 'none';
+  el.appendChild(pista);
+  el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); cerrarDetalleDeFoco(); });
+  el.addEventListener('mousedown', (ev) => { ev.preventDefault(); ev.stopPropagation(); cerrarDetalleDeFoco(); });
+  document.body.appendChild(el);
+  _focoDetalleEl = el;
+  _focoDetalleCv = cv;
+  return el;
+}
+
+function abrirDetalleDeFoco() {
+  if (!_focoEntidad || _focoDetalle) return;
+  const el = _crearDetalleDeFoco();
+  if (!el) return;
+  _focoDetalle = true;
+  _focoDetalleT0 = performance.now();
+  el.style.display = 'block';
+  el.style.opacity = '0';
+  // Forzar un reflow antes de subir la opacidad: así la transición se ve.
+  try { void el.offsetHeight; } catch (e) {}
+  el.style.opacity = '1';
+  try { el.focus({ preventScroll: true }); } catch (e) {}
+  if (!_focoDetalleRaf) _focoDetalleRaf = requestAnimationFrame(_bucleDeDetalle);
+}
+
+function cerrarDetalleDeFoco() {
+  if (!_focoDetalle) return;
+  _focoDetalle = false;
+  if (_focoDetalleRaf) { try { cancelAnimationFrame(_focoDetalleRaf); } catch (e) {} _focoDetalleRaf = 0; }
+  const el = _focoDetalleEl;
+  if (!el) return;
+  el.style.opacity = '0';
+  setTimeout(() => { try { if (!_focoDetalle) el.style.display = 'none'; } catch (e) {} }, 260);
+}
+
+function _bucleDeDetalle() {
+  _focoDetalleRaf = 0;
+  if (!_focoDetalle) return;
+  try { _dibujarDetalleDeFoco(); } catch (e) {}
+  if (_focoDetalle) _focoDetalleRaf = requestAnimationFrame(_bucleDeDetalle);
+}
+
+function _dibujarDetalleDeFoco() {
+  const ent = _focoEntidad;
+  const cv = _focoDetalleCv;
+  if (!ent || !cv) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(1, window.innerWidth);
+  const H = Math.max(1, window.innerHeight);
+  const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  const g = cv.getContext('2d');
+  if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+
+  const t = Math.min(1, (performance.now() - _focoDetalleT0) / 650);
+  const ease = t * t * (3 - 2 * t);
+  const altoBase = Math.min(H * 0.70, W * 0.55);
+  const alto = altoBase * (0.72 + 0.28 * ease);
+  const cx = W / 2;
+  const cy = H * 0.44;
+
+  g.globalAlpha = Math.min(1, 0.15 + t * 1.2);
+  _dibujarRetratoDeEntidad(g, ent, cx, cy, alto);
+  g.globalAlpha = 1;
+
+  const alfaTexto = Math.max(0, Math.min(1, (t - 0.30) / 0.55));
+  if (alfaTexto > 0) {
+    g.globalAlpha = alfaTexto;
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.fillStyle = '#FFD27A';
+    g.font = `bold ${Math.round(Math.max(20, Math.min(42, H * 0.042)))}px Georgia, serif`;
+    g.fillText(_nombreDeEntidad(ent), cx, H * 0.88);
+    g.fillStyle = 'rgba(232,224,206,0.72)';
+    g.font = `${Math.round(Math.max(12, Math.min(18, H * 0.018)))}px sans-serif`;
+    g.fillText(_tipoDeEntidad(ent), cx, H * 0.88 + Math.round(Math.max(18, Math.min(28, H * 0.028))));
+    g.globalAlpha = 1;
+  }
+}
+
+// Pinta la entidad «en retrato»: centrada en (cx, cy) y con `alto` px de altura.
+// Todos los casos usan el arte del propio juego (muñeco procedural, animales o
+// sprites de la biblioteca de entidades), sólo que a tamaño grande.
+function _dibujarRetratoDeEntidad(g, ent, cx, cy, alto) {
+  if (!g || !ent) return false;
+  const ahora = Date.now();
+  try {
+    // ── Personajes (NPC del mundo y el propio jugador) ──────────────────────
+    if (ent.kind === 'player') {
+      const claveNpc = ent.npcType === 'commissar' ? 'commissar'
+        : (ent.npcType === 'priestess' ? 'priestess' : null);
+      const imgNpc = claveNpc && (
+        (window._ENTITY_BITMAPS && window._ENTITY_BITMAPS[claveNpc]) ||
+        (window._SPRITE_IMAGES && window._SPRITE_IMAGES[claveNpc]));
+      if (imgNpc) {
+        const iw = imgNpc.naturalWidth || imgNpc.width || 1;
+        const ih = imgNpc.naturalHeight || imgNpc.height || 1;
+        const esc = Math.min(alto / ih, (alto * 1.4) / iw);
+        const w = Math.max(1, Math.round(iw * esc));
+        const h = Math.max(1, Math.round(ih * esc));
+        g.drawImage(imgNpc, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
+        return true;
+      }
+      const grid = Math.max(1, getHumanoidSpriteGridSize());
+      const escala = Math.max(1, Math.floor(alto / grid));
+      const lado = grid * escala;
+      const px = Math.round(cx - lado / 2);
+      const py = Math.round(cy - lado / 2);
+      const paleta = ent.palette || DEFAULT_PALETTE;
+      let anim = null;
+      try { anim = characterAnimState(ent, ahora); } catch (e) {}
+      drawCharacterPixels(g, paleta, px, py, escala, { dir: 'down', frame: 0, anim });
+      if (ent.armored) {
+        try { drawSoldierKit(g, px, py, escala, { dir: 'down', epoch: window._currentEpoch || 'mesopotamia', anim }); } catch (e) {}
+      }
+      return true;
+    }
+
+    // ── Animales (perro, caballo, ...) ──────────────────────────────────────
+    const animal = (ent.kind === 'pet' && ent.petType === 'dog') ? 'dog'
+      : (ent.kind === 'pet' && ent.petType) ? String(ent.petType)
+      : (ent.kind === 'animal' && (ent.animalType || ent.type)) ? String(ent.animalType || ent.type)
+      : (ent.kind === 'horse') ? 'horse'
+      : null;
+    if (animal) {
+      const ancho = animal === 'dog' ? alto * 1.35 : alto * 1.45;
+      drawAnimal(g, animal, cx, cy + alto * 0.42, ancho, { state: 'idle', now: ahora });
+      return true;
+    }
+
+    // ── Edificios y objetos: sprite registrado, en píxeles grandes ──────────
+    const clave = ent.type || ent.subtype || ent.kind;
+    const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[clave];
+    if (def) {
+      const gw = Math.max(1, def.gridW || def.grid || 9);
+      const gh = Math.max(1, def.gridH || def.grid || 9);
+      const celda = Math.max(1, Math.floor(Math.min(alto / gh, (alto * 1.5) / gw)));
+      const x0 = Math.round(cx - (gw * celda) / 2);
+      const y0 = Math.round(cy - (gh * celda) / 2);
+      const pixeles = def.pixels || [];
+      for (let i = 0; i < pixeles.length; i++) {
+        const p = pixeles[i];
+        if (!p || !p[2]) continue;
+        g.fillStyle = p[2];
+        g.fillRect(x0 + p[0] * celda, y0 + p[1] * celda, celda, celda);
+      }
+      return true;
+    }
+    const img = (window._ENTITY_BITMAPS && window._ENTITY_BITMAPS[clave]) ||
+      (window._SPRITE_IMAGES && window._SPRITE_IMAGES[clave]) ||
+      (window._ICON_BITMAPS && window._ICON_BITMAPS[clave]);
+    if (img) {
+      const iw = img.naturalWidth || img.width || 1;
+      const ih = img.naturalHeight || img.height || 1;
+      const esc = Math.min(alto / ih, (alto * 1.5) / iw);
+      const w = Math.max(1, Math.round(iw * esc));
+      const h = Math.max(1, Math.round(ih * esc));
+      g.drawImage(img, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
+      return true;
+    }
+  } catch (e) { /* si el arte falla, el fondo negro se queda solo */ }
+  return false;
+}
+
+// Pequeña API para depurar desde la consola (y para las pruebas).
+try {
+  window.MESO_FOCO = {
+    enfocar: (ent) => iniciarFocoEntidad(ent || null),
+    cerrar: () => cerrarFocoEntidad(),
+    detalle: () => abrirDetalleDeFoco(),
+    entidad: () => _focoEntidad,
+    activo: () => !!_focoEntidad,
+    enDetalle: () => !!_focoDetalle,
+    // Ayudas para probarlo desde la consola: buscar lo que hay en un punto,
+    // listar entidades y pasar de mundo a pantalla (px lógicos del lienzo).
+    buscar: (x, y) => { try { return findEntityAtWorld(x, y); } catch (e) { return null; } },
+    entidades: () => { try { return entities.slice(); } catch (e) { return []; } },
+    pantalla: (x, y) => { try { return worldToScreen(x, y); } catch (e) { return null; } }
+  };
+} catch (e) {}
+
 // persistence: save player pos when it changes
 let _lastSavedPos = null;
 let _lastPosTriggeredAppSaveAt = 0;
@@ -24910,11 +25715,16 @@ function drawTreeTemplateSway(tpl, scale, cx, cy, bendPx) {
       const dx = sx - sway.pad * s;
       const dw = sway.canvas.width * s;
       const dh = sway.canvas.height * s;
-      ctx.drawImage(sway.canvas, dx, sy, dw, dh);
+      // Sequía: el mismo lienzo pre-renderizado, teñido de amarillo (cacheado).
+      const lienzo = _tinteSequiaPaso > 0 ? _lienzoConTinteSequia(sway.canvas) : sway.canvas;
+      ctx.drawImage(lienzo, dx, sy, dw, dh);
       window._drawImageCalls = (window._drawImageCalls || 0) + 1;
       return { x: sx, y: sy, w: spriteW, h: spriteH, cx: sx + spriteW / 2 };
     }
-    drawTreePixels(ctx, { pixels: tpl, h: maxY + 1 }, sx, sy, s, { bend: Number(bendPx) || 0 });
+    drawTreePixels(ctx, { pixels: tpl, h: maxY + 1 }, sx, sy, s, {
+      bend: Number(bendPx) || 0,
+      color: _tinteSequiaPaso > 0 ? _colorConTinteSequia : null
+    });
     return { x: sx, y: sy, w: spriteW, h: spriteH, cx: sx + spriteW / 2 };
   } catch (e) { return null; }
 }
@@ -24937,7 +25747,8 @@ function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase) {
     const offY = cyBase - alto + alto * 0.08;
     const prev = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(rec.canvas, Math.round(offX) - rec.pad, Math.round(offY) - rec.pad);
+    const lienzo = _tinteSequiaPaso > 0 ? _lienzoConTinteSequia(rec.canvas) : rec.canvas;
+    ctx.drawImage(lienzo, Math.round(offX) - rec.pad, Math.round(offY) - rec.pad);
     ctx.imageSmoothingEnabled = prev;
     try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
     return true;
@@ -25022,7 +25833,7 @@ function drawTreesVisible() {
         if (r >= _treePlayerRow) {
           window._deferredForestTrees.push({ arte: claveArteBosque, w: ancho, h: alto, cx, cy: cy + 2, depth: r + 1, col: c, row: r, fase });
         } else if (!dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase)) {
-          drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, { noShadow: true, sway: 0.8, phase: fase });
+          drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, { noShadow: true, sway: 0.8, phase: fase, plantTint: true });
         }
         continue;
       }
@@ -25149,7 +25960,7 @@ function drawTreeOcclusionOverlay(ent) {
       if (variant === 'tallgrass' && (window._currentEpoch || 'mesopotamia') === 'urss') return null;
       if (variant === 'weed' && hasRegisteredSprite('weed')) {
         const sz = Math.max(tileSize * 0.46, Math.round(tileSize * (ent.size || 0.95) * 1.38));
-        drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent) });
+        drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
         return { x: x + tileSize * 0.5, y: y + tileSize * 0.98 - sz, dist: Math.hypot(ex - player.x, ey - player.y) };
       }
       const tpl = GLOBAL_TREE_TEMPLATES[6];
@@ -25180,7 +25991,7 @@ function drawTreeOcclusionOverlay(ent) {
       const aspect = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(renderVariant)));
       const spriteW = Math.max(tileSize * 0.46, Math.round(spriteH * aspect));
       const jitterX = Math.floor((tileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
-      drawEntitySpriteAt(renderVariant, x + tileSize * 0.5 + jitterX, y + tileSize, spriteW, spriteH, { noShadow: true, ent, sway: 1.3, phase: swayPhaseOf(ent) });
+      drawEntitySpriteAt(renderVariant, x + tileSize * 0.5 + jitterX, y + tileSize, spriteW, spriteH, { noShadow: true, ent, sway: 1.3, phase: swayPhaseOf(ent), plantTint: true });
       return { x: x + tileSize * 0.5 + jitterX, y: y - spriteH * 0.35, dist: Math.hypot(ex - player.x, ey - player.y) };
     }
 
@@ -29731,7 +30542,11 @@ canvas.addEventListener('mousemove', e => {
   if (rightDown) {
     const dx = e.clientX - rightDownX;
     const dy = e.clientY - rightDownY;
-    if (Math.hypot(dx, dy) > 6) rightMoved = true;
+    if (Math.hypot(dx, dy) > 6) {
+      rightMoved = true;
+      // Arrastrar es zoom, no enfocar: se cancela la espera del foco.
+      cancelarEsperaDeFoco();
+    }
   }
 
   hoverCell = screenToWorld(mx, my);
@@ -29781,6 +30596,18 @@ canvas.addEventListener('mousedown', e => {
     e.preventDefault();
     return;
   }
+  // Con el foco de entidad abierto, cualquier clic (izquierdo o derecho) lo cierra
+  // y no hace nada más: se sale del zoom antes de seguir jugando.
+  if (_focoEntidad && (e.button === 0 || e.button === 2)) {
+    try { cerrarFocoEntidad(); } catch (err) {}
+    // El `click` llega después de este `mousedown`: se traga para que no dispare
+    // el arma ni abra la lista de acciones del jugador. Igual con el `contextmenu`
+    // del botón derecho, que si no abriría la ficha de la entidad.
+    _focoTragarClicHasta = performance.now() + 400;
+    _focoConsumirClic = performance.now() + 400;
+    e.preventDefault();
+    return;
+  }
   if (e.button === 0 && petRadialMenuActive) {
     if (petRadialMenuMode === 'play') {
       const shouldClose = executePetRadialSelection();
@@ -29804,6 +30631,8 @@ canvas.addEventListener('mousedown', e => {
     zoomStartY = e.clientY;
     zoomStart = zoom;
     canvas.style.cursor = 'ns-resize';
+    // Mantener pulsado sobre una entidad enfoca; soltar rápido la ficha de siempre.
+    try { iniciarEsperaDeFoco(e); } catch (err) {}
     e.preventDefault();
   } else if (e.button === 0) {
     // TRAZO (lanzar un objeto / marcar la ruta del perro) VA LO PRIMERO. Lo que
@@ -29941,6 +30770,8 @@ canvas.addEventListener('mousedown', e => {
 // ensure mouseup clears panning/zooming even if released outside canvas
 document.addEventListener('mouseup', (e) => {
   try { observatory.manejarPunteroArriba(); } catch (err) {}
+  // Soltar el botón derecho antes de tiempo cancela la espera del foco de entidad.
+  cancelarEsperaDeFoco();
   // Al soltar se cierra el trazo: es cuando se lanza el objeto o se da la orden
   // al perro. Va lo primero para que el resto de manejadores no hagan nada raro.
   if (_trazo) {
@@ -30050,6 +30881,8 @@ try {
 canvas.addEventListener('click', e => {
   try {
     if (observatory.estaAbierto()) return;
+    // El clic que cierra el foco de entidad no debe disparar nada más.
+    if (_focoEntidad || performance.now() < _focoTragarClicHasta) return;
     if (clicConsumidoPorDialogo()) return;
     if (player && player.equipped === 'makarov_pm' && window._gameStarted && !startLocked) {
       const ptr = getCanvasPointerPosition(e);
@@ -30096,6 +30929,7 @@ canvas.addEventListener('mousemove', e => {
 canvas.addEventListener('click', e => {
   try {
     if (!window._gameStarted || startLocked || editMode || observatory.estaAbierto()) return;
+    if (_focoEntidad || performance.now() < _focoTragarClicHasta) return;
     if (clicConsumidoPorDialogo()) return;
     const ptr = getCanvasPointerPosition(e);
     const w = screenToWorldFloat(ptr.x, ptr.y);
@@ -30116,6 +30950,8 @@ canvas.addEventListener('wheel', (ev) => {
     ev.preventDefault();
     return;
   }
+  // Con una entidad enfocada la cámara la sigue: la rueda no la desencuadra.
+  if (_focoEntidad) { ev.preventDefault(); return; }
   ev.preventDefault();
   const ptr = getCanvasPointerPosition(ev);
   const mx = ptr.x;
@@ -30144,6 +30980,10 @@ canvas.addEventListener('contextmenu', e => {
   e.preventDefault();
   if (startLocked && !window._standaloneEditorMode) return;
   if (observatory.estaAbierto()) return;
+  // El clic derecho que acaba de enfocar (mantener pulsado) no debe abrir además
+  // la ficha: el gesto es uno solo.
+  if (_focoEntidad) return;
+  if (performance.now() < _focoConsumirClic) return;
   // if user is zooming or panning, don't set move target
   if (isZooming || isPanning) return;
   const ptr = getCanvasPointerPosition(e);
@@ -30590,6 +31430,12 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter') {
     // toggle guide instead of advancing classical turns
     const g = document.getElementById('game-guide'); if (g) g.style.display = g.style.display === 'none' ? 'block' : 'none';
+  }
+  // Esc cierra el FOCO DE ENTIDAD (y antes su «Ver detalle») antes que nada.
+  if (e.key === 'Escape' && (_focoDetalle || _focoEntidad)) {
+    cerrarFocoEntidad();
+    e.preventDefault();
+    return;
   }
   // Esc cierra la GUÍA (los documentos) antes que nada: si está abierta, es lo
   // que el jugador está mirando.
@@ -31591,19 +32437,462 @@ function postMapInit() {
   } catch (e) {}
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  CLIMA, FESTIVALES Y AVISOS CON DESTINO
+// ═══════════════════════════════════════════════════════════════════════════
+// Los eventos del mundo (engine/event-manager.js) sólo decían «pasa algo»: el
+// jugador leía el aviso y no sabía dónde mirar. Aquí cada evento se traduce a un
+// LUGAR del mapa, todos los avisos llevan ese destino y un clic en la notificación
+// lleva la cámara allí (con un anillo que marca el punto).
+//
+// La SEQUÍA además se VE: las plantas se van amarilleando poco a poco. El tinte
+// se aplica sobre los sprites ya cacheados de árboles, matas y cultivos, así que
+// no cuesta un fillRect de más por planta.
+
+function _suavizar(t) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+}
+
+function nivelSequiaActual() {
+  try {
+    if (SEQUIA.inicio < 0) return 0;
+    const t = SEQUIA.t;
+    if (t < SEQUIA.fin) {
+      const rampa = Math.max(6, SEQUIA.dur * 0.35);
+      return _suavizar((t - SEQUIA.inicio) / rampa);
+    }
+    return Math.max(0, 1 - (t - SEQUIA.fin) / Math.max(1, SEQUIA.fadeDur));
+  } catch (e) { return 0; }
+}
+
+function iniciarSequia(horas) {
+  const dur = Math.max(20, ((Number(horas) || 30) / 24) * DAY_SECONDS);
+  SEQUIA.inicio = SEQUIA.t;
+  SEQUIA.fin = SEQUIA.t + dur;
+  SEQUIA.dur = dur;
+  SEQUIA.finAvisada = false;
+  SEQUIA.nivel = 0;
+  return { dur, horas: +(dur * 24 / DAY_SECONDS).toFixed(1) };
+}
+
+function tickClima(dt) {
+  try {
+    const d = Math.max(0, Number(dt) || 0);
+    if (d > 0) SEQUIA.t += d;
+    if (SEQUIA.inicio >= 0) {
+      SEQUIA.nivel = nivelSequiaActual();
+      if (!SEQUIA.finAvisada && SEQUIA.t >= SEQUIA.fin) {
+        SEQUIA.finAvisada = true;
+        try { addLog('La sequía amaina; las plantas recuperan su color.'); } catch (e) {}
+        try { notify('La sequía amaina: las plantas vuelven a su color.', { focus: _focoCultivos(player.x || 0, player.y || 0) }); } catch (e) {}
+      }
+      if (SEQUIA.t >= SEQUIA.fin + SEQUIA.fadeDur) {
+        SEQUIA.inicio = -1; SEQUIA.fin = -1; SEQUIA.nivel = 0;
+      }
+    } else {
+      SEQUIA.nivel = 0;
+    }
+    const paso = Math.round(SEQUIA.nivel * 4) / 4;
+    if (paso !== _tinteSequiaPaso) {
+      _tinteSequiaPaso = paso;
+      // El rótulo «Día N · SEQUÍA» se refresca al cambiar de tramo (4 veces por
+      // sequía), no en cada fotograma: el HUD de colonia no se repinta solo.
+      try { if (typeof actualizarHudDeColonia === 'function') actualizarHudDeColonia(); } catch (e) {}
+    }
+  } catch (e) {}
+}
+
+// Tinte de sequía sobre un lienzo ya dibujado. `source-atop` respeta la silueta
+// (fuera del sprite no pinta nada) y deja pasar parte del color original, así se
+// conservan las luces y sombras del pixel-art. Se cachea por lienzo y por paso.
+function _lienzoConTinteSequia(src) {
+  try {
+    const paso = _tinteSequiaPaso;
+    if (!src || paso <= 0) return src;
+    // El nivel cambia en pasos: al cambiar se tira TODO el tinte anterior. Así
+    // sólo vive en memoria el del nivel actual y no se acumulan 5-6 copias de
+    // cada árbol (eran decenas de MB con el bosque entero).
+    if (_tinteSequiaPasoCache !== paso) {
+      _tinteSequiaCache = new WeakMap();
+      _tinteSequiaPasoCache = paso;
+      _tinteSequiaColores.clear();
+    }
+    let porPaso = _tinteSequiaCache.get(src);
+    if (!porPaso) { porPaso = new Map(); _tinteSequiaCache.set(src, porPaso); }
+    const cacheado = porPaso.get(paso);
+    if (cacheado) return cacheado;
+    const w = Math.max(1, src.width || src.naturalWidth || 0);
+    const h = Math.max(1, src.height || src.naturalHeight || 0);
+    if (!w || !h) return src;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(src, 0, 0, w, h);
+    g.globalCompositeOperation = 'source-atop';
+    // Suficiente para que el verde tire a amarillo, pero sin borrar el sombreado
+    // del pixel-art (una sequía no pinta las plantas de oro macizo).
+    g.globalAlpha = Math.min(0.7, 0.12 + 0.44 * paso);
+    g.fillStyle = '#D8AE3E';
+    g.fillRect(0, 0, w, h);
+    porPaso.set(paso, cv);
+    return cv;
+  } catch (e) { return src; }
+}
+
+// Igual, pero para el camino que pinta píxel a píxel (fillStyle por píxel).
+function _colorConTinteSequia(color) {
+  try {
+    const paso = _tinteSequiaPaso;
+    if (!color || paso <= 0 || typeof color !== 'string') return color;
+    if (color.charAt(0) !== '#' || (color.length !== 7 && color.length !== 4)) return color;
+    const key = color + '|' + paso;
+    const hit = _tinteSequiaColores.get(key);
+    if (hit) return hit;
+    let r, g, b;
+    if (color.length === 4) {
+      r = parseInt(color[1] + color[1], 16);
+      g = parseInt(color[2] + color[2], 16);
+      b = parseInt(color[3] + color[3], 16);
+    } else {
+      r = parseInt(color.substr(1, 2), 16);
+      g = parseInt(color.substr(3, 2), 16);
+      b = parseInt(color.substr(5, 2), 16);
+    }
+    if (![r, g, b].every(Number.isFinite)) return color;
+    const a = Math.min(0.68, 0.12 + 0.44 * paso);
+    const out = 'rgb(' + Math.round(r * (1 - a) + 216 * a) + ','
+      + Math.round(g * (1 - a) + 174 * a) + ','
+      + Math.round(b * (1 - a) + 62 * a) + ')';
+    if (_tinteSequiaColores.size > 500) _tinteSequiaColores.clear();
+    _tinteSequiaColores.set(key, out);
+    return out;
+  } catch (e) { return color; }
+}
+
+// ── FESTIVAL: LA GENTE SE REÚNE Y CELEBRA ─────────────────────────────────
+function _centroDeVilla(v) {
+  if (!v) return null;
+  try {
+    if (v.houses && v.houses.length) {
+      let c = 0, r = 0;
+      v.houses.forEach(h => { c += h.c; r += h.r; });
+      return { col: c / v.houses.length + 0.5, row: r / v.houses.length + 0.5 };
+    }
+    return { col: (v.minC + v.maxC) / 2, row: (v.minR + v.maxR) / 2 };
+  } catch (e) { return null; }
+}
+
+// La fiesta se pone donde la gente ya se reúne: templo, plaza, mercado...
+function _puntoDeFestejo(v) {
+  if (!v || !v.houses || !v.houses.length) return null;
+  const preferidos = ['temple', 'ziggurat', 'mesopotamian_arch', 'fountain', 'market', 'party_hq', 'state_clinic'];
+  for (const tipo of preferidos) {
+    const h = v.houses.find(x => x && (x.variant || x.type) === tipo);
+    if (h) {
+      const sz = getBuildingSize(tipo);
+      return { col: h.c + (sz.w || 1) / 2, row: h.r + (sz.h || 1) / 2 };
+    }
+  }
+  return _centroDeVilla(v);
+}
+
+function _villaMasCercana(refC, refR) {
+  try {
+    const lista = window._VILLAGES || [];
+    let mejor = null, mejorD = Infinity;
+    for (const v of lista) {
+      const c = _centroDeVilla(v);
+      if (!c) continue;
+      const d = Math.hypot(c.col - refC, c.row - refR);
+      if (d < mejorD) { mejorD = d; mejor = v; }
+    }
+    return mejor;
+  } catch (e) { return null; }
+}
+
+function terminarFestival() {
+  try {
+    window._festival = null;
+    for (const en of entities) {
+      if (!en || !en._fiesta) continue;
+      delete en._fiesta;
+      delete en._pose;
+      if (en._fiestaVelOriginal !== undefined) { en.speed = en._fiestaVelOriginal; delete en._fiestaVelOriginal; }
+    }
+  } catch (e) {}
+}
+
+function iniciarFestival(ev) {
+  try {
+    terminarFestival();
+    const pc = player.x || 0, pr = player.y || 0;
+    const villa = _villaMasCercana(pc, pr) || ((window._VILLAGES || [])[0] || null);
+    const punto = (villa && _puntoDeFestejo(villa)) || { col: pc + 0.5, row: pr + 0.5 };
+    const durSeg = Math.max(20, Number(ev && ev.impact && ev.impact.duration) || 60);
+    const hasta = Date.now() + durSeg * 1000;
+    const info = {
+      col: punto.col,
+      row: punto.row,
+      until: hasta,
+      name: (villa && villa.name) || 'la aldea',
+      villageId: villa ? villa.id : null,
+      vecinos: 0
+    };
+    window._festival = info;
+    // Los vecinos de la zona dejan lo que hacen y se van a la plaza. Se marcan
+    // con `_fiesta`; el bucle de NPC los pasea hasta el centro y los pone a
+    // bailar/celebrar (ver más abajo, en la simulación de NPC).
+    const limite = 55;
+    for (const en of entities) {
+      if (!en || !en.id || en.id.indexOf('npc-') !== 0) continue;
+      if (en._deadAt || (en._deadUntil && en._deadUntil > Date.now())) continue;
+      if (en._interiorNpc) continue;
+      if (en._keepPost || en.isGateGuard || en.isFisher || en._hostile) continue;
+      if (en.col === -999) {
+        if (en._prevCol === undefined) continue;
+        en.col = en._prevCol; en.row = en._prevRow;
+        en.x = en.col; en.y = en.row;
+        delete en._prevCol; delete en._prevRow;
+      }
+      const ex = (typeof en.x === 'number') ? en.x : en.col;
+      const ey = (typeof en.y === 'number') ? en.y : en.row;
+      if (!Number.isFinite(ex) || !Number.isFinite(ey)) continue;
+      const distAlCentro = Math.hypot(ex - punto.col, ey - punto.row);
+      if (distAlCentro > limite) continue;
+      // Los que están LEJOS (fuera de pantalla) se acercan de golpe a las afueras
+      // de la plaza y entran andando. Si vinieran desde su casa, el jugador
+      // llegaría al aviso y encontraría la plaza vacía: sólo se mueven los NPC
+      // que se dibujan, así que los de fuera no andarían hasta enfocar la cámara.
+      if (distAlCentro > 10) {
+        for (let intento = 0; intento < 14; intento++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 3 + Math.random() * 2.6;
+          const tc = Math.round(punto.col + Math.cos(ang) * rad);
+          const tr = Math.round(punto.row + Math.sin(ang) * rad);
+          if (tc < 1 || tr < 1 || tc >= COLS - 1 || tr >= ROWS - 1) continue;
+          if (grid[tr] && grid[tr][tc]) continue;
+          if (isRiver(tc, tr)) continue;
+          en.col = tc; en.row = tr; en.x = tc; en.y = tr;
+          if (en.moveTarget) delete en.moveTarget;
+          break;
+        }
+      }
+      if (en._fiestaVelOriginal === undefined) en._fiestaVelOriginal = Number.isFinite(en.speed) ? en.speed : 1.2;
+      en.speed = Math.max(en.speed || 1.2, 1.9);
+      en._fiesta = { x: punto.col, y: punto.row, until: hasta };
+      en.nextMove = 0;
+      info.vecinos++;
+      if (info.vecinos >= 45) break;
+    }
+    try { sfx('festival'); } catch (e) {}
+    return info;
+  } catch (e) {
+    console.warn('iniciarFestival', e);
+    return { col: player.x || 0, row: player.y || 0, name: 'la aldea', vecinos: 0 };
+  }
+}
+
+// ── DESTINOS DE LOS AVISOS ────────────────────────────────────────────────
+function _focoCultivos(refC, refR) {
+  try {
+    if (_crops.size) {
+      let mejor = null, mejorD = Infinity;
+      _crops.forEach((crop, key) => {
+        const p = String(key).split(',');
+        const c = Number(p[0]), r = Number(p[1]);
+        const d = Math.hypot(c - refC, r - refR);
+        if (d < mejorD) { mejorD = d; mejor = { col: c + 0.5, row: r + 0.5 }; }
+      });
+      if (mejor) return { col: mejor.col, row: mejor.row, label: 'los cultivos' };
+    }
+  } catch (e) {}
+  return _focoEdificio(['farm', 'collective_farm', 'sheepfold'], refC, refR, 'la granja') ||
+    { col: refC + 0.5, row: refR + 0.5, label: 'los campos' };
+}
+
+function _focoEdificio(tipos, refC, refR, label) {
+  try {
+    const set = new Set(tipos || []);
+    let mejor = null, mejorD = Infinity;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const info = getCellInfo(c, r);
+        if (!info || !info.isBase || !set.has(info.type)) continue;
+        const sz = getBuildingSize(info.type);
+        const cx = info.baseCol + (sz.w || 1) / 2;
+        const cy = info.baseRow + (sz.h || 1) / 2;
+        const d = Math.hypot(cx - refC, cy - refR);
+        if (d < mejorD) { mejorD = d; mejor = { col: cx, row: cy, label: label || 'el edificio' }; }
+      }
+    }
+    return mejor;
+  } catch (e) { return null; }
+}
+
+// Destino para un aviso sobre una criatura/personaje concreto.
+function _focoDeEntidad(ent, label) {
+  try {
+    if (!ent) return null;
+    const x = (typeof ent.x === 'number') ? ent.x : ent.col;
+    const y = (typeof ent.y === 'number') ? ent.y : ent.row;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { col: x + 0.5, row: y + 0.4, label: label || ent.name || 'el personaje' };
+  } catch (e) { return null; }
+}
+
+function _focoParaEvento(id) {
+  const pc = player.x || 0, pr = player.y || 0;
+  if (id === 'festival') {
+    const f = window._festival;
+    if (f) return { col: f.col, row: f.row, label: 'los festejos' };
+  }
+  if (id === 'drought' || id === 'locusts') return _focoCultivos(pc, pr);
+  if (id === 'raiders') {
+    return _focoEdificio(['granary', 'market', 'state_warehouse', 'pottery', 'factory', 'trade_post'], pc, pr, 'el almacén')
+      || _focoCultivos(pc, pr);
+  }
+  return null;
+}
+
+// Lleva la cámara a un destino y deja un anillo dorado unos segundos.
+function focusWorldTarget(target) {
+  try {
+    if (!target) return false;
+    if (window.currentInterior) {
+      notify('Sal del edificio para poder ir al aviso.');
+      return false;
+    }
+    // Si el jugador estaba en el foco de una entidad (mantener clic derecho), se
+    // sale de él: su cámara se recalcula cada fotograma y taparía el viaje.
+    try { if (_focoEntidad) cerrarFocoEntidad(); } catch (e) {}
+    let col = Number(target.col), row = Number(target.row);
+    const id = target.id || target.entityId;
+    if ((!Number.isFinite(col) || !Number.isFinite(row)) && id) {
+      const ent = (entities || []).find(e => e && e.id === id);
+      if (ent) {
+        const w = (ent.size && ent.size.w) || 1;
+        const h = (ent.size && ent.size.h) || 1;
+        if (ent.kind === 'building') {
+          col = (ent.baseCol || 0) + w / 2;
+          row = (ent.baseRow || 0) + h / 2;
+        } else {
+          col = ((typeof ent.x === 'number') ? ent.x : (ent.col || 0)) + 0.5;
+          row = ((typeof ent.y === 'number') ? ent.y : (ent.row || 0)) + 0.4;
+        }
+      }
+    }
+    if (!Number.isFinite(col) || !Number.isFinite(row)) return false;
+    // Si está muy lejos, se acerca un poco para que se vea la gente y no sólo
+    // un punto: el jugador puede seguir haciendo zoom con la rueda.
+    const zoomDeseado = Number.isFinite(target.zoom) ? target.zoom : Math.max(zoom, 1.15);
+    if (Math.abs(zoomDeseado - targetZoom) > 0.001) targetZoom = zoomDeseado;
+    centerCameraOnWorld(col, row);
+    window._focusPing = { x: col, y: row, born: Date.now(), dur: 4800, label: target.label || '' };
+    try { despertarHud('mapa', 5000); } catch (e) {}
+    try { sfx('clickSoft', { volume: 0.6 }); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+}
+try { window.focusWorldTarget = focusWorldTarget; } catch (e) {}
+
+// Anillo de destino: se pinta sobre el mundo y se desvanece solo.
+function drawFocusPing() {
+  try {
+    const p = window._focusPing;
+    if (!p || worldMapOverlayVisible || window.currentInterior) return;
+    const ahora = Date.now();
+    const dur = Math.max(1000, p.dur || 4800);
+    const t = (ahora - p.born) / dur;
+    if (t >= 1) { window._focusPing = null; return; }
+    const s = worldToScreen(p.x, p.y);
+    const ts = getTileSize();
+    const pulso = 0.5 + 0.5 * Math.sin(ahora * 0.006);
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (1 - t) * 1.35);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#FFD27A';
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y + ts * 0.45, ts * (0.55 + pulso * 0.4), ts * (0.26 + pulso * 0.18), 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = Math.min(0.25, (1 - t) * 0.3);
+    ctx.fillStyle = '#FFD27A';
+    ctx.fill();
+    if (p.label) {
+      ctx.globalAlpha = Math.min(1, (1 - t) * 1.6);
+      ctx.font = '700 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(12,10,6,0.9)';
+      ctx.strokeText(String(p.label), s.x, s.y - ts * 0.25);
+      ctx.fillStyle = '#FFD27A';
+      ctx.fillText(String(p.label), s.x, s.y - ts * 0.25);
+    }
+    ctx.restore();
+  } catch (e) {}
+}
+
+// Ayudas para probar sequía y festival desde la consola / MESO_DEBUG.
+try {
+  window.MESO_CLIMA = {
+    sequia: (horas) => { const r = iniciarSequia(horas); return { ...r, nivel: nivelSequiaActual() }; },
+    festival: () => iniciarFestival({ impact: { duration: 60 } }),
+    terminarFestival,
+    nivel: () => nivelSequiaActual(),
+    estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso }),
+    ir: (col, row, label) => focusWorldTarget({ col, row, label })
+  };
+} catch (e) {}
+
 // Listen for events from EventManager and apply simple impacts to game state
 try {
   window.addEventListener('meso:game-event', function(ev) {
     try {
       const d = ev && ev.detail && ev.detail.event;
       if (!d) return;
-      const title = d.title || 'Evento';
-      const desc = d.desc || '';
-      // Log and notify
+      const id = String(d.id || '');
+      let title = d.title || 'Evento';
+      let desc = d.desc || '';
+      let focus = null;
+
+      // ── Cada evento, con su lugar en el mundo ─────────────────────────
+      if (id === 'drought') {
+        iniciarSequia(d.impact && d.impact.duration);
+        title = 'Sequía';
+        desc = 'El sol aprieta y la tierra se agrieta: las plantas amarillean y los cultivos crecen más despacio.';
+        focus = _focoParaEvento('drought');
+      } else if (id === 'festival') {
+        const fiesta = iniciarFestival(d);
+        title = 'El pueblo festeja';
+        desc = 'En ' + fiesta.name + ' la gente se reúne en la plaza para celebrar.';
+        focus = { col: fiesta.col, row: fiesta.row, label: 'los festejos' };
+        try {
+          const bonusPob = Number(d.impact && d.impact.population) || 0;
+          if (typeof res !== 'undefined' && bonusPob) {
+            res.pop = Math.max(0, (res.pop || 0) + bonusPob);
+            updateUI();
+          }
+        } catch (e) {}
+      } else if (id === 'locusts') {
+        focus = _focoParaEvento('locusts');
+      } else if (id === 'raiders') {
+        focus = _focoParaEvento('raiders');
+      }
+
+      // Log, aviso del HUD (clicable si hay destino) y toast de la esquina.
       try { addLog(`Evento: ${title} — ${desc}`); } catch (e) {}
-      try { notify(`${title}: ${desc}`); } catch (e) {}
-      try { if (window.addGameEventHistory) window.addGameEventHistory({ title, desc }); } catch (e) {}
-      // Apply simple resource impacts when defined
+      try { notify(`${title}: ${desc}`, { focus }); } catch (e) {}
+      try {
+        if (typeof window.showGameNotification === 'function') {
+          window.showGameNotification(title, desc, { focus, timeout: 10000 });
+        }
+      } catch (e) {}
+      try { if (window.addGameEventHistory) window.addGameEventHistory({ title, desc, focus }); } catch (e) {}
+
+      // Impactos simples de recursos
       try {
         const impact = d.impact || {};
         if (impact.resource && typeof impact.amount === 'number' && (typeof res !== 'undefined')) {
@@ -31614,8 +32903,7 @@ try {
             try { spawnFloatingText(player.x || 0, player.y || 0, `-${impact.amount} ${key}`, { color: '#FFDDAA', force: true }); } catch (e) {}
           }
         }
-        if (impact.resource && typeof impact.factor === 'number') {
-          // temporary production multiplier could be implemented later; for now just notify
+        if (impact.resource && typeof impact.factor === 'number' && id !== 'drought') {
           try { addLog(`Impacto: producción de ${impact.resource} x${impact.factor} (temporal)`); } catch (e) {}
         }
       } catch (e) { console.warn('apply event impact failed', e); }

@@ -136,6 +136,8 @@ let SoundManager = (() => {
     water:       { r: [['n', 260, 0.16, 2600, 0.6, 0, 'bandpass'], ['t', 640, 120, 'sine', 0.08, 520, 60]], min: 200 },
     grow:        { r: [['t', 660, 80, 'sine', 0.07, 820], ['t', 990, 90, 'sine', 0.05, 1180, 70]], min: 900 },
     harvest:     { r: [['n', 110, 0.20, 2200, 0.6], ['t', 880, 90, 'triangle', 0.16], ['t', 1180, 110, 'sine', 0.12, 1180, 70]], min: 150 },
+    // Fiesta del pueblo: arpegio alegre de cuatro notas (C-E-G-C).
+    festival:    { r: [['t', 523, 120, 'triangle', 0.13], ['t', 659, 120, 'triangle', 0.12, 659, 90], ['t', 784, 150, 'triangle', 0.13, 784, 180], ['t', 1046, 220, 'sine', 0.11, 1046, 300]], min: 3000 },
     seed:        { r: [['t', 1100, 40, 'sine', 0.10], ['t', 1460, 45, 'sine', 0.08, 1460, 40]], min: 90 },
     // Recogida y objetos
     pickup:      { r: [['t', 700, 60, 'triangle', 0.18], ['t', 1050, 80, 'sine', 0.14, 1050, 45]], min: 80 },

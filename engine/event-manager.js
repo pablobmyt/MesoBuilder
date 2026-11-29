@@ -6,10 +6,13 @@ let _acc = 0;
 let _nextIn = 20; // seconds until next random event
 
 const POSSIBLE_EVENTS = [
-  { id: 'drought', title: 'Sequía', desc: 'Una sequía reduce la producción de cultivos por unos días.', impact: { resource: 'wheat', factor: 0.6, duration: 30 } },
+  // `duration` de la sequía en HORAS de juego (30 h ≈ 1,25 días). El motor la usa
+  // para que las plantas se vayan amarilleando poco a poco, no de golpe.
+  { id: 'drought', title: 'Sequía', desc: 'El sol aprieta y la tierra se agrieta: las plantas amarillean y los cultivos crecen más despacio.', impact: { resource: 'wheat', factor: 0.6, duration: 30 } },
   { id: 'locusts', title: 'Langostas', desc: 'Langostas devoran parte de la cosecha local.', impact: { resource: 'wheat', amount: 10 } },
   { id: 'raiders', title: 'Saqueadores', desc: 'Bandidos atacan los almacenes; pérdidas materiales.', impact: { resource: 'brick', amount: 8 } },
-  { id: 'festival', title: 'Festival', desc: 'La ciudad celebra: felicidad y poblaci\u00f3n crece ligeramente.', impact: { population: 2 } }
+  // `duration` del festival en SEGUNDOS: la gente se queda celebrando en la plaza.
+  { id: 'festival', title: 'Festival', desc: 'La ciudad celebra: felicidad y poblaci\u00f3n crece ligeramente.', impact: { population: 2, duration: 60 } }
 ];
 
 function randInt(max) { return Math.floor(Math.random() * max); }

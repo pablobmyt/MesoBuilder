@@ -291,19 +291,21 @@ export function treeSwayBitmap(tpl, tplKey, bucket) {
 
 // Dibuja un árbol meciéndose: la BASE queda clavada y cada fila se desplaza más
 // cuanto más alta está (la copa se dobla, no se mueve en bloque).
-// opts: { bend (píxeles en la copa), scale }
+// opts: { bend (píxeles en la copa), scale, color(colorHex) → colorHex }
+// `color` lo usa el motor para teñir la vegetación durante una sequía.
 export function drawTreePixels(ctx, tpl, sx, sy, scale, opts = {}) {
   if (!tpl || !tpl.pixels) return;
   const bend = Number(opts.bend) || 0;
   const s = Math.max(0.4, Number(scale) || 1);
   const cell = Math.max(1, Math.round(s));
   const maxY = Math.max(1, (tpl.h || 1) - 1);
+  const colorFn = (typeof opts.color === 'function') ? opts.color : null;
   const px = tpl.pixels;
   for (let i = 0; i < px.length; i++) {
     const p = px[i];
     if (!p || !p[2]) continue;
     const off = bend ? bend * ((maxY - p[1]) / maxY) : 0;
-    ctx.fillStyle = p[2];
+    ctx.fillStyle = colorFn ? colorFn(p[2]) : p[2];
     ctx.fillRect(Math.round(sx + p[0] * s + off), Math.round(sy + p[1] * s), cell, cell);
   }
 }
