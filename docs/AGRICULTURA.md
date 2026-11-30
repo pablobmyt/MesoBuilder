@@ -9,14 +9,14 @@
 ## 1. Cómo funciona ahora
 
 1. **Labrar** con la azada de piedra (arrastrando) coloca una parcela
-   (`farm_plot`, 1 celda) y **siembra** trigo en fase 0. Sigue costando 1 semilla
-   por celda.
+   (`farm_plot`, 1 celda) y siembra el cultivo disponible. El sistema incluye
+   Trigo, Maíz, Zanahoria y Patata, con semillas independientes.
 2. **Crecer**: al cerrar el día (`applyDailyProduction`) cada parcela avanza una
    fase. Tarda **2 días por fase** y **1 día** si la parcela está junto al agua
    (bonus de humedad). Cuatro fases:
-   `brote` → `tallos` → `espigando` → `maduro`.
+   `sembrado` → `brote` → `crecimiento` → `maduro`.
 3. **Cosechar**: al **pisar** una parcela madura se recoge sola: **2 + 1 (agua) +
-   1 (cada 3 días)** de trigo, a veces una semilla de vuelta, XP, texto flotante y
+   1 (cada 3 días)** de su cosecha y devuelve semillas de esa misma especie, XP, texto flotante y
    aviso. La parcela **desaparece** (el terreno queda libre para volver a labrar).
 
 Cuando hay trigo maduro, el juego avisa una sola vez

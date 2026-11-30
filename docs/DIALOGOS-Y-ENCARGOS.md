@@ -187,9 +187,22 @@ Cómo queda:
   `_dialogoTragarClicHasta = now + 600 ms` y `clicConsumidoPorDialogo()` (que
   también devuelve `true` mientras haya opciones activas) corta los dos
   manejadores de `click` del lienzo: el del arma y el de «pulsar al jugador».
+- Si no se pulsa una opción, `pointerdown` hace avanzar los diálogos normales
+  (en una cinemática mantiene su flujo propio). El retardo consume también el
+  `mousedown` posterior, de modo que avanzar una réplica no inicia un ataque,
+  un trazo ni otra acción del mundo.
 - `mousemove` (pasivo) pone `cursor: pointer` cuando se está encima de una
   opción, para que se vea que se puede pulsar.
-- El pie del panel lo dice: *«Elige con el ratón o pulsa el número»*.
+- El pie del panel indica *«Clic / E»* para avanzar y *«Elige con el ratón o
+  pulsa el número»* durante las decisiones.
+
+## Entrar desde el foco de entidad
+
+Mantener el clic derecho sobre un NPC vivo activa su foco. El panel añade
+**Hablar** como acción principal; al pulsarla se conserva el zoom, desaparece la
+ficha lateral y el diálogo queda anclado abajo como subtítulo. Así el personaje
+sigue visible durante la conversación. La última réplica o `Esc` cierran la
+charla y devuelven la cámara al encuadre previo.
 
 Probado en el navegador con clics reales (eventos `pointerdown`/`pointerup`/
 `click` sobre el centro de la opción): la opción se ejecuta (contestación del NPC
@@ -210,4 +223,3 @@ que enciende la zona (vigías, botín y objetivo con sus pasos).
 
 Los **vigías del recinto no reparten encargos** (`npc._vigia`): si les hablas
 contestan su ronda, que es justo lo que se espera de ellos.
-

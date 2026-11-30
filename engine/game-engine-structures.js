@@ -240,9 +240,9 @@ export const DEFAULT_STRUCTURES = {
   granja_compleja: {
     name: 'Granja compleja',
     epochs: ['mesopotamia'],
-    weight: 3,
-    maxPerMap: 3,
-    minSpacing: 16,
+    weight: 1,
+    maxPerMap: 1,
+    minSpacing: 28,
     biomes: ['alluvial', 'grass', 'riparian'],
     nearRiver: [1, 24],
     pieces: [
@@ -377,16 +377,16 @@ export const DEFAULT_STRUCTURES = {
   granja_colectiva: {
     name: 'Granja colectiva',
     epochs: ['urss'],
-    weight: 3,
-    maxPerMap: 2,
-    minSpacing: 20,
+    weight: 1,
+    maxPerMap: 1,
+    minSpacing: 32,
     biomes: ['alluvial', 'grass', 'steppe'],
     roadToNearest: true,
     pieces: [
       { type: 'collective_farm', dc: 0, dr: 0, required: true },
       { type: 'state_warehouse', dc: 9, dr: 2 },
       { type: 'soviet_block', dc: -8, dr: 3, chance: 0.5 },
-      { type: 'farm', dc: 0, dr: 8, chance: 0.7 }
+      { type: 'farm', dc: 0, dr: 8, chance: 0.2 }
     ],
     terrain: [
       { terrain: 'concrete_road', dc: -2, dr: 6 }, { terrain: 'concrete_road', dc: -1, dr: 6 },

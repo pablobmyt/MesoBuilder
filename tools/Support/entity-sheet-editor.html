@@ -91,6 +91,14 @@
   .caja > h3:first-child { margin-top: 0; }
   .rejilla-campos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .rejilla-campos label { margin-top: 0; }
+  #subentidades { display: grid; gap: 6px; margin-top: 6px; }
+  #subentidades select { width: 100%; }
+  #subentidadLista { display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow: auto; }
+  #subentidadLista button { font-size: 11px; padding: 5px 7px; }
+  #subentidadLista button.act { border-color: var(--gold); color: var(--gold); background: rgba(227,201,140,.12); }
+  #previewComposicion { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: #171a1e; overflow: hidden; }
+  #previewComposicion canvas { display: block; width: 100%; height: 230px; image-rendering: pixelated; }
+  .preview-tabs { display: flex; gap: 5px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -192,6 +200,33 @@
     <button id="btnCapturar">Capturar recorte aquí</button>
     <button id="btnLimpiarSlot">Quitar</button>
   </div>
+  <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+  <h3>Subentidades / piezas</h3>
+  <div id="subentidades">
+    <select id="subentidadSelect" title="Pieza que se está recortando"></select>
+    <div class="fila">
+      <input id="subentidadNombre" type="text" placeholder="Nombre de la pieza">
+      <select id="subentidadTipo" title="Tipo de pieza">
+        <option value="tramo">Tramo</option>
+        <option value="tramo_corto">Tramo corto</option>
+        <option value="vertical">Vertical</option>
+        <option value="esquina">Esquina</option>
+        <option value="cruce">Cruce</option>
+        <option value="puerta_cerrada">Puerta cerrada</option>
+        <option value="puerta_abierta">Puerta abierta</option>
+        <option value="final">Final</option>
+      </select>
+    </div>
+    <div class="fila">
+      <button id="subentidadNueva">Nueva pieza</button>
+      <button id="subentidadBorrar">Quitar pieza</button>
+    </div>
+  </div>
+  <div class="preview-tabs">
+    <button id="previewOrto" class="act">Ortogonal</button>
+    <button id="previewIso">Isométrico</button>
+  </div>
+  <div id="previewComposicion"><canvas id="previewComposicionCanvas" width="560" height="230"></canvas></div>
   <label style="margin-top:10px">Ajuste a la huella (vistas de arriba)</label>
   <select id="ajusteHuella">
     <option value="1">Sí: deja margen para caer en la huella (recomendado)</option>
@@ -319,7 +354,9 @@ const est = {
   analisis: null,         // { ruta, W, H, ocupado:Uint8Array }
   celdas: [],             // [{ c, r, x,y,w,h }] ajustadas al dibujo
   celda: null,            // { c, r } celda elegida con un clic
-  anim: null              // nombre de la animación que se está editando
+  anim: null,             // nombre de la animación que se está editando
+  subentidad: null,       // id de la pieza que se está editando
+  previewModo: 'ortho'
 };
 
 const $ = (id) => document.getElementById(id);
@@ -471,6 +508,7 @@ function cargarHoja(ruta, opciones) {
 function seleccionar(clave) {
   est.sel = clave;
   est.rect = null;
+  est.subentidad = null;
   // La rejilla, las celdas y la animación son DE LA ENTIDAD: al cambiar de entidad
   // no puede quedarse puesta la anterior (se recortaría sobre la hoja equivocada y
   // los cuadros de la animación acabarían apuntando a sitios del PNG que no son).
@@ -994,8 +1032,9 @@ function pintarLista() {
 }
 
 function def(n) {
-  if (!est.entidades[n]) est.entidades[n] = { sistema: 'antiguo', vistas: {}, ajusteHuella: true };
+  if (!est.entidades[n]) est.entidades[n] = { sistema: 'antiguo', vistas: {}, subentidades: [], ajusteHuella: true };
   if (!est.entidades[n].vistas) est.entidades[n].vistas = {};
+  if (!Array.isArray(est.entidades[n].subentidades)) est.entidades[n].subentidades = [];
   return est.entidades[n];
 }
 
@@ -1014,7 +1053,8 @@ function pintarSlots() {
     : 'Antiguo: un solo sprite (alzado) para todas las vistas, como hasta ahora.') +
     (d.hoja ? ' · hoja propia: ' + d.hoja : ' · usa la hoja compartida: ' + (est.hojaPorDefecto || '—'));
   lista.forEach((s) => {
-    const r = d.vistas[s.id];
+    const pieza = subentidadActiva();
+    const r = pieza ? ((pieza.vistas && pieza.vistas[s.id]) || null) : d.vistas[s.id];
     const div = document.createElement('div');
     div.className = 'slot' + (s.id === est.slot ? ' act' : '');
     div.innerHTML = '<div style="display:flex;justify-content:space-between;gap:6px;align-items:center">' +
@@ -1024,7 +1064,171 @@ function pintarSlots() {
     cont.appendChild(div);
   });
   $('ajusteHuella').value = d.ajusteHuella === false ? '0' : '1';
+  pintarSubentidades();
+  pintarPreviewComposicion();
   pintarPrevia();
+}
+
+function subentidadesPorDefecto(n, d) {
+  const clave = String(n || '').toLowerCase();
+  if (!d.subentidades.length && (clave.includes('sheepfold') || clave.includes('redil') || clave.includes('fence') || clave.includes('valla'))) {
+    d.subentidades = [
+      { id:'tramo_largo', nombre:'Tramo largo', tipo:'tramo', vistas:{} },
+      { id:'tramo_corto', nombre:'Tramo corto', tipo:'tramo_corto', vistas:{} },
+      { id:'vertical', nombre:'Tramo vertical', tipo:'vertical', vistas:{} },
+      { id:'esquina', nombre:'Esquina', tipo:'esquina', vistas:{} },
+      { id:'cruce', nombre:'Cruce', tipo:'cruce', vistas:{} },
+      { id:'puerta_cerrada', nombre:'Puerta cerrada', tipo:'puerta_cerrada', vistas:{} },
+      { id:'puerta_abierta', nombre:'Puerta abierta', tipo:'puerta_abierta', vistas:{} }
+    ];
+  }
+  if (!d.subentidades.length && (clave.includes('wall') || clave.includes('muralla'))) {
+    d.subentidades = [
+      { id:'muro_recto', nombre:'Muro recto', tipo:'tramo', vistas:{} },
+      { id:'muro_esquina', nombre:'Esquina', tipo:'esquina', vistas:{} },
+      { id:'muro_cruce', nombre:'Cruce', tipo:'cruce', vistas:{} },
+      { id:'puerta_cerrada', nombre:'Puerta cerrada', tipo:'puerta_cerrada', vistas:{} },
+      { id:'puerta_abierta', nombre:'Puerta abierta', tipo:'puerta_abierta', vistas:{} }
+    ];
+  }
+}
+
+function subentidadActiva() {
+  if (!est.sel) return null;
+  const d = def(est.sel);
+  subentidadesPorDefecto(est.sel, d);
+  if (est.subentidad) return d.subentidades.find((s) => s.id === est.subentidad) || null;
+  return d.subentidades[0] || null;
+}
+
+function pintarSubentidades() {
+  if (!est.sel) return;
+  const d = def(est.sel);
+  subentidadesPorDefecto(est.sel, d);
+  const select = $('subentidadSelect');
+  select.innerHTML = '';
+  d.subentidades.forEach((s) => {
+    const op = document.createElement('option');
+    op.value = s.id;
+    op.textContent = s.nombre + ' · ' + s.tipo;
+    select.appendChild(op);
+  });
+  if (!est.subentidad && d.subentidades.length) est.subentidad = d.subentidades[0].id;
+  select.value = est.subentidad || '';
+  const pieza = subentidadActiva();
+  if (pieza) $('subentidadNombre').value = pieza.nombre;
+  if (pieza) $('subentidadTipo').value = pieza.tipo;
+  pintarPreviewComposicion();
+}
+
+function piezaCrop(pieza, modo) {
+  if (!pieza || !pieza.vistas) return null;
+  return pieza.vistas[modo === 'iso' ? 'iso' : 'sup'] || pieza.vistas.sup || pieza.vistas.iso || null;
+}
+
+function drawCompositionPiece(ctx, pieza, x, y, w, h) {
+  const r = piezaCrop(pieza, est.previewModo);
+  if (!r || !est.hojaImg) return;
+  ctx.drawImage(est.hojaImg, r.x, r.y, r.w, r.h, x, y, w, h);
+}
+
+function pintarPreviewComposicion() {
+  const canvas = $('previewComposicionCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#171a1e';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!est.sel || !est.hojaImg) return;
+  const d = def(est.sel);
+  const piezas = d.subentidades || [];
+  if (!piezas.length) return;
+  const modo = est.previewModo === 'iso' ? 'iso' : 'ortho';
+  const activo = subentidadActiva();
+  const esMuro = /wall|muralla|fence|valla/i.test(est.sel || '');
+  if (esMuro) {
+    const byTipo = {};
+    piezas.forEach((p) => { byTipo[p.tipo] = p; });
+    const h = byTipo.tramo || piezas[0];
+    const esq = byTipo.esquina || h;
+    const puerta = byTipo.puerta_abierta || byTipo.puerta_cerrada || h;
+    if (modo === 'iso') {
+      const cx = canvas.width / 2, cy = 54;
+      const draw = (p, dx, dy, w, hgt) => {
+        const r = piezaCrop(p, 'iso');
+        if (!r) return;
+        ctx.drawImage(est.hojaImg, r.x, r.y, r.w, r.h,
+          Math.round(cx + dx - w / 2), Math.round(cy + dy - hgt), w, hgt);
+      };
+      for (let i = -3; i <= 3; i++) draw(i === -3 || i === 3 ? esq : h, i * 34, i % 2 ? 18 : 28, 48, 48);
+      draw(puerta, 0, 82, 54, 54);
+    } else {
+      const unit = 58;
+      for (let i = 0; i < 9; i++) drawCompositionPiece(ctx, i === 0 || i === 8 ? esq : h, 36 + i * unit, 50, unit, 42);
+      drawCompositionPiece(ctx, puerta, 36 + 4 * unit, 92, unit, 42);
+      ctx.font = '12px system-ui'; ctx.fillStyle = '#9aa0a6';
+      ctx.fillText('Vista repetible: tramo recto + esquinas + puerta', 16, canvas.height - 8);
+    }
+    if (activo) {
+      ctx.fillStyle = 'rgba(227,201,140,.9)';
+      ctx.font = '12px system-ui';
+      ctx.fillText('Pieza activa: ' + activo.nombre, 8, canvas.height - 8);
+    }
+    return;
+  }
+  if (modo === 'iso') {
+    const cx = canvas.width / 2;
+    const cy = 38;
+    const peg = (p, dx, dy, s) => {
+      const r = piezaCrop(p, 'iso');
+      if (!r) return;
+      const z = Math.max(1, Math.min(3, Math.floor(64 / Math.max(r.w, r.h))));
+      const cw = r.w * z, ch = r.h * z;
+      ctx.drawImage(est.hojaImg, r.x, r.y, r.w, r.h,
+        Math.round(cx + dx - cw / 2), Math.round(cy + dy - ch), cw, ch);
+    };
+    const byTipo = {};
+    piezas.forEach((p) => { byTipo[p.tipo] = p; });
+    const h = byTipo.tramo || piezas[0];
+    const v = byTipo.vertical || byTipo.tramo_corto || piezas[0];
+    const esq = byTipo.esquina || piezas[0];
+    const puerta = (est.subentidad && activo && /puerta/.test(activo.tipo))
+      ? activo : (byTipo.puerta_abierta || byTipo.puerta_cerrada || piezas[0]);
+    peg(esq, -74, 0, 1); peg(h, -45, 28, 1); peg(h, 38, 28, 1);
+    peg(esq, 74, 0, 1); peg(v, -70, 60, 1); peg(v, 70, 60, 1);
+    peg(puerta, 0, 92, 1);
+  } else {
+    const cx = 24, cy = 18;
+    const unit = 62;
+    const byTipo = {};
+    piezas.forEach((p) => { byTipo[p.tipo] = p; });
+    const h = byTipo.tramo || piezas[0];
+    const hc = byTipo.tramo_corto || h;
+    const v = byTipo.vertical || hc;
+    const esq = byTipo.esquina || h;
+    const puerta = byTipo.puerta_abierta || byTipo.puerta_cerrada || hc;
+    const draw = (p, x, y, w, hh) => {
+      const r = piezaCrop(p, 'sup');
+      if (!r) return;
+      ctx.drawImage(est.hojaImg, r.x, r.y, r.w, r.h, x, y, w, hh);
+    };
+    // Perímetro rectangular grande: 7 columnas × 5 filas lógicas.
+    for (let i = 0; i < 7; i++) draw(i === 0 || i === 6 ? h : hc, cx + i * unit, cy, unit, 38);
+    for (let i = 0; i < 7; i++) {
+      draw(i === 3 ? puerta : h, cx + i * unit, cy + 150, unit, 38);
+    }
+    for (let i = 0; i < 4; i++) {
+      draw(v, cx - 12, cy + 38 + i * 38, 34, 38);
+      draw(v, cx + 6 * unit + 12, cy + 38 + i * 38, 34, 38);
+    }
+    draw(esq, cx - 10, cy - 8, 42, 46);
+    draw(esq, cx + 6 * unit - 4, cy - 8, 42, 46);
+  }
+  if (activo) {
+    ctx.fillStyle = 'rgba(227,201,140,.9)';
+    ctx.font = '12px system-ui';
+    ctx.fillText('Pieza activa: ' + activo.nombre, 8, canvas.height - 8);
+  }
 }
 
 function pintarPrevia() {
@@ -1577,15 +1781,79 @@ $('btnCapturar').addEventListener('click', () => {
   if (!est.rect) { aviso('Arrastra antes sobre el PNG para recortar', true); return; }
   const d = def(est.sel);
   d.sistema = 'nuevo';
-  d.vistas[est.slot] = Object.assign({}, est.rect);
+  if (est.subentidad) {
+    subentidadesPorDefecto(est.sel, d);
+    const pieza = d.subentidades.find((s) => s.id === est.subentidad);
+    if (!pieza) { aviso('Selecciona una subentidad', true); return; }
+    if (!pieza.vistas) pieza.vistas = {};
+    pieza.vistas[est.slot] = Object.assign({}, est.rect);
+  } else {
+    d.vistas[est.slot] = Object.assign({}, est.rect);
+  }
   pintarLista(); pintarSlots(); dibujar();
   aviso('«' + est.slot + '» de ' + est.sel + ': ' + est.rect.w + '×' + est.rect.h);
 });
 $('btnLimpiarSlot').addEventListener('click', () => {
   if (!est.sel) return;
   const d = def(est.sel);
-  delete d.vistas[est.slot];
+  if (est.subentidad) {
+    const pieza = d.subentidades.find((s) => s.id === est.subentidad);
+    if (pieza && pieza.vistas) delete pieza.vistas[est.slot];
+  } else {
+    delete d.vistas[est.slot];
+  }
   pintarSlots(); pintarLista(); dibujar();
+});
+$('subentidadSelect').addEventListener('change', (e) => {
+  est.subentidad = e.target.value || null;
+  const d = est.sel ? def(est.sel) : null;
+  const pieza = d && d.subentidades.find((s) => s.id === est.subentidad);
+  if (pieza) {
+    $('subentidadNombre').value = pieza.nombre;
+    $('subentidadTipo').value = pieza.tipo;
+  }
+  pintarSubentidades();
+  dibujar();
+});
+$('subentidadNombre').addEventListener('change', (e) => {
+  if (!est.sel || !est.subentidad) return;
+  const pieza = def(est.sel).subentidades.find((s) => s.id === est.subentidad);
+  if (pieza) { pieza.nombre = e.target.value.trim() || pieza.nombre; pintarSubentidades(); }
+});
+$('subentidadTipo').addEventListener('change', (e) => {
+  if (!est.sel || !est.subentidad) return;
+  const pieza = def(est.sel).subentidades.find((s) => s.id === est.subentidad);
+  if (pieza) { pieza.tipo = e.target.value; pintarSubentidades(); pintarPreviewComposicion(); }
+});
+$('subentidadNueva').addEventListener('click', () => {
+  if (!est.sel) { aviso('Elige una entidad', true); return; }
+  const d = def(est.sel);
+  const n = d.subentidades.length + 1;
+  const p = { id:'pieza_' + Date.now().toString(36), nombre:'Pieza ' + n, tipo:'tramo', vistas:{} };
+  d.subentidades.push(p);
+  est.subentidad = p.id;
+  pintarSubentidades();
+  dibujar();
+});
+$('subentidadBorrar').addEventListener('click', () => {
+  if (!est.sel || !est.subentidad) return;
+  const d = def(est.sel);
+  d.subentidades = d.subentidades.filter((s) => s.id !== est.subentidad);
+  est.subentidad = d.subentidades[0] ? d.subentidades[0].id : null;
+  pintarSubentidades();
+  dibujar();
+});
+$('previewOrto').addEventListener('click', () => {
+  est.previewModo = 'ortho';
+  $('previewOrto').classList.add('act');
+  $('previewIso').classList.remove('act');
+  pintarPreviewComposicion();
+});
+$('previewIso').addEventListener('click', () => {
+  est.previewModo = 'iso';
+  $('previewIso').classList.add('act');
+  $('previewOrto').classList.remove('act');
+  pintarPreviewComposicion();
 });
 $('btnAplicar').addEventListener('click', async () => {
   // Red de seguridad contra el peor caso: si no se ha podido LEER el fichero del

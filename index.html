@@ -1217,8 +1217,15 @@
         window.addEventListener('unhandledrejection', function(ev){ try { appendToOverlay('ERROR', ['unhandledrejection', ev && ev.reason ? ev.reason : ev]); } catch(e){} });
       } catch (e) {}
     })();
-    // mark game started and show panels before engine init so module's init() can start the loop
-    try { window._gameStarted = true; window._showPanels = true; } catch (e) {}
+    // El motor puede arrancar, pero la interfaz no debe asomarse mientras se
+    // restaura el guardado y se regeneran sprites/terreno.
+    try {
+      window._gameStarted = true;
+      window._showPanels = false;
+      window._hudVisible = false;
+      window._mesoEngineReadyReported = false;
+      document.body.classList.add('meso-world-loading');
+    } catch (e) {}
     try { stopMenuMusic(); } catch (e) {}
     if (opts && opts.forceNew) localStorage.setItem('meso.forceNew','1');
     // remove menu UI
@@ -1237,6 +1244,7 @@
       load.style.display = 'flex';
       // handler from engine to hide overlay when ready (animated)
       window._onEngineReady = function() {
+        try { window._showPanels = true; window._hudVisible = true; document.body.classList.remove('meso-world-loading'); } catch (e) {}
         try { console.log('loader: engine reported ready (_onEngineReady)'); } catch (e) {}
         try { if (window._engineLoaderTimeoutId) { clearTimeout(window._engineLoaderTimeoutId); window._engineLoaderTimeoutId = null; } } catch (e) {}
         try { const bar = document.getElementById('global-loading-bar'); if (bar) bar.style.transition = 'width 420ms ease'; bar.style.width = '100%'; } catch (e) {}

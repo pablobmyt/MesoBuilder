@@ -126,12 +126,23 @@ Al **alejar** el mapa por debajo de 0,9× el HUD se difumina (paneles, reloj,
 minimapa y avisos) para dejar ver la escena; vuelve solo al acercar el zoom por
 encima de 1,05× o al pulsar `T`.
 
+Por debajo de `0,72×` aparece una capa atmosférica de nubes en distintas
+alturas, más visible cuanto más lejos está la cámara. Bajo `0,48×` los
+personajes, animales y objetos cambian a marcadores proporcionales; bajo
+`0,30×` también se omiten cultivos y detalles finos. Así ninguna entidad conserva
+un tamaño mínimo fijo que la haga crecer respecto al mapa al alejarse al máximo.
+
+El mundo inicial mide `240×160` celdas. El crecimiento posterior se hace en
+bandas de 8 celdas, sin avisos superpuestos; se activa antes de llegar al borde
+para que el terreno nuevo ya exista cuando el jugador entra en la franja.
+
 ### Foco de entidad (clic derecho mantenido)
 
 | Gesto | Acción |
 |---|---|
 | Clic derecho rápido sobre algo | Ficha de la entidad (lo de siempre) |
 | **Mantener** el clic derecho ~0,4 s sobre un NPC, animal o edificio | Zoom progresivo sobre esa entidad y panel de interacción |
+| **Hablar** (en el panel de un NPC vivo) | Mantiene el primer plano y pasa directamente a la conversación |
 | **Ver detalle** (en el panel del foco) | Retrato de la entidad a pantalla completa, sobre fondo negro |
 | Clic derecho, clic izquierdo o `Esc` | Salir del foco: la cámara vuelve a donde estaba |
 
@@ -139,7 +150,9 @@ Durante el foco la cámara queda **clavada en la entidad** (el zoom crece
 alrededor de ella, sin desplazarse de lado) y el HUD se desvanece —paneles,
 reloj, minimapa, barra de acciones y avisos— para dejar limpia la vista; vuelve
 al salir. Arrastrar con el botón derecho sigue siendo el zoom vertical de
-siempre.
+siempre. Las charlas iniciadas desde este panel se presentan como subtítulos en
+la parte inferior para no tapar al personaje; se avanzan con clic o `E` y, al
+terminar, la cámara vuelve suavemente a su encuadre anterior.
 
 ### Construir (sólo en modo edición)
 
@@ -218,11 +231,35 @@ Con la barra abierta:
 |---|---|
 | `E` | Interactuar (recoger, entrar, hablar con NPC, avanzar diálogo) |
 | `I` | Abrir/cerrar inventario |
+| Mantener `V` | Rueda radial del personaje: gestos, caballo y acciones de turno |
 | `G` | Enviar NPCs seleccionados a recoger |
 | `H` | Mantener posición (NPCs seleccionados) |
 | `R` | Reagrupar NPCs cerca del jugador |
+| Mantener `K` | Menú radial contextual: Kidu cerca, caballo montado o acciones generales |
 | `Escape` | Limpiar selección / cerrar mapa cenital / **cancelar el trazo en curso** |
 | `Enter` | Abrir/cerrar guía de juego |
+
+La rueda de `V` sigue el mismo patrón que la de Kidu: mantener la tecla reduce
+el mundo a cámara lenta y desenfoca el fondo. Apuntar y soltar ejecuta el gesto
+de inmediato; también se puede hacer clic. «Más» abre el resto de animaciones,
+el menú contextual del caballo y las acciones de turno; «Personalizar» conserva
+el editor de orden y visibilidad del panel clásico.
+
+El redil aparece cerrado por defecto y contiene su rebaño. Cerca del edificio,
+`E` alterna entre «Abrir redil» y «Cerrar redil»; al abrir, los animales salen y
+al cerrarlo quedan fuera los que ya han atravesado la puerta. Ambas vistas usan
+el sprite isométrico de la hoja, también en modo ortogonal. El corral ocupa 7×5
+celdas y aloja tres vacas y tres cerdos con sus hojas de animación.
+
+El resumen de la colonia queda oculto por defecto. La pestaña con flecha del
+borde izquierdo lo despliega al pasar el ratón o al enfocarla con teclado, y se
+vuelve a cerrar al salir del panel. Durante la carga de una partida, todo el HUD
+permanece oculto hasta que sprites y terreno han terminado de reconstruirse.
+
+La barra inferior de habilidades también funciona como dock contextual: queda
+replegada, se abre al acercar el ratón a su pestaña o al usar una habilidad y se
+oculta al dejar de interactuar con ella. La pantalla de carga no se retira hasta
+que el primer fotograma final —con los sprites nuevos— ya se ha pintado.
 | `Ctrl` (mantenido) | **Modo sigilo**: agachado y, junto a una tapia o caja, arrimado a la cobertura |
 | `Ctrl` + clic | Ir a la cobertura más cercana al punto pulsado (si no hay tapia, sigues seleccionando) |
 | `U` | **Visión de enemigos**: 2 s con el juego en blanco y negro (a 0,25 de tiempo, con difuminado) y los conos de visión de los enemigos en rojo. Cooldown de 10 s. *Es la única forma de ver el rango de visión: en partida normal no se dibuja.* |
@@ -709,11 +746,12 @@ Entre las 22:00 y las 05:00 (hora de juego), los NPCs desaparecen del overworld 
 
 ### 6.4 Sistema de diálogo cinemático
 
-Al presionar **E** cerca de un NPC, se abre el panel de diálogo:
+Al presionar **E** cerca de un NPC, o elegir **Hablar** tras enfocar su ficha,
+se abre el panel de diálogo:
 
 - Si `npc._storyLines[]` existe → muestra las líneas en orden, el índice se guarda en `npc._dialogueLine`
 - Si no → usa una frase aleatoria de `NPC_DIALOGUES[npc.npcType]`
-- Presionar **E** avanza la conversación; al cerrar, el índice queda guardado para la próxima vez
+- Pulsar el panel o **E** avanza la conversación; al cerrar, el índice queda guardado para la próxima vez
 
 **Opciones y encargos sorpresa.** Los vecinos (no los NPCs de guion) pueden
 terminar la charla con **2-3 respuestas para elegir lo que dice el jugador**, y
@@ -723,6 +761,13 @@ previo** (no hay «!» sobre el NPC ni panel antes de hablar). Detalle completo 
 jugar: `MESO_DEBUG.testDraw.dialogo.*`.
 
 **Funciones clave**: `openNpcDialogue(npc)`, `advanceDialogue()`, `drawDialoguePanel(ctx, W, H)`, `prepararConversacionConOpciones(npc, dlg)`, `colarMisionEnDialogo(npc, dlg)`
+
+### Cuerda del menú radial
+
+El menú de `K` incluye **Usar cuerda**. El siguiente clic sobre una entidad
+cercana la enlaza y la mantiene detrás del jugador o del caballo mientras se
+mueve. La cuerda se rompe si el objetivo se aleja demasiado o cae. Se suelta
+desde la propia opción `K` o con `Esc`.
 
 ---
 
@@ -1358,15 +1403,17 @@ entre reconstrucciones.
   (`growLegacyZiggurats`), **rellenando sólo celdas libres**: nunca pisa otro
   edificio, así que no puede crear solapes.
 
-#### Tuning: vegetación mucho más pequeña y edificios más grandes
+#### Tuning: vegetación más pequeña y edificios alineados
 - `VEGETATION_SIZE_SCALE = 0.34`: los hierbajos pasan de 42 px (1,31 celdas,
   ¡más altos que el personaje!) a ~14 px (0,44 celdas). Los árboles bajan un 15 %
   (`TREE_SIZE_SCALE = 0.85`).
-- `BUILDING_VISUAL_SCALE = 1.25`: todos los edificios se dibujan un 25 % más
-  grandes que su huella (volumen y aleros). Se excluye la infraestructura que
-  tiene que encajar celda a celda —caminos, murallas, torres, arcos y puertas,
-  parcelas, complejo metalúrgico y farolas— para no romper el tiling.
-- Las dos escalas son **sólo visuales**: la huella y las colisiones no cambian.
+- `BUILDING_VISUAL_SCALE = 1.0`: la base visual de los edificios coincide con
+  su huella física, igual que las murallas. El `mesopotamian_arch` mantiene su
+  excepción artística a `1.89`, anclado al centro inferior de sus 2×1 casillas;
+  las granjas `farm` y `collective_farm` usan escala visual `3`.
+- Las escalas visuales no cambian la huella lógica; al aumentar un sprite, el
+  ancla se corrige desde el centro de su pie para que selección y colisiones
+  permanezcan alineadas.
 
 #### Fix: no se podía cruzar por los puentes
 - Nuevo predicado único `isWaterCell()` (agua = ni puente) usado por

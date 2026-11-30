@@ -213,10 +213,44 @@
       "hoja": "data/sheets/Casas_2_.png"
     },
     "sheepfold": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 5,
+          "y": 385,
+          "w": 278,
+          "h": 178
+        },
+        "iso": {
+          "x": 5,
+          "y": 385,
+          "w": 278,
+          "h": 178
+        }
+      },
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "hoja": "data/sheets/Redil.png"
+    },
+    "sheepfold_open": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 585,
+          "y": 380,
+          "w": 288,
+          "h": 180
+        },
+        "iso": {
+          "x": 585,
+          "y": 380,
+          "w": 288,
+          "h": 180
+        }
+      },
+      "ajusteHuella": true,
+      "animaciones": {},
+      "hoja": "data/sheets/Redil.png"
     },
     "soviet_block": {
       "sistema": "antiguo",
@@ -242,10 +276,10 @@
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 251,
-          "y": 1234,
-          "w": 82,
-          "h": 136
+          "x": 134,
+          "y": 1747,
+          "w": 51,
+          "h": 55
         },
         "iso": {
           "x": 253,
@@ -255,7 +289,40 @@
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png"
+      "hoja": "data/sheets/Murallas.png",
+      "animaciones": {},
+      "subentidades": [
+        {
+          "id": "muro_recto",
+          "nombre": "Muro recto",
+          "tipo": "tramo",
+          "vistas": {}
+        },
+        {
+          "id": "muro_esquina",
+          "nombre": "Esquina",
+          "tipo": "esquina",
+          "vistas": {}
+        },
+        {
+          "id": "muro_cruce",
+          "nombre": "Cruce",
+          "tipo": "cruce",
+          "vistas": {}
+        },
+        {
+          "id": "puerta_cerrada",
+          "nombre": "Puerta cerrada",
+          "tipo": "puerta_cerrada",
+          "vistas": {}
+        },
+        {
+          "id": "puerta_abierta",
+          "nombre": "Puerta abierta",
+          "tipo": "puerta_abierta",
+          "vistas": {}
+        }
+      ]
     },
     "wall_side": {
       "sistema": "nuevo",
@@ -274,7 +341,8 @@
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas2.png"
+      "hoja": "data/sheets/Murallas2.png",
+      "animaciones": {}
     },
     "wall_segment_h": {
       "sistema": "nuevo",
@@ -293,7 +361,47 @@
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png"
+      "hoja": "data/sheets/Murallas.png",
+      "animaciones": {},
+      "subentidades": [
+        {
+          "id": "muro_recto",
+          "nombre": "Muro recto",
+          "tipo": "tramo",
+          "vistas": {
+            "sup": {
+              "x": 130,
+              "y": 1731,
+              "w": 57,
+              "h": 99
+            }
+          }
+        },
+        {
+          "id": "muro_esquina",
+          "nombre": "Esquina",
+          "tipo": "esquina",
+          "vistas": {}
+        },
+        {
+          "id": "muro_cruce",
+          "nombre": "Cruce",
+          "tipo": "cruce",
+          "vistas": {}
+        },
+        {
+          "id": "puerta_cerrada",
+          "nombre": "Puerta cerrada",
+          "tipo": "puerta_cerrada",
+          "vistas": {}
+        },
+        {
+          "id": "puerta_abierta",
+          "nombre": "Puerta abierta",
+          "tipo": "puerta_abierta",
+          "vistas": {}
+        }
+      ]
     },
     "wall_tower": {
       "sistema": "nuevo",
@@ -312,7 +420,8 @@
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png"
+      "hoja": "data/sheets/Murallas.png",
+      "animaciones": {}
     },
     "stone": {
       "sistema": "antiguo",
@@ -336,17 +445,20 @@
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png"
+      "hoja": "data/sheets/Murallas.png",
+      "animaciones": {}
     },
     "cueva": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "animaciones": {}
     },
     "crate_stack": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "animaciones": {}
     },
     "concrete_road": {
       "sistema": "antiguo",
@@ -435,7 +547,8 @@
     "lamp_post": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "animaciones": {}
     },
     "fountain": {
       "sistema": "antiguo",
@@ -824,6 +937,18 @@
       "ajusteHuella": true,
       "animaciones": {},
       "hoja": "data/sheets/Zigurat.png"
+    },
+    "ussr_flag": {
+      "sistema": "antiguo",
+      "vistas": {},
+      "ajusteHuella": true,
+      "animaciones": {}
+    },
+    "steel_foundry": {
+      "sistema": "antiguo",
+      "vistas": {},
+      "ajusteHuella": true,
+      "animaciones": {}
     }
   }
 }

@@ -63,22 +63,22 @@ const DISTRICTS = {
     // lleva de vez en cuando un pozo o un granero en vez de otra casa.
     residential: ['house_small', 'house_small', 'house_small', 'house_small', 'hut', 'reed_hut', 'house', 'house_garden', 'well', 'granary'],
     civic: ['mesopotamian_villa_detailed', 'mesopotamian_house', 'temple', 'mesopotamian_baths', 'granary'],
-    industrial: ['granary', 'pottery', 'sheepfold', 'market', 'house_small'],
-    agricultural: ['farm', 'farm', 'farm', 'farm_plot', 'granary', 'sheepfold'],
+    industrial: ['granary', 'pottery', 'market', 'house_small'],
+    agricultural: ['farm', 'granary', 'granary', 'farm_plot', 'farm_plot', 'pottery'],
     military: ['longhouse', 'longhouse', 'granary', 'tower'],
     command: ['temple'],
     stores: ['granary', 'market', 'pottery'],
-    stables: ['sheepfold', 'farm', 'hut']
+    stables: ['farm', 'hut', 'granary']
   },
   urss: {
     residential: ['soviet_block', 'soviet_block', 'soviet_block', 'soviet_superblock', 'soviet_superblock'],
     civic: ['party_hq', 'state_clinic', 'soviet_block'],
     industrial: ['state_warehouse', 'factory', 'state_warehouse', 'soviet_block'],
-    agricultural: ['collective_farm', 'collective_farm', 'sheepfold', 'state_warehouse'],
+    agricultural: ['collective_farm', 'state_warehouse', 'state_warehouse', 'state_warehouse'],
     military: ['soviet_block', 'soviet_block', 'state_warehouse', 'state_clinic'],
     command: ['party_hq'],
     stores: ['state_warehouse', 'state_warehouse', 'state_clinic'],
-    stables: ['collective_farm', 'sheepfold', 'state_warehouse']
+    stables: ['collective_farm', 'state_warehouse', 'state_warehouse']
   }
 };
 
@@ -735,6 +735,23 @@ export function createSettlementPlanner(deps) {
         });
       });
     }
+
+    // Las granjas se dejan como puntos agrícolas claros, no como cadena repetida
+    // dentro de cada manzana. Se conserva una como máximo cada 10 celdas.
+    const farmTypes = epoch === 'urss'
+      ? new Set(['collective_farm'])
+      : new Set(['farm']);
+    const retainedFarms = [];
+    const spacedBuildings = buildings.filter(b => {
+      if (!farmTypes.has(b.type)) return true;
+      const bc = b.c + b.w * 0.5;
+      const br = b.r + b.h * 0.5;
+      const tooClose = retainedFarms.some(f => Math.hypot((f.c + f.w * 0.5) - bc, (f.r + f.h * 0.5) - br) < 10);
+      if (tooClose) return false;
+      retainedFarms.push(b);
+      return true;
+    });
+    buildings.splice(0, buildings.length, ...spacedBuildings);
 
     const streets = buildStreets(geo, epoch === 'urss' ? STREET_CONCRETE : STREET_ROAD);
     // Las puertas se colocan sobre las AVENIDAS reales: así la calle siempre

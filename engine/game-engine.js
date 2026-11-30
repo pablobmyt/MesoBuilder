@@ -53,6 +53,8 @@ import { registerGraveSprite, CLAVE_TUMBA } from './grave-art.js';
 import { createTerrainGenerator, TERRAIN_PROFILES } from './terrain-generator.js';
 import { buildTreeTemplates, drawTreePixels, treeSwayPhase, treeSwayBitmap, TREE_SWAY_BUCKETS } from './tree-art.js';
 import { drawAnimal, setAnimalArtProvider } from './animal-art.js';
+import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
+import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
 // Iconos dibujados en lienzo (inventario y biblioteca de sprites). Puras: sólo
 // dependen de su `ctx` y de los caches globales, así que viven fuera del monolito.
 import { drawRegisteredIcon, drawItemIcon } from './game-engine-icons.js';
@@ -73,7 +75,7 @@ import { VISTAS, materialesDeEdificio, limpiarMateriales, drawPlantaTecho } from
 const PLANTA_SKIP = new Set([
   'wall_segment', 'wall_tower', 'mesopotamian_arch', 'mesopotamian_gate_v',
   'road', 'concrete_road', 'farm_plot', 'steel_foundry', 'soviet_streetlight',
-  'lamp_post', 'dock', 'cueva'
+  'lamp_post', 'dock', 'cueva', 'sheepfold'
 ]);
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -394,12 +396,14 @@ function crearHudDeColonia() {
     if (document.getElementById('colonia-hud')) return;
     const el = document.createElement('div');
     el.id = 'colonia-hud';
+    el.className = 'colonia-hud-closed';
     el.setAttribute('data-title', 'Colonia');
-    el.style.cssText = 'position:fixed;left:12px;top:52px;z-index:860;min-width:214px;padding:8px 10px;'
+    el.style.cssText = 'position:fixed;left:12px;top:52px;z-index:860;min-width:234px;padding:8px 10px;'
       + 'border-radius:10px;background:rgba(13,14,17,0.66);border:1px solid rgba(255,255,255,0.075);'
       + 'color:#e9e4d6;font:12px/1.35 system-ui,"Segoe UI",Arial,sans-serif;backdrop-filter:blur(6px)';
     el.innerHTML =
-      '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">'
+      '<button id="ch-reveal" class="colonia-hud-reveal" aria-label="Mostrar estado de la colonia" title="Estado de la colonia">›</button>'
+      + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">'
       + '<span id="ch-hito" style="font-weight:700;letter-spacing:1px;color:#e3c98c">ALDEA</span>'
       + '<span id="ch-dia" style="opacity:.75"></span></div>'
       + '<div id="ch-cifras" style="margin-top:4px"></div>'
@@ -412,6 +416,19 @@ function crearHudDeColonia() {
       + '<button id="ch-ayuda" title="Cómo se juega" style="width:20px;height:20px;border-radius:50%;border:1px solid rgba(255,255,255,0.25);background:transparent;color:#e3c98c;cursor:pointer;font-weight:700;line-height:1">?</button>'
       + '</div>';
     document.body.appendChild(el);
+    const reveal = document.getElementById('ch-reveal');
+    const open = () => el.classList.add('colonia-hud-open');
+    const close = () => el.classList.remove('colonia-hud-open');
+    if (reveal) {
+      reveal.addEventListener('mouseenter', open);
+      reveal.addEventListener('focus', open);
+      reveal.addEventListener('click', open);
+    }
+    el.addEventListener('mouseenter', open);
+    el.addEventListener('mouseleave', close);
+    el.addEventListener('focusout', (ev) => {
+      if (!el.contains(ev.relatedTarget)) close();
+    });
     try {
       const ayuda = document.getElementById('ch-ayuda');
       if (ayuda) ayuda.addEventListener('click', () => mostrarBriefingDeColonia(true));
@@ -602,7 +619,7 @@ function limpiarCrecidaDeSesionAnterior() {
     }
   } catch (e) {}
 }
-import { buildWheatStages, wheatSpriteKey, registerPlantSprites, WHEAT_STAGE_NAMES, CROP_TYPES, CROP_TYPE_NAMES, cropSpriteKey } from './plant-art.js';
+import { buildWheatStages, wheatSpriteKey, registerPlantSprites, WHEAT_STAGE_NAMES, CROP_STAGE_NAMES, CROP_TYPES, CROP_TYPE_NAMES, cropSpriteKey } from './plant-art.js';
 import { createDebugTools } from './game-engine-debug-utils.js';
 // Arte del personaje COMPARTIDO con el menú (vista previa del editor): una sola
 // fuente de verdad para paleta, presets, sprites detallados y recoloreo.
@@ -1061,6 +1078,8 @@ let mapCache = null;         // kept for backward-compat references inside rebui
 let mapCacheOrtho = null;    // terrain cache for orthographic view (zoom=1 base)
 let mapCacheIso = null;      // terrain cache for isometric view   (zoom=1 base)
 let mapCacheDirty = true;
+let _terrainOverviewCanvas = null;
+let _terrainOverviewDirty = true;
 // Ampliación de cachés pendiente (se hace en el hueco siguiente al crecimiento:
 // reasignar un lienzo de decenas de millones de píxeles y copiar el viejo es lo
 // más caro de expandir el mundo, y no hace falta en el mismo fotograma).
@@ -1134,7 +1153,17 @@ try { window.sfx = sfx; } catch (e) {}
 // propósito (cines, menús); si todavía no se ha inicializado, se considera visible
 // para que nada del HUD «no aparezca» por una carrera de arranque.
 function hudVisibleAhora() {
-  try { return window._hudVisible !== false; } catch (e) { return true; }
+  try {
+    return window._hudVisible !== false && !document.body.classList.contains('meso-world-loading');
+  } catch (e) { return false; }
+}
+
+function setWorldLoading(active) {
+  try {
+    document.body.classList.toggle('meso-world-loading', !!active);
+    window._mesoWorldLoading = !!active;
+    if (active) window._hudVisible = false;
+  } catch (e) {}
 }
 
 // Paso del jugador según el suelo que pisa (arena, hierba, piedra, tablón o agua).
@@ -1476,11 +1505,61 @@ function isoTerrainCacheGeometry(cols, rows) {
   return { proj, minX, minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
 }
 
+function rebuildTerrainOverview() {
+  try {
+    if (!_terrainOverviewCanvas) _terrainOverviewCanvas = document.createElement('canvas');
+    if (_terrainOverviewCanvas.width !== COLS || _terrainOverviewCanvas.height !== ROWS) {
+      _terrainOverviewCanvas.width = COLS;
+      _terrainOverviewCanvas.height = ROWS;
+    }
+    const g = _terrainOverviewCanvas.getContext('2d');
+    g.clearRect(0, 0, COLS, ROWS);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const biome = tileBiome[r] && tileBiome[r][c];
+        g.fillStyle = getBiomeFillColor(isWaterPaintCell(c, r) ? 'water' : (biome || 'alluvial'));
+        g.fillRect(c, r, 1, 1);
+      }
+    }
+    _terrainOverviewDirty = false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function drawTerrainOverview(targetCtx, W, H) {
+  if (zoom >= 0.38 || window.currentInterior) return false;
+  if (_terrainOverviewDirty || !_terrainOverviewCanvas ||
+      _terrainOverviewCanvas.width !== COLS || _terrainOverviewCanvas.height !== ROWS) {
+    if (!rebuildTerrainOverview()) return false;
+  }
+  targetCtx.save();
+  targetCtx.imageSmoothingEnabled = zoom > 0.18;
+  if (viewMode === 'iso') {
+    const iso = getIsoTileSize();
+    targetCtx.transform(
+      iso.w / 2, iso.h / 2,
+      -iso.w / 2, iso.h / 2,
+      camX, camY - iso.h / 2
+    );
+  }
+  if (viewMode === 'iso') {
+    targetCtx.drawImage(_terrainOverviewCanvas, 0, 0);
+  } else {
+    const origin = worldToScreen(0, 0);
+    targetCtx.drawImage(_terrainOverviewCanvas, 0, 0, COLS, ROWS, _snapPx(origin.x), _snapPx(origin.y), COLS * getTileSize(), ROWS * getTileSize());
+  }
+  targetCtx.restore();
+  return true;
+}
+
 // Repinta SÓLO una región de celdas en las cachés de terreno que ya existan.
 // Se usa al crecer el mundo (+1 celda de margen, porque las transiciones y los
 // rombos del isométrico se solapan con los vecinos).
 function repaintTerrainRegion(c0, r0, c1, r1) {
   try {
+    _terrainOverviewDirty = true;
     const mc0 = Math.max(0, Math.floor(c0) - 1), mc1 = Math.min(COLS - 1, Math.ceil(c1) + 1);
     const mr0 = Math.max(0, Math.floor(r0) - 1), mr1 = Math.min(ROWS - 1, Math.ceil(r1) + 1);
     if (mc1 < mc0 || mr1 < mr0) return false;
@@ -1585,6 +1664,160 @@ function runBandRepaintChunk() {
     _bandRepaintRunning = false;
     mapCacheDirty = false;
   }
+}
+
+function nearestSheepfold(maxDist = 2.2) {
+  try {
+    let best = null;
+    let bestD = Number(maxDist) || 2.2;
+    for (let r = Math.max(0, Math.floor(player.y - maxDist)); r <= Math.min(ROWS - 1, Math.ceil(player.y + maxDist)); r++) {
+      for (let c = Math.max(0, Math.floor(player.x - maxDist)); c <= Math.min(COLS - 1, Math.ceil(player.x + maxDist)); c++) {
+        const info = getCellInfo(c, r);
+        if (!info || !info.isBase || info.type !== 'sheepfold') continue;
+        const size = getBuildingSize('sheepfold');
+        const nearC = Math.max(info.baseCol, Math.min(info.baseCol + size.w - 1, player.x));
+        const nearR = Math.max(info.baseRow, Math.min(info.baseRow + size.h - 1, player.y));
+        const d = Math.hypot(nearC - player.x, nearR - player.y);
+        if (d < bestD) { best = { info, distance: d }; bestD = d; }
+      }
+    }
+    return best && best.info;
+  } catch (e) { return null; }
+}
+
+function toggleSheepfoldGate(info) {
+  try {
+    if (!info || info.type !== 'sheepfold') return false;
+    const cell = grid[info.baseRow] && grid[info.baseRow][info.baseCol];
+    if (!cell) return false;
+    const open = !cell.gateOpen;
+    const size = getBuildingSize('sheepfold');
+    for (let r = info.baseRow; r < info.baseRow + size.h; r++) {
+      for (let c = info.baseCol; c < info.baseCol + size.w; c++) {
+        const owned = grid[r] && grid[r][c];
+        if (owned && owned.type === 'sheepfold' && owned.baseCol === info.baseCol && owned.baseRow === info.baseRow) owned.gateOpen = open;
+      }
+    }
+    if (open) releaseSheepfoldAnimals(info);
+    notify(open ? 'Abres la entrada del redil.' : 'Cierras la entrada del redil.');
+    try { saveAppStateDebounced(); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+}
+
+function sheepfoldKey(info) {
+  return `sheepfold-${info.baseCol}-${info.baseRow}`;
+}
+
+function ensureSheepfoldLivestock(info) {
+  try {
+    if (!info || info.type !== 'sheepfold') return;
+    const key = sheepfoldKey(info);
+    const existing = entities.filter(e => e && e._sheepfoldId === key);
+    const gate = grid[info.baseRow] && grid[info.baseRow][info.baseCol];
+    const gateOpen = !!(gate && gate.gateOpen);
+    if (existing.some(e => e.animalType === 'cow' || e.animalType === 'pig')) {
+      if (!gateOpen) {
+        existing.forEach((animal, i) => {
+          animal._released = false;
+          animal.moveTarget = null;
+          animal.x = info.baseCol + 1.2 + ((i % 3) * 1.85);
+          animal.y = info.baseRow + 1.0 + (Math.floor(i / 3) * 2.1);
+          animal.col = Math.floor(animal.x);
+          animal.row = Math.floor(animal.y);
+        });
+      }
+      return;
+    }
+    for (let i = entities.length - 1; i >= 0; i--) {
+      if (entities[i] && entities[i]._sheepfoldId === key) entities.splice(i, 1);
+    }
+    const size = getBuildingSize('sheepfold');
+    const released = gateOpen;
+    for (let i = 0; i < 6; i++) {
+      const kind = i < 3 ? 'cow' : 'pig';
+      const x = info.baseCol + 1.2 + ((i % 3) * 1.85);
+      const y = info.baseRow + 1.0 + (Math.floor(i / 3) * 2.1);
+      entities.push({
+        id: `${key}-${kind}-${i}`,
+        kind: 'livestock',
+        animalType: kind,
+        name: kind === 'cow' ? 'Vaca' : 'Cerdo',
+        _sheepfoldId: key,
+        _fold: { c: info.baseCol, r: info.baseRow, w: size.w, h: size.h },
+        _released: released,
+        x, y, col: Math.floor(x), row: Math.floor(y),
+        size: kind === 'cow' ? 1.65 : 1.35,
+        speed: kind === 'cow' ? 0.34 : 0.46
+      });
+    }
+  } catch (e) {}
+}
+
+function releaseSheepfoldAnimals(info) {
+  try {
+    const key = sheepfoldKey(info);
+    const exit = { x: info.baseCol + 3.5, y: info.baseRow + 5.8 };
+    for (const animal of entities) {
+      if (!animal || animal._sheepfoldId !== key) continue;
+      animal._released = true;
+      animal.moveTarget = { ...exit };
+      animal._outsideTurnAt = Date.now() + 900 + Math.random() * 1200;
+    }
+  } catch (e) {}
+}
+
+function syncSheepfoldLivestock() {
+  try {
+    const size = getBuildingSize('sheepfold');
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const info = getCellInfo(c, r);
+        if (!info || !info.isBase || info.type !== 'sheepfold') continue;
+        ensureSheepfoldLivestock(info);
+        if (size.w <= 0 || size.h <= 0) return;
+      }
+    }
+  } catch (e) {}
+}
+
+function relocateSheepfoldsOutsideWalls() {
+  try {
+    const anchors = new Map();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const info = getCellInfo(c, r);
+        if (!info || !info.isBase || info.type !== 'sheepfold') continue;
+        anchors.set(`${c},${r}`, info);
+      }
+    }
+    const villages = (window._VILLAGES || []).filter(v => v && Number.isFinite(v.minC) && Number.isFinite(v.maxC) && Number.isFinite(v.minR) && Number.isFinite(v.maxR));
+    const size = getBuildingSize('sheepfold');
+    for (const fold of anchors.values()) {
+      const inside = villages.find(v => fold.baseCol >= v.minC && fold.baseCol <= v.maxC && fold.baseRow >= v.minR && fold.baseRow <= v.maxR);
+      if (!inside) continue;
+      const oldKey = sheepfoldKey(fold);
+      for (let r = Math.max(0, fold.baseRow); r < Math.min(ROWS, fold.baseRow + 7); r++) {
+        for (let c = Math.max(0, fold.baseCol); c < Math.min(COLS, fold.baseCol + 7); c++) {
+          const cell = grid[r] && grid[r][c];
+          if (cell && cell.type === 'sheepfold' && cell.baseCol === fold.baseCol && cell.baseRow === fold.baseRow) grid[r][c] = null;
+        }
+      }
+      const candidates = [
+        { c: Math.floor(((inside.minC + inside.maxC) / 2) - size.w / 2), r: inside.maxR + 3 },
+        { c: Math.floor(((inside.minC + inside.maxC) / 2) - size.w / 2), r: inside.minR - size.h - 3 },
+        { c: inside.minC - size.w - 3, r: Math.floor((inside.minR + inside.maxR) / 2 - size.h / 2) },
+        { c: inside.maxC + 3, r: Math.floor((inside.minR + inside.maxR) / 2 - size.h / 2) }
+      ];
+      const spot = candidates.find(p => canPlaceAt(p.c, p.r, 'sheepfold'));
+      if (spot) {
+        setBuildingCells(spot.c, spot.r, 'sheepfold');
+        for (let i = entities.length - 1; i >= 0; i--) {
+          if (entities[i] && entities[i]._sheepfoldId === oldKey) entities.splice(i, 1);
+        }
+      }
+    }
+  } catch (e) {}
 }
 
 // Al CRECER el mundo las cachés se AMPLÍAN conservando lo ya pintado: se crea el
@@ -2006,10 +2239,10 @@ const TILE    = 32;          // px per cell
 // Visual tuning: scale factor applied to building/artwork drawing (relative to tile size)
 // 1.0 = sprite occupies exactly size.w × size.h tiles → collision footprint matches visual perfectly
 const BUILDING_SCALE = 1.0;
-// Los edificios se dibujan un poco MÁS GRANDES que su huella (volumen y aleros),
-// excepto la infraestructura, que tiene que encajar celda a celda. Es sólo
-// visual: la huella y las colisiones no cambian.
-const BUILDING_VISUAL_SCALE = 1.25;
+// La caja visual base coincide con la huella física. El volumen vertical puede
+// seguir sobresaliendo mediante las proporciones del propio sprite; las
+// excepciones visuales se declaran por tipo y no desplazan el ancla de colisión.
+const BUILDING_VISUAL_SCALE = 1.0;
 // Vegetación baja (hierbajos): mucho más pequeña que una persona. El jugador
 // mide ~1 celda; una mata tiene que leerse como un detalle del suelo, no como
 // un arbusto de su altura.
@@ -2019,8 +2252,8 @@ const TREE_SIZE_SCALE = 0.85;
 // Make the map much larger. OJO: son `let` a propósito — el mundo puede CRECER
 // por los bordes (ver expandWorld): las rejillas se amplían y estos dos números
 // se actualizan.
-let COLS    = 180;
-let ROWS    = 120;
+let COLS    = 240;
+let ROWS    = 160;
 // El generador de terreno se normaliza contra el tamaño INICIAL del mapa: es lo
 // que hace que el ruido no cambie al ampliar el mundo.
 const INITIAL_COLS = COLS;
@@ -2030,8 +2263,8 @@ try { window.MESO_TERRAIN = terrainGen; } catch (e) {}
 // Dos ríos: cauce A (al oeste) y cauce B (al este). Los nombres de los carteles
 // van por ÉPOCA (Éufrates/Tigris, canales, ríos del reino); estas constantes son
 // sólo la columna nominal de cada cauce.
-const RIVER_A_BASE      = 42;  // Río Don approximate center column
-const RIVER_B_BASE      = 132; // Río Ob Nord approximate center column
+const RIVER_A_BASE      = 60;  // primer cauce, repartido en el mapa inicial ampliado
+const RIVER_B_BASE      = 180; // segundo cauce, repartido en el mapa inicial ampliado
 const RIVER_WIDTH_BASE  = 5;
 const RIVER_COL_START   = RIVER_A_BASE;  // backward-compat alias
 const RIVER_WIDTH       = RIVER_WIDTH_BASE;
@@ -2152,7 +2385,7 @@ BUILDINGS.soviet_monument = { name:'Monumento soviético', costBrick:10, costWhe
 BUILDINGS.soviet_streetlight = { name:'Farola soviética', costBrick:3, costWheat:0, prodPop:0, prodWheat:0, prodBrick:0, color:'#4A4A52', roofColor:'#FFE87A', desc:'Farola de acero.', size:{ w:1, h:1 } };
 BUILDINGS.reed_hut = { name:'Choza de caña', costBrick:0, costWheat:0, prodPop:2, prodWheat:0, prodBrick:0, color:'#B8956A', roofColor:'#8A7A55', desc:'Choza ligera de caña y barro.', size:{ w:2, h:2 } };
 BUILDINGS.pottery = { name:'Alfarería', costBrick:6, costWheat:2, prodPop:2, prodWheat:0, prodBrick:2, color:'#C97A4A', roofColor:'#8A5A2A', desc:'Taller de alfarería: produce ladrillos.', size:{ w:2, h:2 } };
-BUILDINGS.sheepfold = { name:'Redil', costBrick:2, costWheat:1, prodPop:0, prodWheat:2, prodBrick:0, color:'#C8B080', roofColor:'#A08860', desc:'Corral para ganado ovino.', size:{ w:3, h:2 } };
+BUILDINGS.sheepfold = { name:'Redil', costBrick:2, costWheat:1, prodPop:0, prodWheat:2, prodBrick:0, color:'#C8B080', roofColor:'#A08860', desc:'Corral amplio para ganado.', size:{ w:7, h:5 } };
 BUILDINGS.dock = { name:'Embarcadero', costBrick:8, costWheat:2, prodPop:1, prodWheat:1, prodBrick:1, color:'#8B7355', roofColor:'#6B5335', desc:'Muelle fluvial para comercio y transporte.', size:{ w:2, h:1 } };
 BUILDINGS.watchtower = { name:'Atalaya', costBrick:4, costWheat:0, prodPop:0, prodWheat:0, prodBrick:0, color:'#8A7A60', roofColor:'#6A5A40', desc:'Pequeña torre de vigilancia.', size:{ w:1, h:1 }, attackRange:4, attackDmg:2, attackCooldown:1200 };
 
@@ -2984,6 +3217,7 @@ function loadAppState() {
         for (let r = copyRows; r < ROWS; r++) grid[r] = Array(COLS).fill(null);
         normalizeRestoredGrid();
         try { growLegacyZiggurats(); } catch (e) {}
+        try { growLegacySheepfolds(); } catch (e) {}
       }
     } catch (e) { console.warn('grid restore skipped due to malformed data', e); }
     if (s.player && typeof s.player.x === 'number') {
@@ -3545,17 +3779,22 @@ let petRadialMenuMode = 'main';
 let petRadialPointer = { x: 0, y: 0 };
 let petRadialSelection = -1;
 let petRadialTimeScaleBackup = null;
+let petRadialContext = 'player';
+let _lasso = { aiming: false, target: null, startedAt: 0, maxLength: 2.8 };
+let _petRadialBlurCanvas = null;
 
 function openPetRadialMenu() {
+  closePlayerRadialMenu();
   petRadialMenuActive = true;
   petRadialMenuMode = 'main';
   petRadialSelection = -1;
+  petRadialContext = contextoMenuRadial();
   if (petRadialTimeScaleBackup === null) {
     // Se guarda también el 0 (tiempo detenido): `0 || 1` devolvería 1 y al
     // cerrar el menú reanudaría una partida que estaba en pausa.
     petRadialTimeScaleBackup = (window._timeScale === undefined || window._timeScale === null) ? 1 : window._timeScale;
   }
-  window._timeScale = 0.15;
+  window._timeScale = 0.08;
 }
 
 function closePetRadialMenu() {
@@ -3596,7 +3835,8 @@ const PET_RADIAL_OPTIONS = [
   { id: 'toggle-attack', label: 'Ataque', run: () => interactWithPetDog('toggle-attack') },
   { id: 'pet', label: 'Acariciar', run: () => interactWithPetDog('pet') },
   { id: 'feed', label: 'Dar comida', run: () => interactWithPetDog('feed') },
-  { id: 'play', label: 'Jugar', run: () => { petRadialMenuMode = 'play'; petRadialSelection = -1; } }
+  { id: 'play', label: 'Jugar', run: () => { petRadialMenuMode = 'play'; petRadialSelection = -1; } },
+  { id: 'lasso', label: 'Usar cuerda', run: () => iniciarApuntadoDeCuerda() }
 ];
 
 const PET_PLAY_OPTIONS = [
@@ -3606,9 +3846,131 @@ const PET_PLAY_OPTIONS = [
   { id: 'back', label: 'Volver', run: () => { petRadialMenuMode = 'main'; petRadialSelection = -1; } }
 ];
 
+function contextoMenuRadial() {
+  if (estaMontado()) return 'horse';
+  const pet = getActivePetDog();
+  if (pet) {
+    const px = Number(pet.x !== undefined ? pet.x : pet.col) || 0;
+    const py = Number(pet.y !== undefined ? pet.y : pet.row) || 0;
+    if (Math.hypot(px - player.x, py - player.y) <= 4.5) return 'dog';
+  }
+  return 'player';
+}
+
+function opcionesMenuRadial() {
+  if (petRadialMenuMode === 'play') return PET_PLAY_OPTIONS;
+  const rope = {
+    id: _lasso.target ? 'release-rope' : 'lasso',
+    label: _lasso.target ? 'Soltar cuerda' : 'Usar cuerda',
+    run: () => _lasso.target ? soltarCuerda() : iniciarApuntadoDeCuerda()
+  };
+  if (petRadialContext === 'horse') {
+    return [
+      { id: 'rear', label: 'Encabritar', run: () => runHorseAction('encabritar') },
+      { id: 'gallop', label: 'Galopar', run: () => runHorseAction('galopar') },
+      { id: 'neigh', label: 'Relinchar', run: () => runHorseAction('relinchar') },
+      { id: 'paw', label: 'Piafar', run: () => runHorseAction('piafar') },
+      rope
+    ];
+  }
+  if (petRadialContext === 'dog') return PET_RADIAL_OPTIONS.map(o => o.id === 'lasso' ? rope : o);
+  return [
+    rope,
+    { id: 'call', label: 'Llamar a Kidu', run: () => callPetDogToPlayer() }
+  ];
+}
+
+function iniciarApuntadoDeCuerda() {
+  if (petRadialMenuActive) closePetRadialMenu();
+  _lasso.aiming = true;
+  _lasso.startedAt = performance.now();
+  canvas.style.cursor = 'crosshair';
+  notify('Haz clic sobre un objeto o animal cercano para enlazarlo.');
+}
+
+function objetivoDeCuerdaEn(x, y) {
+  let best = null;
+  let bestD = Infinity;
+  const collections = [entities, rabbits, foxes];
+  for (const list of collections) {
+    for (const ent of list || []) {
+      if (!ent || ent === player || ent === player._mount || isDownedEntity(ent)) continue;
+      const ex = Number(ent.x !== undefined ? ent.x : ent.col);
+      const ey = Number(ent.y !== undefined ? ent.y : ent.row);
+      if (!Number.isFinite(ex) || !Number.isFinite(ey)) continue;
+      const radius = Math.max(0.65, Number(ent.size || 1) * 0.7);
+      const d = Math.hypot(ex + 0.5 - x, ey + 0.5 - y);
+      if (d <= radius && d < bestD) { best = ent; bestD = d; }
+    }
+  }
+  return best;
+}
+
+function enlazarConCuerda(mx, my) {
+  const world = screenToWorldFloat(mx, my);
+  const target = objetivoDeCuerdaEn(world.x, world.y);
+  if (!target) {
+    notify('La cuerda no encontró nada que agarrar.');
+    return false;
+  }
+  const tx = Number(target.x !== undefined ? target.x : target.col);
+  const ty = Number(target.y !== undefined ? target.y : target.row);
+  if (Math.hypot(tx - player.x, ty - player.y) > 9) {
+    notify('Está demasiado lejos para alcanzarlo con la cuerda.');
+    return false;
+  }
+  _lasso.aiming = false;
+  _lasso.target = target;
+  _lasso.startedAt = performance.now();
+  try { target.moveTarget = null; } catch (e) {}
+  notify('Cuerda tensa. Abre K y elige «Soltar cuerda» o pulsa Esc.');
+  canvas.style.cursor = '';
+  return true;
+}
+
+function soltarCuerda() {
+  _lasso.target = null;
+  _lasso.aiming = false;
+  canvas.style.cursor = panMode ? 'grab' : 'crosshair';
+  notify('Sueltas la cuerda.');
+}
+
+function actualizarCuerda(dt) {
+  const target = _lasso.target;
+  if (!target) return;
+  if ((!entities.includes(target) && !rabbits.includes(target) && !foxes.includes(target)) || isDownedEntity(target)) {
+    soltarCuerda();
+    return;
+  }
+  const tx = Number(target.x !== undefined ? target.x : target.col);
+  const ty = Number(target.y !== undefined ? target.y : target.row);
+  if (!Number.isFinite(tx) || !Number.isFinite(ty) || Math.hypot(tx - player.x, ty - player.y) > 11) {
+    soltarCuerda();
+    return;
+  }
+  const dx = tx - player.x;
+  const dy = ty - player.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > _lasso.maxLength) {
+    const pull = Math.min(1, Number(dt || 0.016) * 3.2);
+    const desiredX = player.x + (dx / dist) * _lasso.maxLength;
+    const desiredY = player.y + (dy / dist) * _lasso.maxLength;
+    target.x = tx + (desiredX - tx) * pull;
+    target.y = ty + (desiredY - ty) * pull;
+    target.col = Math.floor(target.x);
+    target.row = Math.floor(target.y);
+    try { target.moveTarget = null; } catch (e) {}
+  }
+}
+
 function getPetRadialCenterScreen() {
   try {
-    const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+    const target = petRadialContext === 'dog'
+      ? getActivePetDog()
+      : (petRadialContext === 'horse' ? player._mount : player);
+    const tx = target && Number(target.x !== undefined ? target.x : target.col);
+    const ty = target && Number(target.y !== undefined ? target.y : target.row);
+    const p = worldToScreen(Number.isFinite(tx) ? tx + 0.5 : player.x + 0.5, Number.isFinite(ty) ? ty + 0.5 : player.y + 0.5);
     return { x: p.x, y: p.y };
   } catch (e) {
     return { x: anchoVista() * 0.5, y: altoVista() * 0.5 };
@@ -3619,23 +3981,18 @@ function getPetRadialHoverIndex(pointerX, pointerY, centerX, centerY) {
   const dx = pointerX - centerX;
   const dy = pointerY - centerY;
   const dist = Math.hypot(dx, dy);
-  const innerRadius = 28;
+  const innerRadius = 38;
   const outerRadius = 118;
   if (dist < innerRadius || dist > outerRadius) return -1;
-  const n = PET_RADIAL_OPTIONS.length;
-  const angle = (Math.atan2(dy, dx) + Math.PI * 2) % (Math.PI * 2);
+  const n = opcionesMenuRadial().length;
+  const angle = (Math.atan2(dy, dx) + Math.PI * 2.5) % (Math.PI * 2);
   return Math.floor((angle / (Math.PI * 2)) * n) % n;
 }
 
 function executePetRadialSelection() {
   try {
     if (!petRadialMenuActive) return;
-    const pet = getActivePetDog();
-    if (!pet) {
-      notify('No tienes perro compañero activo.');
-      return true;
-    }
-    const options = petRadialMenuMode === 'play' ? PET_PLAY_OPTIONS : PET_RADIAL_OPTIONS;
+    const options = opcionesMenuRadial();
     const center = getPetRadialCenterScreen();
     const idx = getPetRadialHoverIndex(petRadialPointer.x, petRadialPointer.y, center.x, center.y);
     if (idx < 0 || idx >= options.length) return true;
@@ -4376,6 +4733,44 @@ function applySettlementPlan(plan) {
       return true;
     } catch (e) { return false; }
   };
+  const plantCropsBesideFarm = (b) => {
+    const candidates = [
+      { c: b.c + b.w + 1, r: b.r },
+      { c: b.c - 3, r: b.r },
+      { c: b.c, r: b.r + b.h + 1 },
+      { c: b.c, r: b.r - 3 }
+    ];
+    let patch = null;
+    for (const candidate of candidates) {
+      if (candidate.c < 1 || candidate.r < 1 ||
+          candidate.c + 2 > COLS - 1 || candidate.r + 2 > ROWS - 1) continue;
+      if (isFree(candidate.c, candidate.r, 2, 2)) { patch = candidate; break; }
+    }
+    if (!patch) return 0;
+    const types = ['wheat', 'maize', 'carrot', 'potato'];
+    let placed = 0;
+    for (let i = 0; i < types.length; i++) {
+      const c = patch.c + (i % 2);
+      const r = patch.r + Math.floor(i / 2);
+      if (!isFree(c, r, 1, 1)) continue;
+      try {
+        setBuildingCells(c, r, 'farm_plot');
+        mark(c, r, 1, 1);
+        pieces.push({ c, r, variant: 'farm_plot' });
+        if (_crops && typeof cropKeyOf === 'function') {
+          _crops.set(cropKeyOf(c, r), {
+            stage: 2,
+            sec: 0,
+            type: types[i],
+            nextAt: dayCount + 2,
+            moist: isNearRiver(c, r) ? 1 : 0
+          });
+        }
+        placed++;
+      } catch (e) {}
+    }
+    return placed;
+  };
 
   // 1. Aplanar el terreno del recinto (fuera agua/bosque) y limpiar vegetación
   const ext = plan.extent;
@@ -4434,8 +4829,15 @@ function applySettlementPlan(plan) {
     } catch (e) { /* sin núcleo: las manzanas siguen siendo válidas */ }
   }
 
-  // 4. Edificios de las manzanas
-  plan.buildings.forEach(b => { putBuilding(b.c, b.r, b.type); });
+  // 4. Edificios de las manzanas. El ganado no se mete dentro del recinto urbano:
+  // su edificio se guarda y se coloca inmediatamente después de la muralla.
+  const plannedSheepfolds = [];
+  const plannedFarms = [];
+  plan.buildings.forEach(b => {
+    if (b.type === 'sheepfold') plannedSheepfolds.push(b);
+    else if (b.type === 'farm' || b.type === 'collective_farm') plannedFarms.push(b);
+    else putBuilding(b.c, b.r, b.type);
+  });
 
   // 5. Muralla: primero torres, luego lienzos (los huecos de puerta quedan libres)
   const wallState = plan.walls || { segments: [], towers: [], gates: [] };
@@ -4489,11 +4891,63 @@ function applySettlementPlan(plan) {
         size: 1, nonInteractive: true, passable: true,
         gateW: g.w, gateH: g.h, gateSide: g.side
       });
+
       // OJO: no se añade a `pieces` — esa lista la consume el sistema de
       // producción/grid, que sólo entiende tipos de BUILDINGS y avisaba de
       // "tipo de edificio desconocido en el mapa: gate".
     } catch (e) {}
   });
+
+  if ((plannedSheepfolds.length || wallState.segments.length) && plan.epoch !== 'urss') {
+    const size = getBuildingSize('sheepfold');
+    const outside = [
+      { x: Math.floor(plan.cx - size.w / 2), y: ext.maxR + 3 },
+      { x: Math.floor(plan.cx - size.w / 2), y: ext.minR - size.h - 3 },
+      { x: ext.minC - size.w - 3, y: Math.floor(plan.cy - size.h / 2) },
+      { x: ext.maxC + 3, y: Math.floor(plan.cy - size.h / 2) }
+    ];
+    let placed = null;
+    for (const spot of outside) {
+      if (putBuilding(spot.x, spot.y, 'sheepfold')) { placed = spot; break; }
+    }
+    if (placed) {
+      for (let r = Math.max(0, placed.y - 1); r <= Math.min(ROWS - 1, placed.y + size.h); r++) {
+        for (let c = Math.max(0, placed.x - 1); c <= Math.min(COLS - 1, placed.x + size.w); c++) {
+          const b = tileBiome[r] && tileBiome[r][c];
+          if (b === 'forest' || b === 'hills') tileBiome[r][c] = 'alluvial';
+        }
+      }
+    }
+  }
+
+  // Las granjas son instalaciones rurales: nunca se colocan dentro del recinto
+  // amurallado. Se sitúan en el anillo exterior y a cada una le acompaña una
+  // parcela visible de 2×2 con las cuatro especies.
+  if (plannedFarms.length) {
+    const outsideSlots = [];
+    const maxFarms = Math.min(plannedFarms.length, 3);
+    for (let i = 0; i < maxFarms; i++) {
+      const farm = plannedFarms[i];
+      const size = getBuildingSize(farm.type);
+      outsideSlots.push(
+        { x: ext.maxC + 5 + i * 7, y: plan.cy - Math.floor(size.h / 2) },
+        { x: ext.minC - size.w - 5 - i * 7, y: plan.cy - Math.floor(size.h / 2) },
+        { x: plan.cx - Math.floor(size.w / 2), y: ext.maxR + 5 + i * 6 },
+        { x: plan.cx - Math.floor(size.w / 2), y: ext.minR - size.h - 5 - i * 6 }
+      );
+    }
+    const placedFarms = [];
+    for (let i = 0; i < plannedFarms.length && placedFarms.length < 3; i++) {
+      const farm = plannedFarms[i];
+      for (const slot of outsideSlots) {
+        if (putBuilding(slot.x, slot.y, farm.type)) {
+          placedFarms.push({ c: slot.x, r: slot.y, w: getBuildingSize(farm.type).w, h: getBuildingSize(farm.type).h });
+          break;
+        }
+      }
+    }
+    placedFarms.forEach(farm => plantCropsBesideFarm(farm));
+  }
 
   // 6. Mobiliario urbano
   plan.props.forEach(p => {
@@ -5164,17 +5618,13 @@ function updateGateGuards(now) {
 // porque el índice 0 de las rejillas es el borde del mundo. De ese desplazamiento
 // se encarga `worldShiftEverything`, y cualquier sistema nuevo que guarde
 // coordenadas de mundo debe apuntarse a `window._WORLD_SHIFT_HOOKS`.
-const WORLD_BAND = 24;           // celdas que se añaden de golpe
-// ¿Cuándo se crece? ANTES se disparaba desde 40 celdas del borde (≈9 s de
-// caminata): se expandía casi nada más empezar a andar, encadenaba varias
-// bandas seguidas y el tirón caía en plena partida. Ahora sólo cuando el jugador
-// está de verdad pegado al borde (10 celdas), con un enfriamiento largo para que
-// no enlace dos bandas seguidas.
-const WORLD_EDGE_MARGIN = 10;
-// Enfriamiento entre bandas. Con 20 s el jugador llegaba al borde, veía crecer el
-// mundo una vez y luego caminaba 80 celdas sin que pasara nada. Una banda son 24
-// celdas y a ~4,3 celdas/s se cruzan en ~6 s: 8 s deja crecer de forma continua.
-const WORLD_GROW_COOLDOWN_MS = 8000;
+const WORLD_BAND = 8;            // bandas cortas para crecer sin tirones
+// La expansión se anticipa antes del borde y avanza en franjas pequeñas. Así la
+// generación nueva no aparece de golpe ni obliga a copiar una región enorme.
+const WORLD_EDGE_MARGIN = 18;
+// Una banda de 8 celdas queda preparada mientras el jugador recorre el margen.
+// El enfriamiento evita encadenar copias de caché en la misma ventana.
+const WORLD_GROW_COOLDOWN_MS = 2800;
 const WORLD_MAX = 1024;          // tope de seguridad (cachés de terreno)
 let _worldGrowBusy = false;
 let _worldGrowCooldown = 0;
@@ -5562,7 +6012,7 @@ function expandWorld(dir, band) {
   if (_worldGrowBusy) return null;
   const d = (dir === 'west' || dir === 'east' || dir === 'north' || dir === 'south') ? dir : null;
   if (!d) return null;
-  const amount = Math.max(8, Math.min(64, Math.round(Number(band) || WORLD_BAND)));
+  const amount = Math.max(2, Math.min(16, Math.round(Number(band) || WORLD_BAND)));
   const oldCols = COLS;
   const oldRows = ROWS;
   const addCols = (d === 'west' || d === 'east') ? amount : 0;
@@ -5583,6 +6033,7 @@ function expandWorld(dir, band) {
     // Los nuevos límites se publican ANTES de generar la banda.
     COLS = newCols;
     ROWS = newRows;
+    _terrainOverviewDirty = true;
     worldShiftFog(dc, dr, oldCols, oldRows);
     worldShiftEverything(dc, dr, oldCols, oldRows);
     // Red de seguridad: si algún tipo de celda no se hubiera desplazado bien, la
@@ -5609,7 +6060,7 @@ function expandWorld(dir, band) {
     // hueco siguiente: aquí sólo se encola, así que el crecimiento no bloquea el
     // fotograma en curso. Mientras llega, el render pinta el terreno por celdas.
     _pendingCacheGrow = { dc, dr };
-    setTimeout(() => {
+    const ampliarCacheEnReposo = () => {
       const p = _pendingCacheGrow;
       _pendingCacheGrow = null;
       if (!p) return;
@@ -5619,23 +6070,20 @@ function expandWorld(dir, band) {
         // se ve (color plano) y no hay tirón.
         queueTerrainBandRepaint(band.c0, band.r0, band.c0 + band.cols - 1, band.r0 + band.rows - 1);
       } catch (e) {}
-    }, 0);
+    };
+    if (window.requestIdleCallback) {
+      window.requestIdleCallback(ampliarCacheEnReposo, { timeout: 1400 });
+    } else {
+      setTimeout(ampliarCacheEnReposo, 120);
+    }
     try { growFogCanvas(dc, dr); } catch (e) {}
     try { window._miniMapCache = null; } catch (e) {}
     // Guardado: serializar el mundo entero (rejillas + entidades) cuesta, y con
     // el crecimiento antiguo (cada 1,5 s) se repetía una y otra vez en plena
     // caminata. Con un margen de 20 s el autoguardado periódico ya lo cubre.
     try { saveAppStateDebounced(12000); } catch (e) {}
-    // Aviso discreto: el crecimiento era COMPLETAMENTE silencioso y el jugador no
-    // sabía si había pasado algo (ni hacia dónde). Uno cada 45 s como mucho.
-    try {
-      const ahoraAviso = Date.now();
-      if (!window._growNoticeAt || (ahoraAviso - window._growNoticeAt) > 45000) {
-        window._growNoticeAt = ahoraAviso;
-        const hacia = { west: 'el oeste', east: 'el este', north: 'el norte', south: 'el sur' }[d] || 'los bordes';
-        notify('Terreno nuevo hacia ' + hacia + ' (' + COLS + 'x' + ROWS + ' celdas).');
-      }
-    } catch (e) {}
+    // El crecimiento incremental forma parte natural del mundo: no se anuncia
+    // ni interrumpe la escena.
     return { dir: d, amount, cols: COLS, rows: ROWS };
   } catch (e) {
     console.warn('expandWorld failed', e);
@@ -6798,9 +7246,11 @@ function tillFieldRect(rect) {
       try { sfx('deny'); } catch (e) {}
       return 0;
     }
-    const seedsAvail = Math.max(0, inventory.seed || 0);
+    const seedsAvail = ['seed', 'seed_maize', 'seed_carrot', 'seed_potato'].reduce(
+      (n, key) => n + Math.max(0, inventory[key] || 0), 0
+    );
     if (seedsAvail <= 0) {
-      notify('No tienes semillas. Consíguelas rompiendo hierbajos.');
+      notify('No tienes semillas. Consíguelas rompiendo rastrojos o cosechando otros cultivos.');
       try { sfx('deny'); } catch (e) {}
       return 0;
     }
@@ -6812,13 +7262,15 @@ function tillFieldRect(rect) {
     try {
       for (let rr = rect.minR; rr <= rect.maxR; rr++) {
         for (let cc = rect.minC; cc <= rect.maxC; cc++) {
-          if ((inventory.seed || 0) <= 0) break;
+          const tipo = pickCropTypeFor(cc, rr);
+          const seedKey = cropSeedItem(tipo);
+          if ((inventory[seedKey] || 0) <= 0) continue;
           if (!canTillSoilAt(cc, rr, fieldType)) continue;
           setBuildingCells(cc, rr, fieldType);
           // La parcela nace SEMBRADA: el trigo empieza en brote y se vera crecer.
-          try { plantCropAt(cc, rr); } catch (e) {}
-          inventory.seed = Math.max(0, (inventory.seed || 0) - 1);
-          if (inventory.seed <= 0) delete inventory.seed;
+          try { plantCropAt(cc, rr, tipo); } catch (e) {}
+          inventory[seedKey] = Math.max(0, (inventory[seedKey] || 0) - 1);
+          if (inventory[seedKey] <= 0) delete inventory[seedKey];
           placed++;
         }
       }
@@ -6899,8 +7351,20 @@ let _cropBounds = null;                   // trozo visible del ultimo fotograma
 function cropKeyOf(c, r) { return c + ',' + r; }
 function cropStageAt(c, r) { const k = _crops.get(cropKeyOf(c, r)); return k ? k.stage : -1; }
 function cropCount() { return _crops.size; }
-function cropStageName(stage) { const n = WHEAT_STAGE_NAMES || []; return n[stage] || ('Fase ' + stage); }
+function cropStageName(stage) { const n = (CROP_STAGE_NAMES && CROP_STAGE_NAMES.length) ? CROP_STAGE_NAMES : WHEAT_STAGE_NAMES; return n[stage] || ('Fase ' + stage); }
 function cropTypeName(type) { return (CROP_TYPE_NAMES && CROP_TYPE_NAMES[type]) || 'Cultivo'; }
+function cropSeedItem(type) {
+  if (type === 'maize') return 'seed_maize';
+  if (type === 'carrot') return 'seed_carrot';
+  if (type === 'potato') return 'seed_potato';
+  return 'seed';
+}
+function cropSeedName(type) {
+  if (type === 'maize') return 'semillas de maíz';
+  if (type === 'carrot') return 'semillas de zanahoria';
+  if (type === 'potato') return 'semillas de patata';
+  return 'semillas de trigo';
+}
 
 // Destino para los avisos de cosecha: la primera parcela madura.
 function _focoPrimerCultivoMaduro() {
@@ -6920,8 +7384,8 @@ function _focoPrimerCultivoMaduro() {
 // mismo tipo — incluso al recargar la partida— y un campo grande queda variado.
 // Se elige según el terreno: junto al agua tiran las hortalizas (col, mata) y
 // lejos el cereal (trigo) y la vid.
-const CROP_TYPE_WEIGHTS_RIVER = [['wheat', 26], ['vine', 20], ['bush', 28], ['leafy', 26]];
-const CROP_TYPE_WEIGHTS_DRY = [['wheat', 52], ['vine', 22], ['bush', 16], ['leafy', 10]];
+const CROP_TYPE_WEIGHTS_RIVER = [['wheat', 26], ['maize', 20], ['carrot', 28], ['potato', 26]];
+const CROP_TYPE_WEIGHTS_DRY = [['wheat', 52], ['maize', 22], ['carrot', 16], ['potato', 10]];
 function pickCropTypeFor(c, r) {
   try {
     let h = Math.imul((c | 0) + 4096, 73856093) ^ Math.imul((r | 0) + 4096, 19349663) ^ Math.imul((window._TERRAIN_SEED | 0) || 1, 83492791);
@@ -7060,13 +7524,15 @@ function harvestCropAt(c, r, opts = {}) {
     const type = (cell && cell.type) ? cell.type : 'farm_plot';
     // El terreno queda libre: hay que volver a labrar (gasta semilla).
     try { clearBuildingCells(c, r, type); } catch (e) {}
+    // Dejar rastrojo permite obtener semillas de trigo rompiéndolo.
+    try { placeResource(c, r, 'stubble'); } catch (e) {}
     const cantidad = 2 + (crop.moist ? 1 : 0) + ((dayCount % 3 === 0) ? 1 : 0);
     try {
       addToInventory('wheat', cantidad);
-      // SIEMPRE devuelve una semilla: si no, cada cosecha dejaba al jugador sin
-      // poder volver a sembrar (una semilla = una parcela) y el cultivo se
-      // agotaba. La parcela junto al agua devuelve una segunda.
-      addToInventory('seed', crop.moist ? 2 : 1);
+      // Cada planta devuelve semillas de su propia especie al cosecharla.
+      // El trigo conserva además `seed` como semilla básica obtenida de rastrojos.
+      const seedKey = cropSeedItem(crop.type);
+      addToInventory(seedKey, crop.moist ? 2 : 1);
     } catch (e) {}
     try { spawnFloatingText(c + 0.5, r + 0.5, `+${cantidad} ${getResourceDisplay('wheat').productionLabel}`, { color: '#E8D98A', force: true }); } catch (e) {}
     try { gainXP(2); } catch (e) {}
@@ -7093,6 +7559,7 @@ function checkCropHarvestUnderPlayer() {
 // Dibuja las parcelas con trigo del trozo visible (con balanceo de viento).
 function drawCropsVisible(minC, minR, maxC, maxR) {
   try {
+    if (zoom < 0.30) return;
     if (!_crops.size) return;
     const keys = window._WHEAT_SPRITE_KEYS || [];
     if (!keys.length) return;
@@ -7204,8 +7671,8 @@ const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
-const HUD_ZOOM_LEJOS = 0.9;
-const HUD_ZOOM_CERCA = 1.05;
+const HUD_ZOOM_LEJOS = 0.78;
+const HUD_ZOOM_CERCA = 0.95;
 
 // ── FOCO DE ENTIDAD (mantener el clic derecho) ────────────────────────────
 // El estado vive aquí, junto a la cámara, porque este bloque se ejecuta antes de
@@ -7525,8 +7992,22 @@ function characterAnimState(ent, now, opts = {}) {
       out.bob = sprint ? -Math.round(Math.abs(Math.sin(step * Math.PI * 0.5)) * 2) : -Math.round(Math.abs(Math.sin(step * Math.PI * 0.5)));
       if (sprint) out.lean = 1;
     } else {
-      // Respirando: sube y baja un píxel muy despacio
-      out.bob = Math.sin(t * 0.0022 + ((ent.id ? ent.id.length : 0) % 5)) > 0.25 ? 1 : 0;
+      // Respiración tranquila y asíncrona: cada personaje fija su propio ritmo
+      // (3,0–4,8 s) y fase al nacer. Ya no parecen metronómos sincronizados.
+      if (!ent._idleAnim) {
+        const phase = swayPhaseOf(ent);
+        const period = 3000 + ((phase * 997) % 1800);
+        ent._idleAnim = {
+          phase: (phase / 6.28) * period,
+          period
+        };
+      }
+      const idle = ent._idleAnim;
+      const beat = (t + idle.phase) % idle.period;
+      // La mayor parte del ciclo es quietud; sólo hay un pequeño desplazamiento
+      // durante la exhalación. El umbral escalonado mantiene el pixel-art limpio.
+      const pulse = Math.sin((beat / idle.period) * Math.PI * 2);
+      out.bob = pulse > 0.72 ? 1 : 0;
     }
     // Nadar: la cabeza asoma y baja con la corriente
     if (ent._swimming) out.bob += Math.round(Math.sin(t * 0.006) * 1);
@@ -8347,6 +8828,9 @@ function etiquetaBotin(k) {
     water: 'agua',
     food: 'comida',
     seed: 'semillas',
+    seed_maize: 'semillas de maíz',
+    seed_carrot: 'semillas de zanahoria',
+    seed_potato: 'semillas de patata',
     wood: 'madera',
     stone: 'piedra',
     beacon: 'señal'
@@ -9186,9 +9670,12 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
     try { ctx.imageSmoothingEnabled = _renderSubpixel; } catch (e) {}
     if (!(options && options.noShadow)) {
       try {
-        const sx = Math.round(x), sy = Math.round(y - Math.max(6, drawH * 0.06));
+        const sx = x;
+        const sy = y - Math.max(drawH * 0.06, 0.25);
         ctx.fillStyle = 'rgba(0,0,0,0.28)';
-        ctx.beginPath(); ctx.ellipse(sx, sy, Math.round(drawW * 0.45), Math.max(4, Math.round(drawH * 0.08)), 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, Math.max(0.15, drawW * 0.45), Math.max(0.10, drawH * 0.08), 0, 0, Math.PI * 2);
+        ctx.fill();
       } catch (e) {}
     }
 
@@ -9215,11 +9702,15 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           const capMul = def.freeHeight ? 5.5 : 2.5;
           const maxH = Math.max(drawH * capMul, drawH + 8);
           const raw = Math.min(drawW / gw, maxH / gh);
-          scale = Math.max(0.2, raw);
+          // Nunca imponer un mínimo en píxeles de pantalla: a zoom lejano una
+          // rejilla de alta densidad terminaría dibujándose cientos de píxeles
+          // mayor que su huella. La caché redondea a 1 px sólo al rasterizar;
+          // el draw final conserva el tamaño fraccionario pedido.
+          scale = Math.max(0.001, raw);
         } else {
           const rawScale = Math.min(drawW, drawH) / gw;
           // En modo debug permitimos escalas fraccionarias para poder afinar a mano
-          scale = window._mesoDbgPrecise ? Math.max(0.4, rawScale) : Math.max(1, Math.floor(rawScale));
+          scale = Math.max(0.001, rawScale);
         }
         const cellPx = Math.max(1, Math.ceil(scale));
         const spriteW = gw * scale;
@@ -9292,7 +9783,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
             return;
           }
         }
-        if (options && options.sway && cellPx === scale && gw * gh <= 2500) {
+        if (options && options.sway && cellPx === scale && scale >= 0.5 && gw * gh <= 2500) {
           // Balanceo con caché (arte pequeño, escala entera): una sola imagen por
           // mata/hierba. Antes se pintaba píxel a píxel (cientos de fillRect).
           const bendArt = Math.max(-3, Math.min(3, Math.round(swayPx / Math.max(1, scale))));
@@ -10405,6 +10896,8 @@ function drawWheatIcon(ctx, w, h) {
         try {
           setAnimalArtProvider(horseSheetProvider);
           initHorseSheet();
+          initLivestockSheets();
+          initFenceArt();
         } catch (e) { console.warn('hoja de caballos err', e); }
         // Rebuild map caches now that sprite library is ready (avoids stale pre-library renders)
         try {
@@ -10625,6 +11118,10 @@ const PLAYER_GESTURES = [
 ];
 
 const PLAYER_ACTIONS_KEY = 'meso.playerActions';
+let playerRadialMenuActive = false;
+let playerRadialMode = 'main';
+let playerRadialPointer = { x: 0, y: 0 };
+let playerRadialTimeScaleBackup = null;
 
 function loadPlayerActionsConfig() {
   const out = { order: [], hidden: [] };
@@ -10649,6 +11146,93 @@ function playerGestureList(cfg) {
   const ordered = c.order.filter(id => known.indexOf(id) >= 0);
   PLAYER_GESTURES.forEach(g => { if (ordered.indexOf(g.id) < 0) ordered.push(g.id); });
   return ordered.map(id => PLAYER_GESTURES.find(g => g.id === id)).filter(Boolean);
+}
+
+function openPlayerRadialMenu() {
+  closePetRadialMenu();
+  playerRadialMenuActive = true;
+  playerRadialMode = 'main';
+  try {
+    const p = document.getElementById('action-list-panel');
+    if (p) p.style.display = 'none';
+  } catch (e) {}
+  if (playerRadialTimeScaleBackup === null) {
+    playerRadialTimeScaleBackup = (window._timeScale === undefined || window._timeScale === null) ? 1 : window._timeScale;
+  }
+  window._timeScale = 0.08;
+}
+
+function closePlayerRadialMenu() {
+  playerRadialMenuActive = false;
+  playerRadialMode = 'main';
+  if (playerRadialTimeScaleBackup !== null) {
+    window._timeScale = playerRadialTimeScaleBackup;
+    playerRadialTimeScaleBackup = null;
+  }
+}
+
+function playerRadialOptions() {
+  const cfg = loadPlayerActionsConfig();
+  const visible = playerGestureList(cfg).filter(g => cfg.hidden.indexOf(g.id) < 0);
+  const asOption = g => ({ id: g.id, label: g.label, icon: g.icon, run: () => runPlayerGesture(g.id) });
+  if (playerRadialMode === 'turn') {
+    return ACTIONS.map(a => ({
+      id: 'turn-' + a.id,
+      label: a.name,
+      icon: a.icon,
+      run: () => performAction(a.id)
+    })).concat([{ id: 'back', label: 'Volver', icon: 'volver', run: () => { playerRadialMode = 'more'; } }]);
+  }
+  if (playerRadialMode === 'horse') {
+    return HORSE_ACTIONS.map(a => ({
+      id: 'horse-' + a.id,
+      label: a.label,
+      icon: a.icon,
+      run: () => runHorseAction(a.id)
+    })).slice(0, 7).concat([{ id: 'back', label: 'Volver', icon: 'volver', run: () => { playerRadialMode = 'more'; } }]);
+  }
+  if (playerRadialMode === 'more') {
+    const options = visible.slice(6).map(asOption);
+    if (estaMontado() || nearestHorse(4.5)) options.push({ id: 'horse', label: 'Caballo', icon: 'herradura', run: () => { playerRadialMode = 'horse'; } });
+    options.push({ id: 'turn', label: 'Acciones', icon: 'diana', run: () => { playerRadialMode = 'turn'; } });
+    options.push({ id: 'config', label: 'Personalizar', icon: 'ajustes', run: () => togglePlayerActions(true, { radialFallback: false }) });
+    options.push({ id: 'back', label: 'Volver', icon: 'volver', run: () => { playerRadialMode = 'main'; } });
+    return options.slice(0, 10);
+  }
+  return visible.slice(0, 6).map(asOption).concat([
+    { id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') },
+    { id: 'more', label: 'Más', icon: 'lista', run: () => { playerRadialMode = 'more'; } }
+  ]);
+}
+
+function getPlayerRadialCenterScreen() {
+  try {
+    const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+    return { x: p.x, y: p.y };
+  } catch (e) {
+    return { x: anchoVista() * 0.5, y: altoVista() * 0.5 };
+  }
+}
+
+function playerRadialHoverIndex(px, py, cx, cy) {
+  const dx = px - cx;
+  const dy = py - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 38 || dist > 128) return -1;
+  const options = playerRadialOptions();
+  if (!options.length) return -1;
+  const angle = (Math.atan2(dy, dx) + Math.PI * 2.5) % (Math.PI * 2);
+  return Math.floor((angle / (Math.PI * 2)) * options.length) % options.length;
+}
+
+function executePlayerRadialSelection() {
+  if (!playerRadialMenuActive) return false;
+  const center = getPlayerRadialCenterScreen();
+  const idx = playerRadialHoverIndex(playerRadialPointer.x, playerRadialPointer.y, center.x, center.y);
+  if (idx < 0) return true;
+  const option = playerRadialOptions()[idx];
+  if (option && typeof option.run === 'function') option.run();
+  return ['more', 'back', 'horse', 'turn'].indexOf(option && option.id) < 0;
 }
 
 // Marca una pose para el personaje (la animacion la resuelve characterAnimState).
@@ -10685,7 +11269,7 @@ function runPlayerGesture(id) {
         }
         if (best) {
           setPlayerPose('pick', 700);
-          try { addToInventory(best.subtype, 1); if (best.subtype === 'weed') addToInventory('seed', 1); } catch (e) {}
+          try { addToInventory(best.subtype, 1); if (best.subtype === 'weed' || best.subtype === 'stubble') addToInventory('seed', 1); } catch (e) {}
           try { fx.onPickup(best); } catch (e) {}
           const i = window.entities.indexOf(best);
           if (i >= 0) window.entities.splice(i, 1);
@@ -11292,7 +11876,7 @@ function ensurePlayerActionsButton() {
     b.id = 'btn-actions-open';
     b.type = 'button';
     b.innerHTML = iconoUI('lista', { size: 14 }) + '<span>Acciones</span><span style="opacity:.55;font-size:10.5px">V</span>';
-    b.title = 'Abrir la lista de acciones del personaje (V)';
+    b.title = 'Mantén V para abrir la rueda de acciones del personaje';
     b.addEventListener('click', () => { try { togglePlayerActions(); } catch (e) {} });
     document.body.appendChild(b);
   } catch (e) {}
@@ -11396,7 +11980,17 @@ function renderPlayerActionsPanel() {
   p.querySelectorAll('[data-down]').forEach(b => b.addEventListener('click', () => mover(b.getAttribute('data-down'), 1)));
 }
 
-function togglePlayerActions(force) {
+function togglePlayerActions(force, opts = {}) {
+  if (force === false) {
+    closePlayerRadialMenu();
+    const existing = document.getElementById('action-list-panel');
+    if (existing) existing.style.display = 'none';
+    return false;
+  }
+  if (opts.radialFallback !== false) {
+    openPlayerRadialMenu();
+    return true;
+  }
   let p = document.getElementById('action-list-panel');
   if (!p) p = createPlayerActionsPanel();
   if (!p) return false;
@@ -11410,6 +12004,10 @@ try {
     open: () => togglePlayerActions(true),
     close: () => togglePlayerActions(false),
     toggle: () => togglePlayerActions(),
+    radial: {
+      open: () => openPlayerRadialMenu(),
+      close: () => closePlayerRadialMenu()
+    },
     run: (id) => runPlayerGesture(id),
     gestures: () => playerGestureList().filter(g => loadPlayerActionsConfig().hidden.indexOf(g.id) < 0),
     defs: () => PLAYER_GESTURES.slice(),
@@ -11873,6 +12471,7 @@ function growLegacyZiggurats() {
         if (!grupos.has(k)) grupos.set(k, { c: bc, r: br, n: 0 });
         grupos.get(k).n++;
       }
+
     }
     let rellenadas = 0;
     for (const g of grupos.values()) {
@@ -11892,6 +12491,43 @@ function growLegacyZiggurats() {
       try { mapCacheDirty = true; rebuildMapCacheDebounced(); } catch (e) {}
     }
     return rellenadas;
+  } catch (e) { return 0; }
+}
+
+function growLegacySheepfolds() {
+  try {
+    const want = getBuildingSize('sheepfold');
+    const groups = new Map();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = grid[r] && grid[r][c];
+        if (!cell || typeof cell !== 'object' || cell.type !== 'sheepfold') continue;
+        const key = `${cell.baseCol},${cell.baseRow}`;
+        if (!groups.has(key)) groups.set(key, { c: cell.baseCol, r: cell.baseRow, count: 0, open: !!cell.gateOpen });
+        groups.get(key).count++;
+      }
+    }
+    let grown = 0;
+    for (const fold of groups.values()) {
+      if (fold.count >= want.w * want.h) continue;
+      let blocked = false;
+      for (let r = fold.r; r < fold.r + want.h && !blocked; r++) {
+        for (let c = fold.c; c < fold.c + want.w; c++) {
+          if (c < 0 || r < 0 || c >= COLS || r >= ROWS) { blocked = true; break; }
+          const cell = grid[r][c];
+          if (cell && (cell.type !== 'sheepfold' || cell.baseCol !== fold.c || cell.baseRow !== fold.r)) { blocked = true; break; }
+        }
+      }
+      if (blocked) continue;
+      for (let r = fold.r; r < fold.r + want.h; r++) {
+        for (let c = fold.c; c < fold.c + want.w; c++) {
+          grid[r][c] = { type: 'sheepfold', baseCol: fold.c, baseRow: fold.r, gateOpen: fold.open };
+        }
+      }
+      grown++;
+    }
+    if (grown) saveAppStateDebounced(1000);
+    return grown;
   } catch (e) { return 0; }
 }
 
@@ -12062,11 +12698,14 @@ function setBuildingCells(baseCol, baseRow, type, orient) {
   const size = getBuildingSize(type);
   for (let r = 0; r < size.h; r++) {
     for (let c = 0; c < size.w; c++) {
-      grid[baseRow + r][baseCol + c] = orient ? { type: effectiveType, baseCol, baseRow, orient } : { type: effectiveType, baseCol, baseRow };
+      const cell = orient ? { type: effectiveType, baseCol, baseRow, orient } : { type: effectiveType, baseCol, baseRow };
+      if (effectiveType === 'sheepfold') cell.gateOpen = false;
+      grid[baseRow + r][baseCol + c] = cell;
     }
   }
   const tocaTerreno = buildingAffectsTerrainCache(effectiveType);
   const esRefugio = isShelterBuildingType(effectiveType) || !!interiorIdForBuilding(effectiveType);
+  if (effectiveType === 'sheepfold') ensureSheepfoldLivestock({ type: effectiveType, baseCol, baseRow });
   if (tocaTerreno) markTerrainRegionForBuilding(baseCol, baseRow, size);
   if (_bulkBuildDepth > 0) {
     if (esRefugio) _bulkPending.doors = true;
@@ -12716,13 +13355,13 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       ? {
           core: ['party_hq', 'state_clinic', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b'],
           civic: ['state_clinic', 'party_hq', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'checkpoint_gate', 'fountain', 'well'],
-          industrial: ['state_warehouse', 'factory', 'collective_farm', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'sheepfold'],
+          industrial: ['state_warehouse', 'factory', 'collective_farm', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'soviet_superblock'],
           residential: ['soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'house_small', 'house_garden', 'house', 'house_isolated']
         }
       : {
           core: ['mesopotamian_villa_detailed', 'temple', 'mesopotamian_house'],
           civic: ['temple', 'mesopotamian_baths', 'mesopotamian_villa_detailed', 'mesopotamian_arch', 'fountain', 'well'],
-          industrial: ['market', 'granary', 'farm', 'house_small', 'pottery', 'sheepfold'],
+          industrial: ['market', 'granary', 'farm', 'house_small', 'house_small', 'pottery'],
           residential: ['mesopotamian_house', 'house', 'house_garden', 'house_small', 'stone_house', 'longhouse', 'house_large', 'reed_hut']
         };
     const pickDistrictBuilding = (tx, ty, fallback) => {
@@ -13460,7 +14099,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           if (grid[fr + dr] && grid[fr + dr][fc + dc]) { blocked = true; break; }
         }
       }
-      if (!blocked && tileBiome[fr] && tileBiome[fr][fc] !== 'forest' && tileBiome[fr][fc] !== 'water' && !isRiver(fc))
+      if (!blocked && Math.random() < 0.35 && tileBiome[fr] && tileBiome[fr][fc] !== 'forest' && tileBiome[fr][fc] !== 'water' && !isRiver(fc))
         setBuildingCells(fc, fr, 'farm');
     } catch (e) {}
   }
@@ -14234,7 +14873,19 @@ function isStaticEntityBlockingTile(col, row) {
       const ec = (typeof ent.col === 'number') ? ent.col : (typeof ent.x === 'number' ? Math.floor(ent.x) : null);
       const er = (typeof ent.row === 'number') ? ent.row : (typeof ent.y === 'number' ? Math.floor(ent.y) : null);
       if (ec === null || er === null || ec !== col || er !== row) continue;
-      if (entidadBloqueaVista(ent)) return true;
+      if (!entidadBloqueaVista(ent)) continue;
+      // Cuando el sprite ya fue dibujado, su rectángulo real sustituye a la caja
+      // cuadrada completa de la entidad. Así sólo bloquea donde hay píxeles
+      // visibles; huecos, transparencia y márgenes dejan pasar al jugador.
+      const rect = ent._dbgRect;
+      if (rect && Date.now() - (ent._dbgRectAt || 0) < 400 &&
+          Number.isFinite(rect.x) && Number.isFinite(rect.y) &&
+          Number.isFinite(rect.w) && Number.isFinite(rect.h)) {
+        const p = worldToScreen(col + 0.5, row + 0.5);
+        if (!(p.x >= rect.x && p.x <= rect.x + rect.w &&
+              p.y >= rect.y && p.y <= rect.y + rect.h)) continue;
+      }
+      return true;
     }
   } catch (e) {}
   return false;
@@ -14266,6 +14917,60 @@ const INTERIOR_SOLID_TILES = new Set([
   'bed', 'table', 'bookshelf', 'chest', 'counter', 'pot', 'firepit', 'chair', 'plant', 'oven', 'barrel'
 ]);
 
+function isBuildingSpritePaintedAt(col, row, cell) {
+  try {
+    const type = (typeof cell === 'string') ? cell : (cell.type || '');
+    if (!type) return true;
+    if (SEAMLESS_BUILDINGS.has(type)) return false;
+    const spriteKey = resolveBuildingSpriteKey(type);
+    const def = spriteKey && window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[spriteKey];
+    if (!def || !Array.isArray(def.pixels) || !def.pixels.length) return true;
+    const baseCol = (typeof cell === 'object' && Number.isFinite(cell.baseCol)) ? cell.baseCol : col;
+    const baseRow = (typeof cell === 'object' && Number.isFinite(cell.baseRow)) ? cell.baseRow : row;
+    const size = getBuildingSize(type);
+    const baseT = getTileSize();
+    const editorScale = getStandaloneEditorBuildingScale();
+    let W = baseT * BUILDING_SCALE * editorScale * size.w;
+    let H = baseT * BUILDING_SCALE * editorScale * size.h;
+    let x = worldToScreen(baseCol, baseRow).x;
+    let y = worldToScreen(baseCol, baseRow).y;
+    if (viewMode === 'iso') {
+      const iso = getIsoTileSize();
+      W = iso.w * BUILDING_SCALE * editorScale * size.w;
+      H = iso.h * BUILDING_SCALE * editorScale * size.h;
+    }
+    let visualScale = BUILDING_VISUAL_SCALES[type] || BUILDING_VISUAL_SCALE;
+    if (visualScale !== 1) {
+      const baseW = W, baseH = H;
+      W *= visualScale; H *= visualScale;
+      x -= (W - baseW) * 0.5;
+      y -= H - baseH;
+    }
+    const gw = def.gridW || def.grid || 9;
+    const gh = def.gridH || def.grid || 9;
+    const shaped = !!(def.gridW || def.gridH);
+    let scale;
+    if (shaped) {
+      const capMul = def.freeHeight ? 5.5 : 2.5;
+      const maxH = Math.max(H * capMul, H + 8);
+      scale = Math.max(0.001, Math.min(W / gw, maxH / gh));
+    } else {
+      scale = Math.max(0.001, Math.min(W, H) / gw);
+    }
+    const spriteW = gw * scale;
+    const spriteH = gh * scale;
+    const offX = x + W * 0.5 - spriteW * 0.5;
+    const offY = y + H - spriteH + (H * 0.08);
+    const point = worldToScreen(col + 0.5, row + 0.5);
+    const px = Math.floor((point.x - offX) / scale);
+    const py = Math.floor((point.y - offY) / scale);
+    if (px < 0 || py < 0 || px >= gw || py >= gh) return false;
+    return def.pixels.some(p => (p[0] | 0) === px && (p[1] | 0) === py);
+  } catch (e) {
+    return true;
+  }
+}
+
 function canWalkTo(col, row, options = null) {
   const allowWater = !!(options && options.allowWater);
   if (window.currentInterior) {
@@ -14287,7 +14992,9 @@ function canWalkTo(col, row, options = null) {
   if (cell) {
     const type = (typeof cell === 'string') ? cell : (cell.type || '');
     if (type === 'road' || type === 'concrete_road') return true;
-    return false; // Any other building blocks movement
+    // Colisión por el ARTE real del sprite, no por la caja rectangular completa.
+    // Las zonas transparentes de la imagen siguen siendo transitables.
+    return !isBuildingSpritePaintedAt(col, row, cell);
   }
   const biome = (tileBiome[row] && tileBiome[row][col]) || null;
   // Un puente se pisa siempre: por debajo hay río, por encima calzada.
@@ -14374,6 +15081,7 @@ function generateMapInner(mapType, opts) {
     ? (((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0) || 1)
     : (window._TERRAIN_SEED | 0);
   window._TERRAIN_SEED = terrainSeed;
+  _terrainOverviewDirty = true;
   window._RIVERS = [{ base: RIVER_A_BASE }, { base: RIVER_B_BASE }];
   const terrainCfg = { seed: terrainSeed, epoch: epochForTerrain, rivers: window._RIVERS };
   const meandA = [], meandB = [];
@@ -14928,6 +15636,11 @@ const SEAMLESS_BUILDINGS = new Set([
   'mesopotamian_arch', 'mesopotamian_gate_v', 'farm_plot',
   'steel_foundry', 'soviet_streetlight'
 ]);
+const BUILDING_VISUAL_SCALES = Object.freeze({
+  mesopotamian_arch: 1.89,
+  farm: 1.52,
+  collective_farm: 1.52
+});
 const HOUSE_TYPES = new Set([
   'house', 'house_small', 'house_large', 'house_garden', 'longhouse', 'stone_house',
   'soviet_block', 'mesopotamian_villa_detailed', 'mesopotamian_house',
@@ -14976,24 +15689,35 @@ function drawBuilding(col, row, type, alpha) {
   }
 
   // Per-building visual scale tweaks (render-only; does not change footprint/collision)
-  let visualScale = 1;
-  // Infraestructura que debe encajar celda a celda (sin solaparse con la vecina).
-  if (!SEAMLESS_BUILDINGS.has(type)) visualScale = BUILDING_VISUAL_SCALE;
-  // Un bloque soviético es más alto que su huella, pero 4,5× lo dibujaba de
-  // 13,5 celdas de ancho: se comía las manzanas vecinas enteras.
-  if (type === 'soviet_block') visualScale = 1.5;
+  let visualScale = BUILDING_VISUAL_SCALES[type] || 1;
+  // Sólo los ajustes explícitos de un tipo pueden agrandar su base; el resto se
+  // dibuja 1:1 con la huella física, igual que las murallas.
+  if (!Object.hasOwn(BUILDING_VISUAL_SCALES, type)) visualScale = BUILDING_VISUAL_SCALE;
   if (visualScale !== 1) {
+    const baseW = W;
+    const baseH = H;
     W *= visualScale;
     H *= visualScale;
+    // Escalar alrededor de la base central. Antes el origen seguía fijo y el
+    // sprite se desplazaba hacia la derecha y abajo, dejando el volumen fuera
+    // de la huella que usaban el picking y las colisiones.
+    x -= (W - baseW) * 0.5;
+    y -= H - baseH;
   }
 
   // ── MODO DEBUG: ajustes por tipo de edificio (escala / desplazamiento) ──
-  let dbgBuildingScale = 1;
   try {
     if (window._mesoDbgBuilding) {
       const badj = window._mesoDbgBuilding[type];
       if (badj) {
-        if (Number.isFinite(badj.scale) && badj.scale !== 1) { dbgBuildingScale = badj.scale; W *= badj.scale; H *= badj.scale; }
+        if (Number.isFinite(badj.scale) && badj.scale !== 1) {
+          const baseW = W;
+          const baseH = H;
+          W *= badj.scale;
+          H *= badj.scale;
+          x -= (W - baseW) * 0.5;
+          y -= H - baseH;
+        }
         if (Number.isFinite(badj.offsetX) && badj.offsetX) x += badj.offsetX * W;
         if (Number.isFinite(badj.offsetY) && badj.offsetY) y += badj.offsetY * H;
       }
@@ -15050,6 +15774,21 @@ function drawBuilding(col, row, type, alpha) {
     // Prefer shaded variants when available
     const shadedAlias = type === 'mesopotamian_house' ? 'mesopotamian_house_shaded' : type;
     let useKey = hasRegisteredSprite(shadedAlias) ? shadedAlias : spriteKey;
+    if (type === 'sheepfold') {
+      const gate = grid[row] && grid[row][col];
+      const open = !!(gate && gate.gateOpen);
+      if (open && hasRegisteredSprite('sheepfold_open')) useKey = 'sheepfold_open';
+    }
+    if (type === 'sheepfold') {
+      const gate = grid[row] && grid[row][col];
+      const open = !!(gate && gate.gateOpen);
+      if (drawSheepfoldFence(ctx, x, y + H, W, H, open, viewMode)) {
+        ctx.restore();
+        return;
+      }
+      if (open && hasRegisteredSprite('sheepfold_open')) useKey = 'sheepfold_open';
+      else if (hasRegisteredSprite('sheepfold')) useKey = 'sheepfold';
+    }
     if (type === 'soviet_block') {
       const districtVariant = pickSovietBlockVariant(col, row);
       if (hasRegisteredSprite(districtVariant)) useKey = districtVariant;
@@ -15089,15 +15828,14 @@ function drawBuilding(col, row, type, alpha) {
         if (def && Array.isArray(def.pixels) && def.pixels.length) {
           try {
             const mat = materialesDeEdificio(useKey, def.pixels, def.gridW || def.grid, def.gridH || def.grid);
-            const ts = getTileSize();
             // La planta se mide por la HUELLA, así que el ajuste de escala del modo
             // debug hay que aplicarlo aquí aparte (antes se ignoraba: con la vista de
             // techo activada, escalar un edificio no hacía nada). Crece desde el
             // centro de la huella para no descolgarse de su casilla.
-            const pw = ts * size.w * dbgBuildingScale;
-            const ph = ts * size.h * dbgBuildingScale;
-            const px = Math.round(x - (pw - ts * size.w) / 2);
-            const py = Math.round(y - (ph - ts * size.h) / 2);
+            const pw = W;
+            const ph = H;
+            const px = Math.round(x);
+            const py = Math.round(y);
             const planta = plantaTechoCanvas(useKey, mat, pw, ph);
             if (planta) ctx.drawImage(planta, px, py);
             else drawPlantaTecho(ctx, px, py, pw, ph, mat);
@@ -15792,11 +16530,25 @@ function drawWorldMapOverlay(W, H) {
 }
 
 function drawPlayer() {
+  if (zoom < 0.30) {
+    const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+    const tile = getTileSize();
+    ctx.save();
+    ctx.fillStyle = '#F3D59A';
+    ctx.strokeStyle = 'rgba(25,18,10,0.75)';
+    ctx.lineWidth = Math.max(0.25, tile * 0.06);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(0.75, tile * 0.16), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   const now = Date.now();
   const { x, y } = worldToScreen(player.x, player.y);
   if (viewMode === 'iso') {
     const { w, h } = getIsoTileSize();
-    const scale = Math.max(1, getTileSize() / 20);
+    const scale = Math.max(0.04, getTileSize() / 20);
     const spriteGrid = getHumanoidSpriteGridSize();
     const spriteW = spriteGrid * scale;
     const spriteH = spriteGrid * scale;
@@ -15890,7 +16642,7 @@ function drawPlayer() {
     if (!downed) drawPlayerAttackSwing(px, py, spriteW, spriteH, getTileSize());
   } else {
     const tileSize = getTileSize();
-    const scale = Math.max(1, tileSize / 20);
+    const scale = Math.max(0.04, tileSize / 20);
     const spriteGrid = getHumanoidSpriteGridSize();
     const spriteW = spriteGrid * scale;
     const spriteH = spriteGrid * scale;
@@ -17169,6 +17921,7 @@ function render() {
   // (menú del perro, visión de enemigos) frena también NPCs, animales y perro.
   // `realDt` se queda para lo que debe ir a velocidad real (avisos, HUD de FPS).
   const dt = gdt;
+  try { actualizarCuerda(realDt); } catch (e) {}
   // tick EventManager (schedules hybrid events) (moved to top of render loop)
   try { if (window.EventManager && typeof window.EventManager.tick === 'function') { try { window.EventManager.tick(gdt); } catch (e) {} } } catch (e) {}
   // If the game hasn't been started from the main menu, don't run the simulation loop.
@@ -17304,8 +18057,8 @@ function render() {
   _renderSubpixel = cameraBusy || Math.abs(zoom - targetZoom) > 0.0005;
   // low-detail mode when zoomed out, or when camera is moving AND we're not close to the world
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
-  const lowDetail = false; // Always max detail regardless of zoom
-  const veryLowDetail = false; // Always max detail regardless of zoom
+  const lowDetail = zoom < 0.48;
+  const veryLowDetail = zoom < 0.30;
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
     if (window.SceneManager) {
@@ -18321,6 +19074,7 @@ function render() {
   // drawImage escalado y encima sólo se anima el agua visible. Antes se dibujaba
   // TODO el mapa celda a celda en cada fotograma (decenas de miles de fillRect).
   const _mc = viewMode === 'iso' ? mapCacheIso : mapCacheOrtho;
+  const _overviewTerrain = drawTerrainOverview(ctx, W, H);
   // La caché sólo sirve si está al día Y tiene EXACTAMENTE el tamaño del mundo:
   // al crecer, el lienzo se amplía un fotograma después, así que durante ese
   // instante se pinta el terreno por celdas (sólo la zona visible) en vez de
@@ -18330,7 +19084,8 @@ function render() {
       ? (!!_mc._isoOffset && _mc.width === isoTerrainCacheGeometry(COLS, ROWS).w && _mc.height === isoTerrainCacheGeometry(COLS, ROWS).h)
       : (_mc.width === COLS * TILE && _mc.height === ROWS * TILE)
   );
-  const _terrainCached = (!mapCacheDirty || _terrainParcialUsable()) && _mcAlDia && !window._noTerrainCacheBlit;
+  const _terrainCached = !_overviewTerrain &&
+    (!mapCacheDirty || _terrainParcialUsable()) && _mcAlDia && !window._noTerrainCacheBlit;
   // DENTRO DE UNA CASA no se vuelca el terreno del mundo. La habitación ya se ha
   // pintado en la sección TILES y este volcado (que no respeta minC/maxC, dibuja
   // la caché entera) la tapaba por completo: sólo se veía una esquina de la sala
@@ -18388,8 +19143,8 @@ function render() {
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       // Con la caché puesta, del terreno sólo queda animar el agua.
-      if (_terrainCached) {
-        if (isWaterPaintCell(c, r)) drawWaterAnimCell(c, r, now, cameraBusy);
+      if (_terrainCached || _overviewTerrain) {
+        if (_terrainCached && isWaterPaintCell(c, r)) drawWaterAnimCell(c, r, now, cameraBusy);
         continue;
       }
       const { x, y } = worldToScreen(c, r);
@@ -18750,7 +19505,10 @@ function render() {
       const bDepthKey = (viewMode === 'iso')
         ? info.baseCol + info.baseRow + sz.w + sz.h - 2
         : info.baseRow + sz.h - 1;
-      if (bDepthKey < _playerDepthKey) {
+      // El redil es una envolvente abierta: sus animales animados se pintan
+      // después y deben verse dentro del recinto. En otro caso, al quedar delante
+      // del jugador el edificio se difería y tapaba todo el rebaño.
+      if (bDepthKey < _playerDepthKey || info.type === 'sheepfold') {
         drawBuilding(info.baseCol, info.baseRow, info.type);
       } else {
         window._deferredBuildings.push({ col: info.baseCol, row: info.baseRow, type: info.type, depth: bDepthKey });
@@ -18797,7 +19555,7 @@ function render() {
     if (Math.abs(ax - bx) > 0.0001) return ax - bx;
     return String(A.id || '').localeCompare(String(B.id || ''));
   });
-  const _entityList = lowDetail || window.currentInterior ? _sortEntities(_entitySource.slice()) : (() => {
+  const _entityList = window.currentInterior ? _sortEntities(_entitySource.slice()) : (() => {
     const out = [];
     const c0 = minC - _cullPad, c1 = maxC + _cullPad, r0 = minR - _cullPad, r1 = maxR + _cullPad;
     for (let i = 0; i < _entitySource.length; i++) {
@@ -18894,6 +19652,18 @@ function render() {
     }
     if (ent.kind === 'resource') {
       if (isOffscreen) return;
+      if (veryLowDetail) {
+        const color = ent.subtype === 'wood' ? '#9B6840'
+          : (ent.subtype === 'stone' ? '#B9B4AA' : '#D2B65A');
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.arc(x + tileSize * 0.5, y + tileSize * 0.62, Math.max(0.45, tileSize * 0.10), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
       const subtype = ent.subtype;
       const canAnimatePickup = !!ent._pickupAnimated && isGroundPickupResourceSubtype(subtype);
       const pickupPhase = (ent._dropSeed !== undefined ? ent._dropSeed : Math.random()) * Math.PI * 2;
@@ -18960,6 +19730,16 @@ function render() {
           ctx.fillStyle = '#8B5A38'; ctx.fillRect(lx, ly, lw, lh);
           ctx.fillStyle = '#7A4A2A';
           for (let i=0;i<3;i++) ctx.fillRect(lx + 2 + i* (lw/4), ly + 2 + (i%2), 1, lh-4);
+        } else if (subtype === 'stubble') {
+          const { w: ww, h: wh } = getIsoTileSize();
+          ctx.fillStyle = '#C8A84B';
+          for (let i = 0; i < 5; i++) {
+            const tx = x + ww * (0.32 + (i % 3) * 0.16);
+            const ty = y + wh * (0.72 + (i % 2) * 0.08);
+            ctx.fillRect(tx, ty - ww * 0.16, Math.max(1, ww * 0.025), ww * 0.18);
+          }
+          ctx.fillStyle = '#8B6914';
+          ctx.fillRect(x + ww * 0.28, y + wh * 0.82, ww * 0.44, Math.max(1, wh * 0.05));
         } else if (subtype === 'weed') {
           const { w: ww, h: wh } = getIsoTileSize();
           const sz = Math.max(5, Math.round(ww * 0.95 * 1.38 * VEGETATION_SIZE_SCALE));
@@ -19064,6 +19844,15 @@ function render() {
           ctx.fillStyle = '#8B5A38'; ctx.fillRect(cx, cy + sz*0.15, sz, sz*0.7);
           ctx.fillStyle = '#7A4A2A';
           for (let i=0;i<3;i++) ctx.fillRect(cx + 2 + i*(sz/4), cy + sz*0.2, 1, sz*0.6);
+        } else if (subtype === 'stubble') {
+          ctx.fillStyle = '#C8A84B';
+          for (let i = 0; i < 5; i++) {
+            const tx = cx - sz * 0.45 + (i % 3) * sz * 0.28;
+            const ty = cy - sz * 0.25 + (i % 2) * sz * 0.12;
+            ctx.fillRect(tx, ty, Math.max(1, sz * 0.08), sz * 0.32);
+          }
+          ctx.fillStyle = '#8B6914';
+          ctx.fillRect(cx - sz * 0.38, cy + sz * 0.18, sz * 0.76, Math.max(1, sz * 0.08));
         } else if (subtype === 'weed') {
           const wSz = Math.max(5, Math.round(tileSize * 0.95 * 1.38 * VEGETATION_SIZE_SCALE));
           // Always draw fallback tuft first (visible if sprite render fails, e.g. Electron GPU)
@@ -19125,7 +19914,7 @@ function render() {
           ctx.save();
           ctx.fillStyle = 'rgba(235,210,170,0.95)';
           ctx.beginPath();
-          ctx.arc(cx, cy, Math.max(2, tileSize * 0.11), 0, Math.PI * 2);
+          ctx.arc(cx, cy, Math.max(0.65, tileSize * 0.11), 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         } catch (e) {}
@@ -19187,7 +19976,7 @@ function render() {
         const downedEnt = isDownedEntity(ent, now);
         const palette = ent.palette || DEFAULT_PALETTE; // Use default palette if none specified
         // choose a small scale so the sprite fits inside the tile
-        const scale = Math.max(1, Math.round(tileSize / 20));
+        const scale = Math.max(0.04, tileSize / 20);
         const spriteGrid = getHumanoidSpriteGridSize();
         const spriteW = spriteGrid * scale;
         const spriteH = spriteGrid * scale;
@@ -19318,6 +20107,68 @@ function render() {
           ctx.restore();
         }
       } catch (e) {}
+    } else if (ent.kind === 'livestock' && (ent.animalType === 'cow' || ent.animalType === 'pig' || ent.animalType === 'sheep')) {
+      if (isOffscreen) return;
+      const tile = getTileSize();
+      if (ent.moveTarget) {
+        const dx = ent.moveTarget.x - ent.x;
+        const dy = ent.moveTarget.y - ent.y;
+        const dist = Math.hypot(dx, dy);
+        const step = (ent.speed || 0.42) * Math.max(0, dt);
+        if (dist <= step || dist < 0.02) {
+          ent.x = ent.moveTarget.x;
+          ent.y = ent.moveTarget.y;
+          delete ent.moveTarget;
+        } else if (step > 0) {
+          ent.x += dx / dist * step;
+          ent.y += dy / dist * step;
+        }
+        ent.col = Math.floor(ent.x);
+        ent.row = Math.floor(ent.y);
+      }
+      if (ent._released && !ent.moveTarget && (ent._outsideTurnAt || 0) < now) {
+        const a = Math.random() * Math.PI * 2;
+        const radius = 1.1 + Math.random() * 2.2;
+        ent.moveTarget = { x: ent.x + Math.cos(a) * radius, y: ent.y + Math.sin(a) * radius };
+        ent._outsideTurnAt = now + 2200 + Math.random() * 2800;
+      } else if (!ent._released && !ent.moveTarget && Math.random() < 0.012) {
+        const fold = ent._fold;
+        ent.moveTarget = {
+          x: fold.c + 0.55 + Math.random() * Math.max(0.3, fold.w - 1.1),
+          y: fold.r + 0.5 + Math.random() * Math.max(0.3, fold.h - 1.0)
+        };
+      }
+      const px = x + tile * 0.5;
+      const py = y + tile * 0.82;
+      const idleBob = Math.sin(now * 0.002 + (String(ent.id).length % 7)) * tile * 0.025;
+      const sw = tile * (ent.size || 0.62);
+      const direction = ent.moveTarget && ent.moveTarget.x < ent.x ? 'left' : 'right';
+      spriteSinFiltro(_entitySortKey(ent), () => {
+        if (ent.animalType === 'cow' || ent.animalType === 'pig') {
+          const drawn = drawLivestockFrame(ctx, ent.animalType, px, py, sw, {
+            now,
+            dir: direction,
+            state: ent.moveTarget ? 'walk' : 'idle',
+            phase: swayPhaseOf(ent) * 0.13
+          });
+          if (drawn) return;
+        }
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.beginPath();
+        ctx.ellipse(px, py + sw * 0.12, sw * 0.48, sw * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ECE4D4';
+        ctx.beginPath();
+        ctx.ellipse(px, py - sw * 0.18 + idleBob, sw * 0.42, sw * 0.28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#594638';
+        ctx.fillRect(px + sw * 0.28, py - sw * 0.32 + idleBob, sw * 0.20, sw * 0.28);
+        ctx.fillStyle = '#302720';
+        ctx.fillRect(px - sw * 0.24, py + sw * 0.02, sw * 0.08, sw * 0.18);
+        ctx.fillRect(px + sw * 0.13, py + sw * 0.02, sw * 0.08, sw * 0.18);
+        ctx.restore();
+      });
     } else if (ent.kind === 'horse') {
       // CABALLO. Si va montado lo dibuja drawPlayer (debajo del jinete), asi que
       // aqui se omite para no pintarlo dos veces.
@@ -19328,6 +20179,15 @@ function render() {
       const tileSizeH = getTileSize();
       const offPadH = viewMode === 'iso' ? Math.max(30, isoSize.w) : Math.max(30, tileSizeH);
       if (x < -offPadH || x > W + offPadH || y < -offPadH || y > H + offPadH) return;
+      if (lowDetail) {
+        ctx.save();
+        ctx.fillStyle = '#B68A57';
+        ctx.beginPath();
+        ctx.ellipse(x + tileSizeH * 0.5, y + tileSizeH * 0.65, Math.max(0.7, tileSizeH * 0.18), Math.max(0.45, tileSizeH * 0.09), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
       const anchoH = Math.max(20, tileSizeH * (ent.size || 1.5));
       const cxH = x + tileSizeH * 0.5;
       const cyH = y + tileSizeH * 0.92;
@@ -19400,7 +20260,7 @@ function render() {
           ctx.save();
           ctx.fillStyle = '#9A5A39';
           ctx.beginPath();
-          ctx.ellipse(x + tileSize * 0.5, y + tileSize * 0.62, Math.max(4, tileSize * 0.12), Math.max(3, tileSize * 0.08), 0, 0, Math.PI * 2);
+          ctx.ellipse(x + tileSize * 0.5, y + tileSize * 0.62, Math.max(0.65, tileSize * 0.12), Math.max(0.45, tileSize * 0.08), 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         } catch (e) {}
@@ -19513,7 +20373,15 @@ function render() {
         } else if (subtype === 'mesopotamian_arch' || subtype === 'checkpoint_gate') {
           // Puerta monumental (huella 2×1): el arco ocupa el vano de la muralla.
           const key = hasRegisteredSprite(subtype) ? subtype : 'mesopotamian_arch';
-          drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, tileSize * 2, tileSize, { ent });
+          const scale = BUILDING_VISUAL_SCALES.mesopotamian_arch;
+          drawEntitySpriteAt(
+            key,
+            x + tileSize * 1.0,
+            y + tileSize * 0.98,
+            tileSize * 2 * scale,
+            tileSize * scale,
+            { ent }
+          );
         } else if (subtype === 'mesopotamian_gate_v') {
           // Puerta vista de lado (huella 1×2): el vano va en vertical, así que
           // el sprite apoya en la base de la SEGUNDA celda.
@@ -19559,7 +20427,7 @@ function render() {
           const cy = Math.floor(y + tileSize - 2);
           ctx.save();
           ctx.fillStyle = _tinteSequiaPaso > 0 ? _colorConTinteSequia('#327a2a') : '#327a2a';
-          ctx.beginPath(); ctx.ellipse(cx, cy - 4, Math.max(2, tileSize * 0.18), Math.max(2, tileSize * 0.08), 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(cx, cy - Math.max(0.5, tileSize * 0.12), Math.max(0.5, tileSize * 0.18), Math.max(0.35, tileSize * 0.08), 0, 0, Math.PI*2); ctx.fill();
           ctx.restore();
         } catch (e) {}
         return;
@@ -19574,7 +20442,7 @@ function render() {
           return;
         }
         const tpl = GLOBAL_TREE_TEMPLATES[6];
-        const scale = Math.max(1, Math.floor(tileSize / 7 * (ent.size || 0.6)));
+        const scale = Math.max(0.08, tileSize / 7 * (ent.size || 0.6));
         const cx = Math.floor(x + tileSize * 0.5);
         const cy = Math.floor(y + tileSize - 2);
         const bend = Math.sin(nowEnt * 0.0016 + swayPhaseOf(ent)) * scale * 0.7 * windStrength();
@@ -19582,7 +20450,7 @@ function render() {
       } else if (variant === 'hedge') {
         if ((window._currentEpoch || 'mesopotamia') === 'urss') return;
         const tpl = GLOBAL_TREE_TEMPLATES[5];
-        const scale = Math.max(1, Math.floor(tileSize / 6 * (ent.size || 0.8)));
+        const scale = Math.max(0.08, tileSize / 6 * (ent.size || 0.8));
         const cx = Math.floor(x + tileSize * 0.5);
         const cy = Math.floor(y + tileSize - 2);
         const bend = Math.sin(nowEnt * 0.0016 + swayPhaseOf(ent)) * scale * 0.4 * windStrength();
@@ -19695,7 +20563,7 @@ function render() {
     // low-detail marker when camera busy/zoomed out
     if (lowDetail) {
       try {
-        ctx.save(); ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.ellipse(x + tileSize*0.5, y + tileSize*0.6, Math.max(3, tileSize*0.08), Math.max(2, tileSize*0.05), 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
+        ctx.save(); ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.ellipse(x + tileSize*0.5, y + tileSize*0.6, Math.max(0.6, tileSize*0.08), Math.max(0.4, tileSize*0.05), 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
       } catch (e) {}
       return;
     }
@@ -19820,7 +20688,7 @@ function render() {
           ctx.save();
           ctx.fillStyle = '#D2691E';
           ctx.beginPath();
-          ctx.ellipse(x + tileSize*0.5, y + tileSize*0.6, Math.max(3, tileSize*0.1), Math.max(2, tileSize*0.06), 0, 0, Math.PI*2);
+          ctx.ellipse(x + tileSize*0.5, y + tileSize*0.6, Math.max(0.65, tileSize*0.1), Math.max(0.45, tileSize*0.06), 0, 0, Math.PI*2);
           ctx.fill();
           ctx.restore();
         } catch (e) {}
@@ -19907,7 +20775,8 @@ function render() {
       const tileSize = getTileSize();
       if (lowDetail) {
         ctx.fillStyle = downedEnemy ? '#4D2A2A' : '#8B2E2E';
-        ctx.fillRect(p.x + tileSize*0.42, p.y + tileSize*0.45, Math.max(3, tileSize*0.16), Math.max(3, tileSize*0.16));
+        const marker = Math.max(0.6, tileSize * 0.16);
+        ctx.fillRect(p.x + tileSize*0.42, p.y + tileSize*0.45, marker, marker);
         continue;
       }
       if (downedEnemy) {
@@ -20753,7 +21622,17 @@ function render() {
             }
           }
         } catch (e) {}
+        const bestSheepfold = nearestSheepfold(3.2);
         if (bestDoor) _interactionScanCache = { kind: 'door', ref: bestDoor, actionText: 'Entrar', showPrompt: true };
+        else if (bestSheepfold) {
+          const gateCell = grid[bestSheepfold.baseRow] && grid[bestSheepfold.baseRow][bestSheepfold.baseCol];
+          _interactionScanCache = {
+            kind: 'sheepfold',
+            ref: bestSheepfold,
+            actionText: gateCell && gateCell.gateOpen ? 'Cerrar redil' : 'Abrir redil',
+            showPrompt: true
+          };
+        }
         else if (bestObs) _interactionScanCache = { kind: 'observatorio', ref: bestObs, actionText: 'Observar el cielo', showPrompt: true };
         else if (bestNpc && bestNpc.isStoryNPC) _interactionScanCache = { kind: 'player', ref: bestNpc, actionText: `Hablar con ${bestNpc.name || 'NPC'}`, showPrompt: true };
         else if (bestCadaver) _interactionScanCache = { kind: 'cadaver', ref: bestCadaver, actionText: textoDeAccionDeCadaver(bestCadaver), showPrompt: true };
@@ -21190,6 +22069,7 @@ function render() {
   try { drawFogOfWar(now); } catch (e) {}
   // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
   try { drawFocusPing(); } catch (e) {}
+  try { drawCloudOverlay(ctx, W, H, now); } catch (e) {}
   camX -= _shakeOffX;
   camY -= _shakeOffY;
   // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
@@ -21227,7 +22107,9 @@ function render() {
     try { ctx.drawImage(_focoHudCv, 0, 0); } catch (e) {}
     ctx.restore();
   }
+  try { if (window._gameStarted) dibujarCuerda(ctx); } catch (e) {}
   try { if (window._gameStarted) drawPetRadialMenu(ctx, W, H); } catch (e) {}
+  try { if (window._gameStarted) drawPlayerRadialMenu(ctx, W, H); } catch (e) {}
   // Cinemática de bienvenida (carruaje de Adapa): va la última, sobre todo lo demás.
   try { if (window._cartScene) drawCartWelcomeScene(ctx, W, H); } catch (e) {}
   // Red de seguridad del terreno (Electron): reconstruye si algo se ha quedado a medias.
@@ -21427,6 +22309,19 @@ function render() {
       window._perfSectionsAcc.frames++;
       for (const k in _pt) window._perfSectionsAcc.sum[k] = (window._perfSectionsAcc.sum[k] || 0) + _pt[k];
       window._perfSectionsTotal = _pt;
+    } catch (e) {}
+  }
+  if (window._mesoReleaseAfterFrame || (!window._mesoEngineReadyReported && window._onEngineReady)) {
+    window._mesoReleaseAfterFrame = false;
+    window._mesoEngineReadyReported = true;
+    setWorldLoading(false);
+    window._hudVisible = true;
+    try {
+      requestAnimationFrame(() => {
+        try {
+          if (window._onEngineReady) window._onEngineReady();
+        } catch (e) {}
+      });
     } catch (e) {}
   }
   if (window._gameStarted && _renderLoopActive) { try { window._rafPendiente = true; } catch (e) {} requestAnimationFrame(render); }
@@ -22528,10 +23423,10 @@ function performAction(actionId) {
       const ent = entities[i];
       if (Math.abs(ent.col - player.col) <= 1 && Math.abs(ent.row - player.row) <= 1) {
         addToInventory(ent.subtype, 1);
-        if (ent.subtype === 'weed') addToInventory('seed', 1);
+        if (ent.subtype === 'weed' || ent.subtype === 'stubble') addToInventory('seed', 1);
         try { fx.onPickup(ent); } catch (e2) {}
         entities.splice(i,1);
-        if (ent.subtype === 'weed') addLog('Recolectaste: weed + seed');
+        if (ent.subtype === 'weed' || ent.subtype === 'stubble') addLog(ent.subtype === 'stubble' ? 'Rastrojo roto: obtuviste semilla de trigo' : 'Recolectaste: weed + seed');
         else addLog(`Recolectaste: ${ent.subtype}`);
         picked = true;
       }
@@ -23650,6 +24545,16 @@ function ensureBottomHudDock() {
     dock.style.gap = '12px';
     dock.style.zIndex = '3900';
     dock.style.pointerEvents = 'none';
+    dock.classList.add('bottom-hud-dock');
+    dock.innerHTML = '<button id="bottom-hud-reveal" class="bottom-hud-reveal" aria-label="Mostrar habilidades" title="Habilidades">⌃</button>';
+    const show = () => dock.classList.add('dock-open');
+    dock.addEventListener('mouseenter', show);
+    dock.addEventListener('focusin', show);
+    dock.addEventListener('click', show);
+    dock.addEventListener('mouseleave', () => dock.classList.remove('dock-open'));
+    dock.addEventListener('focusout', (ev) => {
+      if (!dock.contains(ev.relatedTarget)) dock.classList.remove('dock-open');
+    });
     document.body.appendChild(dock);
   }
 
@@ -23683,6 +24588,18 @@ function ensureBottomHudDock() {
 
   dock.style.display = ((card && card.style.display !== 'none' && !card.classList.contains('hidden')) || (bar && bar.style.display !== 'none')) ? 'flex' : 'none';
   return dock;
+}
+
+function revealBottomHudDock(duration = 1800) {
+  const dock = document.getElementById('bottom-hud-dock');
+  if (!dock) return;
+  dock.classList.add('dock-open');
+  clearTimeout(dock._hideTimer);
+  if (!dock.matches(':hover') && !dock.contains(document.activeElement)) {
+    dock._hideTimer = setTimeout(() => {
+      if (!dock.matches(':hover') && !dock.contains(document.activeElement)) dock.classList.remove('dock-open');
+    }, duration);
+  }
 }
 
 function createAbilityBarAndMissions() {
@@ -23856,6 +24773,7 @@ function createAbilityBarAndMissions() {
 
   // ability use logic
   function useAbility(idx) {
+    revealBottomHudDock();
     const ab = abilities[idx]; if (!ab) return;
     const now = Date.now();
     if (now - ab.last < ab.cooldown) { notify('Habilidad en cooldown'); return; }
@@ -25360,6 +26278,7 @@ function _mostrarPanelDeFoco(ent) {
   if (!panel || !ent) return;
   const esPerro = ent.kind === 'pet' && ent.petType === 'dog';
   const esNpc = ent.kind === 'player';
+  const esNpcConversable = esNpc && ent.id && ent.id.indexOf('npc-') === 0 && !isDownedEntity(ent);
   const acciones = [];
   if (esPerro) {
     acciones.push(_botonFocoHtml('focus-btn-pet', 'Acariciar', '#2A4A2A', '#E8FFD0'));
@@ -25367,6 +26286,7 @@ function _mostrarPanelDeFoco(ent) {
     acciones.push(_botonFocoHtml('focus-btn-follow', ent.behavior === 'stay' ? 'Seguirme' : 'Quedarse', '#224466', '#D8EDFF'));
     acciones.push(_botonFocoHtml('focus-btn-attack-mode', ent.combatMode ? 'Ataque: ON' : 'Ataque: OFF', ent.combatMode ? '#7A1B1B' : '#4A4A4A', '#FFE8E8'));
   } else if (esNpc) {
+    if (esNpcConversable) acciones.push(_botonFocoHtml('focus-btn-talk', 'Hablar', '#8A6220', '#FFF3D0'));
     acciones.push(_botonFocoHtml('focus-btn-follow-npc', 'Seguir', '#224466', '#D8EDFF'));
     acciones.push(_botonFocoHtml('focus-btn-attack', 'Atacar', '#8B0000', '#FFFFFF'));
   }
@@ -25403,12 +26323,29 @@ function _mostrarPanelDeFoco(ent) {
     cablear('focus-btn-attack-mode', () => { interactWithPetDog('toggle-attack', ent); _mostrarPanelDeFoco(ent); });
   }
   if (esNpc) {
+    cablear('focus-btn-talk', () => iniciarConversacionDesdeFoco(ent));
     // «Seguir» y «Atacar» cambian la cámara / disparan una acción del jugador: se
     // cierra el foco para no dejar la cámara atada a la entidad mientras el mundo
     // sigue (es lo mismo que hacía la ficha de siempre).
     cablear('focus-btn-follow-npc', () => { followPlayer = true; notify('Siguiendo entidad'); cerrarFocoEntidad(); });
     cablear('focus-btn-attack', () => { try { performAction('attack'); } catch (e) { notify('Atacar (error)'); } cerrarFocoEntidad(); });
   }
+}
+
+function iniciarConversacionDesdeFoco(ent) {
+  if (!ent || !_focoEntidad || ent !== _focoEntidad) return;
+  openNpcDialogue(ent);
+  const dlg = window._activeDialogue;
+  if (!dlg) {
+    notify('No tiene nada que decir ahora mismo.');
+    return;
+  }
+  // El primer plano deja de ser una ficha y pasa a ser el encuadre de la charla.
+  // Se conserva hasta la última réplica para que acercarse sea un único gesto.
+  dlg._fromEntityFocus = true;
+  dlg.focusEntityRef = ent;
+  _ocultarPanelDeFoco();
+  _dialogoTragarClicHasta = performance.now() + 500;
 }
 
 function _ocultarPanelDeFoco() {
@@ -26081,7 +27018,9 @@ function drawTreesVisible() {
       const iso = getIsoTileSize();
       const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.75;
       const sizeJitter = 0.88 + tileNoise(c, r, 31, 32) * 0.3;
-      let scale = viewMode === 'iso' ? Math.max(1, Math.floor((iso.w / 4.8) * lodFactor * sizeJitter)) : Math.max(1, Math.floor((tileSize / 4.8) * lodFactor * sizeJitter));
+      let scale = viewMode === 'iso'
+        ? Math.max(0.08, (iso.w / 4.8) * lodFactor * sizeJitter)
+        : Math.max(0.08, (tileSize / 4.8) * lodFactor * sizeJitter);
       // if template is hedge or grass (small indices near end), reduce scale
       const tplIndex = TREE_TEMPLATES.indexOf(tpl);
       if (tplIndex === 5) scale = Math.max(1, Math.floor(scale * 0.95)); // hedge slightly smaller
@@ -26226,6 +27165,15 @@ function isTreeOccludingPlayer(ent, tileSize) {
 
 function drawTreeOcclusionOverlay(ent) {
   try {
+    if (zoom < 0.30) {
+      const { x, y } = entityScreenPos(ent);
+      const tile = getTileSize();
+      ctx.fillStyle = 'rgba(74,132,61,0.72)';
+      ctx.beginPath();
+      ctx.ellipse(x + tile * 0.5, y + tile * 0.72, Math.max(0.5, tile * 0.14), Math.max(0.35, tile * 0.08), 0, 0, Math.PI * 2);
+      ctx.fill();
+      return null;
+    }
     const tileSize = getTileSize();
     const ex = (typeof ent.x === 'number') ? ent.x : ent.col;
     const ey = (typeof ent.y === 'number') ? ent.y : ent.row;
@@ -26845,6 +27793,7 @@ function showStartMenu(force) {
       try {
         const raw = localStorage.getItem(APP_STATE_KEY);
         if (!raw) { notify('No hay partida guardada.'); return; }
+        setWorldLoading(true);
         prog = showProgressOverlay('Preparando partida...');
         // small delay to ensure overlay renders
         await new Promise(res => setTimeout(res, 40));
@@ -26852,24 +27801,28 @@ function showStartMenu(force) {
         loadAppState();
         // ensure sprite images are ready and show per-sprite progress
         try { await ensureEntityPixelsReady(1200); await generateSpriteImages(prog); } catch (e) { /* continue */ }
-        prog.hide(); overlay.remove();
+        mapCacheDirty = true;
+        await rebuildMapCachesAsync();
         // when loading a saved game, we want the full UI panels visible
         try { window._showPanels = true; } catch (e) {}
         try { if (window._showPanels) { const top = document.getElementById('topbar'); if (top) top.style.display = ''; const toolbar = document.getElementById('toolbar'); if (toolbar) toolbar.style.display = ''; const mainEl = document.getElementById('main'); if (mainEl) mainEl.style.display = ''; } } catch (e) {}
-        mapCacheDirty = true; rebuildMapCachesAsync();
         updateUI();
         window._hudVisible = false;
         try { window._gameStarted = true; startRenderLoop(); } catch (e) {}
         try { createTimeControlWidget(); } catch (e) {}
         try { startLocked = false; targetZoom = zoom; ensureBottomHudDock(); canvas.focus({ preventScroll: true }); } catch (e) {}
         try { initDraggablePanels(); } catch (e) {}
-        // Show HUD after 2 seconds or on first input
-        setTimeout(() => { window._hudVisible = true; }, 2000);
-        const showHudOnInput = () => { window._hudVisible = true; document.removeEventListener('keydown', showHudOnInput); document.removeEventListener('mousemove', showHudOnInput); canvas.removeEventListener('click', showHudOnInput); };
-        document.addEventListener('keydown', showHudOnInput);
-        document.addEventListener('mousemove', showHudOnInput);
-        canvas.addEventListener('click', showHudOnInput);
-      } catch (e) { console.error(e); try { prog && prog.hide(); } catch (er) {} notify('Error cargando partida'); }
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        try { prog.hide(); } catch (e) {}
+        overlay.remove();
+        setWorldLoading(false);
+        window._hudVisible = true;
+      } catch (e) {
+        console.error(e);
+        try { prog && prog.hide(); } catch (er) {}
+        setWorldLoading(false);
+        notify('Error cargando partida');
+      }
     });
 
     btnNew.addEventListener('click', () => {
@@ -29175,6 +30128,9 @@ function etiquetaRecurso(k) {
     if (k === 'food') return 'comida';
     if (k === 'stone') return 'piedra';
     if (k === 'seed') return 'semillas';
+    if (k === 'seed_maize') return 'semillas de maíz';
+    if (k === 'seed_carrot') return 'semillas de zanahoria';
+    if (k === 'seed_potato') return 'semillas de patata';
     if (k === 'wood') return 'madera';
     if (k === 'population' || k === 'pop') return 'gente';
     const d = getResourceDisplay(k);
@@ -29666,6 +30622,9 @@ function advanceDialogue() {
       if (prologue && prologue.lockMovementForIntro) prologue.lockMovementForIntro = false;
     } catch (e) {}
     document.body.classList.remove('dialogue-active');
+    if (dlg._fromEntityFocus) {
+      try { cerrarFocoEntidad(); } catch (e) {}
+    }
   }
 }
 
@@ -29746,7 +30705,12 @@ function drawDialoguePanel(ctx, W, H) {
   }
   const altoTexto = filasTexto.length * lineH;
   const panH = Math.max(120, Math.min(altoMax, cabeceraH + altoTexto + 10 + optBlockH + pieH));
-  const py = Math.max(10, Math.round((H - panH) / 2)); // centred vertically
+  // Las charlas iniciadas desde el foco mantienen al personaje en escena; el
+  // diálogo baja a modo subtítulo para no taparlo. El resto de escenas conserva
+  // el encuadre central, importante para cinemáticas y mensajes del sistema.
+  const py = dlg._fromEntityFocus
+    ? Math.max(10, Math.round(H - panH - 24))
+    : Math.max(10, Math.round((H - panH) / 2));
   const divY = py + panH - pieH - optBlockH;
   // Si el texto no cabe ni con el cuerpo mínimo, se recorta con «…»: es preferible
   // a que se monte encima de las opciones.
@@ -29763,7 +30727,11 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.fillStyle = theme.panel;
   ctx.strokeStyle = theme.border;
   ctx.lineWidth = 1.8;
-  const r = 8;
+  const r = 16;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.46)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
   ctx.beginPath();
   ctx.moveTo(px + r, py); ctx.lineTo(px + panW - r, py);
   ctx.arcTo(px + panW, py, px + panW, py + r, r);
@@ -29773,13 +30741,30 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.arcTo(px, py + panH, px, py + panH - r, r);
   ctx.lineTo(px, py + r);
   ctx.arcTo(px, py, px + r, py, r);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.closePath();
+  const panelGradient = ctx.createLinearGradient(px, py, px, py + panH);
+  panelGradient.addColorStop(0, 'rgba(20,24,29,0.97)');
+  panelGradient.addColorStop(1, theme.panel);
+  ctx.fillStyle = panelGradient;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.stroke();
+  ctx.restore();
+  ctx.save();
+  ctx.fillStyle = theme.header;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.roundRect(px + 12, py + 12, 4, 19, 2);
+  ctx.fill();
+  ctx.restore();
   // NPC name header
   ctx.fillStyle = theme.header;
   ctx.font = '700 15px ' + FUENTE_ETIQUETA;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(dlg.npcName, px + 14, py + 24);
+  ctx.fillText(dlg.npcName, px + 25, py + 24);
   // Thin gold divider
   ctx.strokeStyle = theme.divider;
   ctx.lineWidth = 1;
@@ -29822,11 +30807,13 @@ function drawDialoguePanel(ctx, W, H) {
       if (hover) {
         try {
           ctx.save();
-          ctx.fillStyle = 'rgba(255,210,122,0.16)';
+          ctx.fillStyle = 'rgba(227,201,140,0.20)';
           ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 6);
-          else ctx.rect(rect.x, rect.y, rect.w, rect.h);
+          ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 8);
           ctx.fill();
+          ctx.strokeStyle = 'rgba(255,225,166,0.45)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
           ctx.restore();
         } catch (e) {}
         ctx.fillStyle = '#FFF3D6';
@@ -29845,7 +30832,9 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.font = '11px monospace';
   ctx.fillStyle = isLast && !hasOptions ? theme.footerEnd : theme.footer;
   ctx.textAlign = 'right';
-  const footerText = hasOptions ? 'Elige con el ratón o pulsa el número' : `[${dlg.idx + 1}/${dlg.lines.length}]  [E] ${isLast ? 'Cerrar' : 'Continuar'}`;
+  const footerText = hasOptions
+    ? 'Elige con el ratón o pulsa el número'
+    : `[${dlg.idx + 1}/${dlg.lines.length}]  [Clic / E] ${isLast ? 'Cerrar' : 'Continuar'}`;
   ctx.fillText(footerText, px + panW - 12, py + panH - 10);
   ctx.restore();
 }
@@ -30022,6 +31011,7 @@ function buildFogCanvas() {
 function drawFogOfWar(now) {
   try {
     if (!window._fogEnabled) return;
+    if (zoom < 0.38) return;
     if (window.currentInterior) return;
     // Marcar lo explorado alrededor del jugador (y de los pueblos conocidos).
     if (!_fogTickAt || now - _fogTickAt > 500) {
@@ -30168,47 +31158,115 @@ function drawMiniMap(ctx, W, H) {
   ctx.restore();
 }
 
-function drawCloudOverlay() {
-  return;
+function drawCloudOverlay(drawCtx, W, H, now) {
+  if (zoom >= 0.72 || window.currentInterior || worldMapOverlayVisible) return;
+  const strength = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
+  if (strength <= 0) return;
+  drawCtx.save();
+  drawCtx.globalCompositeOperation = 'source-over';
+  const t = Number(now) || Date.now();
+  const bands = [
+    { y: 0.17, speed: 0.004 / 1000, size: 0.20, alpha: 0.20, seed: 11 },
+    { y: 0.40, speed: -0.0028 / 1000, size: 0.25, alpha: 0.15, seed: 31 },
+    { y: 0.68, speed: 0.002 / 1000, size: 0.31, alpha: 0.11, seed: 57 }
+  ];
+  for (let b = 0; b < bands.length; b++) {
+    const band = bands[b];
+    const cloudW = Math.max(150, W * band.size);
+    const cloudH = Math.max(42, H * 0.09);
+    const spacing = cloudW * 1.45;
+    const drift = (t * band.speed) % spacing;
+    for (let i = -1; i < Math.ceil(W / spacing) + 2; i++) {
+      const cx = i * spacing + drift + ((i * 83 + band.seed) % 47);
+      const cy = H * band.y + Math.sin(i * 2.17 + band.seed) * cloudH * 0.28;
+      const alpha = band.alpha * strength;
+      const grad = drawCtx.createRadialGradient(cx, cy, 0, cx, cy, cloudW * 0.58);
+      grad.addColorStop(0, `rgba(246,249,242,${alpha * 0.9})`);
+      grad.addColorStop(0.44, `rgba(238,244,241,${alpha * 0.72})`);
+      grad.addColorStop(1, 'rgba(220,232,232,0)');
+      drawCtx.fillStyle = grad;
+      drawCtx.beginPath();
+      drawCtx.ellipse(cx, cy, cloudW * 0.58, cloudH, 0, 0, Math.PI * 2);
+      drawCtx.fill();
+      drawCtx.fillStyle = `rgba(255,255,250,${alpha * 0.22})`;
+      drawCtx.beginPath();
+      drawCtx.ellipse(cx - cloudW * 0.18, cy - cloudH * 0.35, cloudW * 0.33, cloudH * 0.72, 0, 0, Math.PI * 2);
+      drawCtx.ellipse(cx + cloudW * 0.16, cy - cloudH * 0.22, cloudW * 0.30, cloudH * 0.65, 0, 0, Math.PI * 2);
+      drawCtx.fill();
+    }
+  }
+  const haze = drawCtx.createLinearGradient(0, 0, 0, H);
+  haze.addColorStop(0, `rgba(215,232,235,${0.10 * strength})`);
+  haze.addColorStop(0.5, 'rgba(215,232,235,0)');
+  haze.addColorStop(1, `rgba(232,221,190,${0.08 * strength})`);
+  drawCtx.fillStyle = haze;
+  drawCtx.fillRect(0, 0, W, H);
+  drawCtx.restore();
 }
 
 function drawPetRadialMenu(ctx, W, H) {
   try {
     if (!petRadialMenuActive || editMode || worldMapOverlayVisible || isCinematicActive()) return;
     const pet = getActivePetDog();
-    if (!pet) return;
     const center = getPetRadialCenterScreen();
     const cx = center.x;
     const cy = center.y;
-    const innerR = 30;
-    const outerR = 108;
-    const options = petRadialMenuMode === 'play' ? PET_PLAY_OPTIONS : PET_RADIAL_OPTIONS;
+    const innerR = 38;
+    const outerR = 116;
+    const options = opcionesMenuRadial();
     const n = options.length;
     const hoverIdx = getPetRadialHoverIndex(petRadialPointer.x, petRadialPointer.y, cx, cy);
     petRadialSelection = hoverIdx;
 
+    // Igual que una rueda de armas moderna: el mundo queda desenfocado y sólo
+    // la capa de selección permanece nítida. Se toma una copia del fotograma ya
+    // renderizado para no deformar el canvas principal ni recortar la rueda.
+    if (!_petRadialBlurCanvas) _petRadialBlurCanvas = document.createElement('canvas');
+    if (_petRadialBlurCanvas.width !== canvas.width || _petRadialBlurCanvas.height !== canvas.height) {
+      _petRadialBlurCanvas.width = canvas.width;
+      _petRadialBlurCanvas.height = canvas.height;
+    }
+    const blurCtx = _petRadialBlurCanvas.getContext('2d');
+    blurCtx.setTransform(1, 0, 0, 1, 0, 0);
+    blurCtx.clearRect(0, 0, _petRadialBlurCanvas.width, _petRadialBlurCanvas.height);
+    blurCtx.drawImage(canvas, 0, 0);
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.filter = `blur(${Math.max(4, Math.round((window.devicePixelRatio || 1) * 8))}px) saturate(0.65)`;
+    ctx.drawImage(_petRadialBlurCanvas, 0, 0);
+    ctx.filter = 'none';
+    ctx.restore();
+
+    ctx.save();
+    const veil = ctx.createRadialGradient(cx, cy, 20, cx, cy, Math.max(W, H) * 0.72);
+    veil.addColorStop(0, 'rgba(3,6,10,0.28)');
+    veil.addColorStop(1, 'rgba(3,6,10,0.68)');
+    ctx.fillStyle = veil;
     ctx.fillRect(0, 0, W, H);
 
     for (let i = 0; i < n; i++) {
-      const start = (i / n) * Math.PI * 2;
-      const end = ((i + 1) / n) * Math.PI * 2;
+      const start = -Math.PI / 2 + (i / n) * Math.PI * 2 + 0.018;
+      const end = -Math.PI / 2 + ((i + 1) / n) * Math.PI * 2 - 0.018;
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, outerR, start, end);
+      ctx.arc(cx, cy, innerR, end, start, true);
       ctx.closePath();
-      ctx.fillStyle = (i === hoverIdx) ? 'rgba(255,210,122,0.82)' : 'rgba(25,25,25,0.86)';
+      const active = i === hoverIdx;
+      ctx.fillStyle = active ? 'rgba(216,174,91,0.94)' : 'rgba(18,23,29,0.88)';
+      ctx.shadowColor = active ? 'rgba(255,210,122,0.46)' : 'transparent';
+      ctx.shadowBlur = active ? 18 : 0;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-      ctx.lineWidth = 1;
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = active ? 'rgba(255,235,182,0.92)' : 'rgba(232,225,207,0.18)';
+      ctx.lineWidth = active ? 1.5 : 1;
       ctx.stroke();
 
       const mid = (start + end) * 0.5;
       const tx = cx + Math.cos(mid) * ((innerR + outerR) * 0.5);
       const ty = cy + Math.sin(mid) * ((innerR + outerR) * 0.5);
-      ctx.fillStyle = (i === hoverIdx) ? '#1A1208' : '#F5EAD0';
-      ctx.font = 'bold 12px sans-serif';
+      ctx.fillStyle = active ? '#17120A' : '#F2ECDF';
+      ctx.font = `${active ? '700' : '600'} 12px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(options[i].label, tx, ty);
@@ -30216,22 +31274,28 @@ function drawPetRadialMenu(ctx, W, H) {
 
     ctx.beginPath();
     ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(12,12,12,0.95)';
+    ctx.fillStyle = 'rgba(12,16,21,0.96)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,210,122,0.65)';
+    ctx.strokeStyle = 'rgba(227,201,140,0.72)';
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.fillStyle = '#FFD27A';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillText(petRadialMenuMode === 'play' ? 'JUGAR' : 'PERRO', cx, cy);
+    ctx.font = '700 13px system-ui, sans-serif';
+    const menuTitle = petRadialMenuMode === 'play' ? 'JUGAR'
+      : (petRadialContext === 'horse' ? 'CABALLO' : (petRadialContext === 'dog' ? 'KIDU' : 'ACCIONES'));
+    ctx.fillText(menuTitle, cx, cy);
 
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.font = '12px sans-serif';
+    ctx.font = '500 12px system-ui, sans-serif';
 
     ctx.fillText(petRadialMenuMode === 'play' ? 'Clic para elegir juego' : 'Suelta K para confirmar', cx, cy + outerR + 20);
 
-    const panelW = 210;
-    const panelH = 170;
+    if (!pet || petRadialContext !== 'dog') {
+      ctx.restore();
+      return;
+    }
+    const panelW = 224;
+    const panelH = 176;
     const pad = 14;
     const panelX = Math.min(W - panelW - pad, cx + outerR + 18);
     const panelY = Math.max(pad, Math.min(H - panelH - pad, cy - panelH * 0.5));
@@ -30252,11 +31316,13 @@ function drawPetRadialMenu(ctx, W, H) {
       ctx.fillText(`${Math.round(clamp01(value) * 100)}%`, x + w - 6, y + 10);
     };
 
-    ctx.fillStyle = 'rgba(12,12,14,0.92)';
-    ctx.strokeStyle = 'rgba(255,210,122,0.7)';
-    ctx.lineWidth = 2;
-    ctx.fillRect(panelX, panelY, panelW, panelH);
-    ctx.strokeRect(panelX, panelY, panelW, panelH);
+    ctx.fillStyle = 'rgba(12,16,21,0.92)';
+    ctx.strokeStyle = 'rgba(227,201,140,0.34)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelW, panelH, 14);
+    ctx.fill();
+    ctx.stroke();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
@@ -30275,6 +31341,137 @@ function drawPetRadialMenu(ctx, W, H) {
     drawBar(panelX + 10, panelY + 136, panelW - 20, 'Vida', (pet.hp || 0) / Math.max(1, pet.maxHp || 1), '#74E06F');
     ctx.restore();
   } catch (e) {}
+}
+
+function drawPlayerRadialMenu(ctx, W, H) {
+  try {
+    if (!playerRadialMenuActive || editMode || worldMapOverlayVisible || isCinematicActive()) return;
+    const center = getPlayerRadialCenterScreen();
+    const cx = center.x;
+    const cy = center.y;
+    const innerR = 38;
+    const outerR = 118;
+    const options = playerRadialOptions();
+    if (!options.length) return;
+    const hoverIdx = playerRadialHoverIndex(playerRadialPointer.x, playerRadialPointer.y, cx, cy);
+
+    if (!_petRadialBlurCanvas) _petRadialBlurCanvas = document.createElement('canvas');
+    if (_petRadialBlurCanvas.width !== canvas.width || _petRadialBlurCanvas.height !== canvas.height) {
+      _petRadialBlurCanvas.width = canvas.width;
+      _petRadialBlurCanvas.height = canvas.height;
+    }
+    const blurCtx = _petRadialBlurCanvas.getContext('2d');
+    blurCtx.setTransform(1, 0, 0, 1, 0, 0);
+    blurCtx.clearRect(0, 0, _petRadialBlurCanvas.width, _petRadialBlurCanvas.height);
+    blurCtx.drawImage(canvas, 0, 0);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.filter = `blur(${Math.max(4, Math.round((window.devicePixelRatio || 1) * 8))}px) saturate(0.68)`;
+    ctx.drawImage(_petRadialBlurCanvas, 0, 0);
+    ctx.filter = 'none';
+    ctx.restore();
+
+    ctx.save();
+    const veil = ctx.createRadialGradient(cx, cy, 24, cx, cy, Math.max(W, H) * 0.72);
+    veil.addColorStop(0, 'rgba(4,7,11,0.28)');
+    veil.addColorStop(1, 'rgba(4,7,11,0.66)');
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, W, H);
+
+    for (let i = 0; i < options.length; i++) {
+      const start = -Math.PI / 2 + (i / options.length) * Math.PI * 2 + 0.018;
+      const end = -Math.PI / 2 + ((i + 1) / options.length) * Math.PI * 2 - 0.018;
+      const active = i === hoverIdx;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, start, end);
+      ctx.arc(cx, cy, innerR, end, start, true);
+      ctx.closePath();
+      ctx.fillStyle = active ? 'rgba(216,174,91,0.94)' : 'rgba(17,22,28,0.89)';
+      ctx.shadowColor = active ? 'rgba(255,210,122,0.48)' : 'transparent';
+      ctx.shadowBlur = active ? 18 : 0;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = active ? 'rgba(255,235,182,0.92)' : 'rgba(232,225,207,0.18)';
+      ctx.lineWidth = active ? 1.5 : 1;
+      ctx.stroke();
+      const mid = (start + end) * 0.5;
+      const tx = cx + Math.cos(mid) * 78;
+      const ty = cy + Math.sin(mid) * 78;
+      ctx.fillStyle = active ? '#17120A' : '#F2ECDF';
+      ctx.font = `${active ? '700' : '600'} 12px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(options[i].label, tx, ty);
+    }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(10,14,19,0.97)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(227,201,140,0.72)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#FFD27A';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillText(playerRadialMode === 'turn' ? 'ACCIONES' : (playerRadialMode === 'horse' ? 'CABALLO' : 'PERSONAJE'), cx, cy);
+    ctx.fillStyle = 'rgba(242,236,223,0.84)';
+    ctx.font = '500 11px system-ui, sans-serif';
+    ctx.fillText('Apunta y suelta V · clic para elegir', cx, cy + outerR + 19);
+    ctx.restore();
+  } catch (e) {}
+}
+
+function dibujarCuerda(ctx) {
+  const target = _lasso.target;
+  if (!target && !_lasso.aiming) return;
+  const originWorld = estaMontado()
+    ? { x: player.x + 0.3, y: player.y + 0.05 }
+    : { x: player.x + 0.5, y: player.y + 0.22 };
+  const origin = worldToScreen(originWorld.x, originWorld.y);
+  let end = null;
+  if (target) {
+    const x = Number(target.x !== undefined ? target.x : target.col);
+    const y = Number(target.y !== undefined ? target.y : target.row);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    end = worldToScreen(x + 0.5, y + 0.45);
+  } else {
+    end = { x: Number(window._mouseCanvasX) || origin.x, y: Number(window._mouseCanvasY) || origin.y };
+  }
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = _lasso.target ? '#E8C78D' : 'rgba(232,199,141,0.72)';
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash(_lasso.aiming ? [6, 5] : []);
+  ctx.beginPath();
+  ctx.moveTo(origin.x, origin.y);
+  const bendX = (origin.x + end.x) * 0.5;
+  const bendY = Math.max(origin.y, end.y) + 12;
+  ctx.quadraticCurveTo(bendX, bendY, end.x, end.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#F6D99F';
+  ctx.shadowColor = 'rgba(255,220,150,0.5)';
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.arc(end.x, end.y, _lasso.target ? 4 : 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  if (_lasso.aiming) {
+    ctx.fillStyle = 'rgba(12,16,21,0.88)';
+    ctx.strokeStyle = 'rgba(227,201,140,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(end.x + 10, end.y - 28, 126, 28, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#F3E6C9';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Clic: enlazar · Esc', end.x + 20, end.y - 11);
+  }
+  ctx.restore();
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -30752,6 +31949,8 @@ canvas.addEventListener('mousemove', e => {
   const myCss = ptr.cssY;
   petRadialPointer.x = mx;
   petRadialPointer.y = my;
+  playerRadialPointer.x = mx;
+  playerRadialPointer.y = my;
   // Track pointer for makarov crosshair
   window._mouseCanvasX = mx;
   window._mouseCanvasY = my;
@@ -30876,9 +32075,15 @@ canvas.addEventListener('mousedown', e => {
     e.preventDefault();
     return;
   }
+  // El pointerdown ya avanzó (o eligió en) el diálogo. Evita que el mousedown
+  // posterior empiece además un trazo, ataque o cierre el foco.
+  if (clicConsumidoPorDialogo()) {
+    e.preventDefault();
+    return;
+  }
   // Con el foco de entidad abierto, cualquier clic (izquierdo o derecho) lo cierra
   // y no hace nada más: se sale del zoom antes de seguir jugando.
-  if (_focoEntidad && (e.button === 0 || e.button === 2)) {
+  if (_focoEntidad && !window._activeDialogue && (e.button === 0 || e.button === 2)) {
     try { cerrarFocoEntidad(); } catch (err) {}
     // El `click` llega después de este `mousedown`: se traga para que no dispare
     // el arma ni abra la lista de acciones del jugador. Igual con el `contextmenu`
@@ -30893,6 +32098,12 @@ canvas.addEventListener('mousedown', e => {
       const shouldClose = executePetRadialSelection();
       if (shouldClose) closePetRadialMenu();
     }
+    e.preventDefault();
+    return;
+  }
+  if (e.button === 0 && playerRadialMenuActive) {
+    const shouldClose = executePlayerRadialSelection();
+    if (shouldClose) closePlayerRadialMenu();
     e.preventDefault();
     return;
   }
@@ -30917,6 +32128,12 @@ canvas.addEventListener('mousedown', e => {
     try { iniciarEsperaDeFoco(e); } catch (err) {}
     e.preventDefault();
   } else if (e.button === 0) {
+    if (_lasso.aiming) {
+      const ptr = getCanvasPointerPosition(e);
+      enlazarConCuerda(ptr.x, ptr.y);
+      e.preventDefault();
+      return;
+    }
     // TRAZO (lanzar un objeto / marcar la ruta del perro) VA LO PRIMERO. Lo que
     // lleves en la mano manda: si llevas algo contundente, arrastrar dibuja la
     // trayectoria. Si no, el clic sigue siendo lo de siempre (el perro a buscar,
@@ -31182,7 +32399,15 @@ canvas.addEventListener('pointerdown', e => {
   try {
     const ptr = getCanvasPointerPosition(e);
     const elegida = opcionDialogoEn(ptr.x, ptr.y);
-    if (!elegida) return;
+    if (!elegida) {
+      const dlg = window._activeDialogue;
+      if (!dlg || isCinematicActive()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      _dialogoTragarClicHasta = performance.now() + 400;
+      advanceDialogue();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     // El `click` posterior (otro evento) también lo consume el diálogo.
@@ -31759,7 +32984,22 @@ document.addEventListener('keydown', e => {
   }
   // Esc cierra el FOCO DE ENTIDAD (y antes su «Ver detalle») antes que nada.
   if (e.key === 'Escape' && (_focoDetalle || _focoEntidad)) {
+    const dlg = window._activeDialogue;
+    if (dlg && dlg._fromEntityFocus) {
+      window._activeDialogue = null;
+      document.body.classList.remove('dialogue-active');
+    }
     cerrarFocoEntidad();
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Escape' && (_lasso.aiming || _lasso.target)) {
+    soltarCuerda();
+    e.preventDefault();
+    return;
+  }
+  if (e.key === 'Escape' && playerRadialMenuActive) {
+    closePlayerRadialMenu();
     e.preventDefault();
     return;
   }
@@ -31811,17 +33051,15 @@ document.addEventListener('keydown', e => {
     }
   }
   if (!editMode && e.key && e.key.toLowerCase() === 'k') {
-    const pet = getActivePetDog();
-    if (!pet) {
-      notify('No tienes perro compañero activo.');
-      e.preventDefault();
-      return;
-    }
     openPetRadialMenu();
     e.preventDefault();
     return;
   }
   if (petRadialMenuActive) {
+    e.preventDefault();
+    return;
+  }
+  if (playerRadialMenuActive) {
     e.preventDefault();
     return;
   }
@@ -31925,13 +33163,21 @@ document.addEventListener('keyup', e => {
     e.preventDefault();
     return;
   }
+  if (e.key && e.key.toLowerCase() === 'v' && playerRadialMenuActive) {
+    const shouldClose = executePlayerRadialSelection();
+    if (shouldClose) closePlayerRadialMenu();
+    e.preventDefault();
+    return;
+  }
   if (_MOVE_CODES.has(e.code)) {
     keyState[e.code] = false;
   }
 });
 window.addEventListener('blur', () => {
   try { keyState = {}; } catch (e) {}
+  _lasso.aiming = false;
   closePetRadialMenu();
+  closePlayerRadialMenu();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -31940,7 +33186,9 @@ document.addEventListener('visibilitychange', () => {
       moveTarget = null;
       movePath = null;
     } catch (e) {}
+    _lasso.aiming = false;
     closePetRadialMenu();
+    closePlayerRadialMenu();
   }
 });
 
@@ -31961,7 +33209,10 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (k === 'v') {
-    try { togglePlayerActions(); } catch (err) {}
+    if (editMode || !window._gameStarted || startLocked) return;
+    if (!e.repeat) {
+      try { openPlayerRadialMenu(); } catch (err) {}
+    }
     e.preventDefault();
     return;
   }
@@ -32155,6 +33406,11 @@ document.addEventListener('keydown', e => {
         e.preventDefault();
         return;
       }
+      if (it.kind === 'sheepfold' && it.ref) {
+        toggleSheepfoldGate(it.ref);
+        e.preventDefault();
+        return;
+      }
       // Observatorio: abre la bóveda celeste. Va junto a las puertas (antes del
       // corte de modo edición) porque también es una forma de «entrar» en un sitio.
       if (it.kind === 'observatorio') {
@@ -32179,9 +33435,9 @@ document.addEventListener('keydown', e => {
               const map = { wood: 'wood', stone: 'stone', wheat: 'food', berry: 'food', bush: 'food', food: 'food', water: 'water' };
               const item = map[ent.subtype] || ent.subtype || 'item';
               addToInventory(item, 1);
-              if (ent.subtype === 'weed') addToInventory('seed', 1);
+              if (ent.subtype === 'weed' || ent.subtype === 'stubble') addToInventory('seed', 1);
               entities.splice(i, 1);
-              if (ent.subtype === 'weed') notify('Recolectaste: weed + seed');
+              if (ent.subtype === 'weed' || ent.subtype === 'stubble') notify(ent.subtype === 'stubble' ? 'Rastrojo roto: +semilla de trigo' : 'Recolectaste: weed + seed');
               else notify(`Recolectaste: ${item}`);
               break;
             }
@@ -32389,6 +33645,7 @@ function init() {
     // ahí el jugador pide EXPLÍCITAMENTE continuar, así que no se aplica el
     // criterio de «sesión reciente».
     const autoRestaurarPartida = hasSavedAppState && (_sesionReciente || !!window._forceLoadSave);
+    if (autoRestaurarPartida) setWorldLoading(true);
     // if forced new game, generate fresh map and open char selection
     if (forceNewGame) {
       window._hidePanelsOnNewGameStart = true;
@@ -32513,10 +33770,13 @@ function init() {
         // Carga el guardado; si viene sin mundo, genera uno nuevo (nunca se queda sin terreno).
         asegurarMundoCargado();
         mapCacheDirty = true;
-        rebuildMapCacheDebounced(10);
+        await rebuildMapCachesAsync();
         postMapInit();
+        setWorldLoading(false);
+        window._hudVisible = true;
       })().catch(err => {
         console.error('saved-game boot error', err);
+        setWorldLoading(false);
         try { notify('Error cargando partida'); } catch (e) {}
       });
       return;
@@ -32687,6 +33947,8 @@ function postMapInit() {
   try { if (MODO_COLONIA) { crearHudDeColonia(); actualizarHitoDeColonia(); aplicarHitosAlMenuConstruccion(); ocultarChromeNoColonia(); limpiarCrecidaDeSesionAnterior(); evaluarObjetivosDeColonia(false); actualizarHudDeColonia(); mostrarBriefingDeColonia(); } } catch (e) {}
   // Caballos y postes de amarre (junto a algunas casas).
   try { ensureHorsesAndPosts(); } catch (e) {}
+  try { relocateSheepfoldsOutsideWalls(); } catch (e) {}
+  try { syncSheepfoldLivestock(); } catch (e) {}
   try { _gameStartedAt = Date.now(); window._gameStartedAt = _gameStartedAt; } catch (e) {}
   try { updatePlayerSpeed(); } catch (e) {}
   // Cosecha automatica: si el jugador pisa una parcela de trigo madura, se
@@ -32709,6 +33971,7 @@ function postMapInit() {
   addLog(getEpochShortcutSummary());
   notify(getEpochProfile(window._currentEpoch || 'mesopotamia').welcomeLog || '¡Bienvenido a Mesopotamia! Construye tu ciudad.');
   try { startRenderLoop(); } catch (e) {}
+  window._mesoReleaseAfterFrame = !!window._mesoWorldLoading || !!document.body.classList.contains('meso-world-loading');
   // HUD de supervivencia del lienzo (reloj + vitalidad/hambre/sed): se quedaba
   // sin activar en la ruta del menú externo —o sea, en el juego de verdad— y
   // sólo aparecía al cargar desde el menú interno del motor.
@@ -32720,8 +33983,8 @@ function postMapInit() {
   try { if (window.EventManager && typeof window.EventManager.init === 'function') { try { window.EventManager.init(); } catch (e) {} } } catch (e) {}
   // build tree atlas for faster tree draws
   try { if (!window._TREE_ATLAS) { buildTreeAtlas(TILE); } } catch (e) { console.warn('buildTreeAtlas failed', e); }
-  // signal to any external host that engine finished map initialization
-  try { if (window._onEngineReady && typeof window._onEngineReady === 'function') { try { console.log && console.log('game-engine: calling _onEngineReady'); window._onEngineReady(); } catch (e) {} } } catch (e) {}
+  // El host recibe «ready» después del primer fotograma completo (abajo en
+  // render), no aquí: aquí aún puede haber sprites antiguos en pantalla.
   // record last active timestamp so a page refresh within an hour will auto-restore
   try { localStorage.setItem('meso.lastActive', String(Date.now())); } catch (e) {}
   try { startLocked = false; } catch (e) {}
