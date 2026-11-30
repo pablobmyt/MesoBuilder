@@ -108,7 +108,7 @@ DAY_SECONDS = 120  // 1 día de juego = 2 minutos reales
 
 | Tecla | Acción |
 |---|---|
-| `T` (o `L`) | **Fijar / liberar la cámara** en el personaje (al fijarla, la cámara viaja a él y acerca el zoom) |
+| `T` (o `L`) | **Fijar / liberar la cámara** en el personaje (al fijarla, se centra en él y acerca el zoom) |
 | `M` | Abrir/cerrar mapa cenital (world map overlay) |
 | `Scroll ratón` | Zoom in/out (hacia el punto que hay bajo el cursor) |
 | `Espacio` | Pausar / reanudar el tiempo de juego |
@@ -119,7 +119,8 @@ estado: *Seguir: ON*.
 La rueda hace zoom **hacia el punto que hay bajo el cursor**: la cámara se ajusta
 para que ese punto del mundo se quede donde está y el zoom se interpola en unos
 0,4 s (la suavidad se ajusta en Ajustes → **«Zoom suavizado»**). Con la cámara
-**fijada** al personaje (`T`), en cambio, el zoom va sobre él y se queda centrado.
+**fijada** al personaje (`T`), en cambio, el zoom se centra en sus pies. Al
+activarla, la cámara se centra primero y luego acerca el zoom sin desplazarlo.
 
 Al **alejar** el mapa por debajo de 0,9× el HUD se difumina (paneles, reloj,
 minimapa y avisos) para dejar ver la escena; vuelve solo al acercar el zoom por

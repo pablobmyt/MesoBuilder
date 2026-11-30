@@ -7202,7 +7202,6 @@ const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
-let _viajeJugadorHasta = 0;  // hasta cuándo la cámara viaja al jugador (tecla T)
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
 const HUD_ZOOM_LEJOS = 0.9;
@@ -15797,11 +15796,11 @@ function drawPlayer() {
   const { x, y } = worldToScreen(player.x, player.y);
   if (viewMode === 'iso') {
     const { w, h } = getIsoTileSize();
-    const scale = Math.max(1, Math.round(getTileSize() / 20));
+    const scale = Math.max(1, getTileSize() / 20);
     const spriteGrid = getHumanoidSpriteGridSize();
     const spriteW = spriteGrid * scale;
     const spriteH = spriteGrid * scale;
-    const px = Math.floor(x - spriteW / 2);
+    const px = _renderSubpixel ? x - spriteW / 2 : Math.floor(x - spriteW / 2);
     // position sprite so feet sit on bottom vertex of the diamond
     const pCol = Math.floor(player.x), pRow = Math.floor(player.y);
     const inWater = isWaterCell(pCol, pRow);
@@ -15810,7 +15809,8 @@ function drawPlayer() {
     const _jDur = 380, _jNow = Date.now();
     const _jPct = (player._jumpUntil && player._jumpUntil > _jNow) ? Math.max(0, Math.min(1, (_jNow - (player._jumpUntil - _jDur)) / _jDur)) : 0;
     const _jumpOff = _jPct > 0 ? Math.round(Math.sin(_jPct * Math.PI) * Math.max(4, spriteH * 0.55)) : 0;
-    const py = (inWater ? Math.floor(y + h - headH) : Math.floor(y + h - spriteH)) - _jumpOff;
+    const baseY = y + h - (inWater ? headH : spriteH);
+    const py = (_renderSubpixel ? baseY : Math.floor(baseY)) - _jumpOff;
     _playerScreenBox = { x: px, y: py, w: spriteW, h: spriteH, scale };
     const walkFrame = player._walkFrame || 0;
     const dir = player.dir || 'down';
@@ -15849,10 +15849,10 @@ function drawPlayer() {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(-Math.PI / 2.25);
-      drawCharacterPixels(ctx, player.palette, Math.floor(-spriteW * 0.5), Math.floor(-spriteH * 0.65), scale, { dir: 'right', frame: 0, outfit: player.outfit || 'tunic' });
+      drawPlayerCharacter(ctx, player.palette, -spriteW * 0.5, -spriteH * 0.65, scale, { dir: 'right', frame: 0, outfit: player.outfit || 'tunic' });
       ctx.restore();
     } else {
-      drawCharacterPixels(ctx, player.palette, px, _pyIso, scale, { dir, frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayerIso });
+      drawPlayerCharacter(ctx, player.palette, px, _pyIso, scale, { dir, frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayerIso });
     }
     // Nombre del jugador sobre la cabeza: sin recuadro, con contorno negro (el
     // mismo estilo que las etiquetas de los NPC, ver `dibujarEtiquetaMundo`).
@@ -15890,11 +15890,12 @@ function drawPlayer() {
     if (!downed) drawPlayerAttackSwing(px, py, spriteW, spriteH, getTileSize());
   } else {
     const tileSize = getTileSize();
-    const scale = Math.max(1, Math.round(tileSize / 20));
+    const scale = Math.max(1, tileSize / 20);
     const spriteGrid = getHumanoidSpriteGridSize();
     const spriteW = spriteGrid * scale;
     const spriteH = spriteGrid * scale;
-    const px = Math.floor(x + tileSize * 0.5 - spriteW / 2);
+    const left = x + tileSize * 0.5 - spriteW / 2;
+    const px = _renderSubpixel ? left : Math.floor(left);
     const pCol = Math.floor(player.x), pRow = Math.floor(player.y);
     const inWater = isWaterCell(pCol, pRow);
     const headRows = getHumanoidHeadRows();
@@ -15902,7 +15903,8 @@ function drawPlayer() {
     const _jDur2 = 380, _jNow2 = Date.now();
     const _jPct2 = (player._jumpUntil && player._jumpUntil > _jNow2) ? Math.max(0, Math.min(1, (_jNow2 - (player._jumpUntil - _jDur2)) / _jDur2)) : 0;
     const _jumpOff2 = _jPct2 > 0 ? Math.round(Math.sin(_jPct2 * Math.PI) * Math.max(4, spriteH * 0.55)) : 0;
-    const py = (inWater ? Math.floor(y + tileSize - headH) : Math.floor(y + tileSize - spriteH)) - _jumpOff2;
+    const baseY = y + tileSize - (inWater ? headH : spriteH);
+    const py = (_renderSubpixel ? baseY : Math.floor(baseY)) - _jumpOff2;
     _playerScreenBox = { x: px, y: py, w: spriteW, h: spriteH, scale };
     const walkFrame = player._walkFrame || 0;
     const dir = player.dir || 'down';
@@ -15941,10 +15943,10 @@ function drawPlayer() {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(-Math.PI / 2.25);
-      drawCharacterPixels(ctx, player.palette, Math.floor(-spriteW * 0.5), Math.floor(-spriteH * 0.65), scale, { dir: 'right', frame: 0, outfit: player.outfit || 'tunic' });
+      drawPlayerCharacter(ctx, player.palette, -spriteW * 0.5, -spriteH * 0.65, scale, { dir: 'right', frame: 0, outfit: player.outfit || 'tunic' });
       ctx.restore();
     } else {
-      drawCharacterPixels(ctx, player.palette, px, _pyRide, scale, { dir, frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayer });
+      drawPlayerCharacter(ctx, player.palette, px, _pyRide, scale, { dir, frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayer });
     }
     // draw equipped item on player (orthographic)
     try {
@@ -15978,6 +15980,18 @@ function drawPlayer() {
         textoMundo(() => dibujarEtiquetaMundo(ctx, x + tileSize * 0.5, py - 2, player.name, { size: 13, maxAncho: 165 }));
       }
     } catch (e) {}
+  }
+}
+
+function drawPlayerCharacter(ctx, palette, x, y, scale, opts) {
+  const cachedScale = Math.max(1, Math.round(scale));
+  ctx.save();
+  try {
+    ctx.translate(x, y);
+    ctx.scale(scale / cachedScale, scale / cachedScale);
+    drawCharacterPixels(ctx, palette, 0, 0, cachedScale, opts);
+  } finally {
+    ctx.restore();
   }
 }
 
@@ -17251,7 +17265,7 @@ function render() {
           camY += zoomAnchor.sy - pa.y;
           clampCamera();
         }
-        if (Math.abs(zoom - targetZoom) < 0.0008) zoomAnchor = null;
+        if (!zoomAnimating && !fitTransition) zoomAnchor = null;
       } catch (e) { zoomAnchor = null; }
     }
   }
@@ -17315,17 +17329,6 @@ function render() {
     // Escala del búfer: todo el fotograma se dibuja en píxeles CSS.
     aplicarEscalaRender(ctx);
     ctx.clearRect(0, 0, W, H);
-
-    let _shakeOffX = 0, _shakeOffY = 0;
-    try {
-      if (player._shakeUntil && now < player._shakeUntil) {
-        const mag = (player._shakeMag || 4) * Math.max(0, (player._shakeUntil - now) / 250);
-        _shakeOffX = (Math.random() - 0.5) * mag * 2;
-        _shakeOffY = (Math.random() - 0.5) * mag * 2;
-        camX += _shakeOffX;
-        camY += _shakeOffY;
-      }
-    } catch (e) {}
 
     // Debug overlay (opt-in)
     if (window.DEBUG_HUD && !cinematicActive) {
@@ -17575,6 +17578,38 @@ function render() {
       }
     }
   } catch (e) {}
+  // La cámara se resuelve después del movimiento y antes de proyectar el mundo.
+  if (followPlayer && !isPanning && !window.currentInterior) {
+    targetCam = cameraTargetForPlayer();
+  }
+  if (Math.abs(camVX) > 0.01 || Math.abs(camVY) > 0.01) {
+    camX += camVX;
+    camY += camVY;
+    camVX *= 0.93; camVY *= 0.93;
+    if (!followPlayer) clampCamera();
+  }
+  if (targetCam && !window.currentInterior) {
+    const k = (followPlayer && zoomAnimating) ? 1 : 0.12;
+    camX = lerp(camX, targetCam.x, k);
+    camY = lerp(camY, targetCam.y, k);
+    if (!followPlayer) clampCamera();
+    if (Math.hypot(camX - targetCam.x, camY - targetCam.y) < 0.5) targetCam = null;
+  }
+  if (window.currentInterior) {
+    const interior = window.currentInterior;
+    const cols = interior.width || (interior.tiles && interior.tiles[0] ? interior.tiles[0].length : 8);
+    const rows = interior.height || (interior.tiles ? interior.tiles.length : 6);
+    camX = Math.round((W - cols * getTileSize()) / 2);
+    camY = Math.round((H - rows * getTileSize()) / 2);
+  }
+  let _shakeOffX = 0, _shakeOffY = 0;
+  if (player._shakeUntil && now < player._shakeUntil) {
+    const mag = (player._shakeMag || 4) * Math.max(0, (player._shakeUntil - now) / 250);
+    _shakeOffX = (Math.random() - 0.5) * mag * 2;
+    _shakeOffY = (Math.random() - 0.5) * mag * 2;
+    camX += _shakeOffX;
+    camY += _shakeOffY;
+  }
   // Niebla de guerra: marcar lo explorado alrededor del jugador
   try { if (window._fogEnabled && (!_fogTickAt || now - _fogTickAt > 500)) { _fogTickAt = now; markExploredNow(10); } } catch (e) {}
 
@@ -17974,8 +18009,6 @@ function render() {
       // la MISMA tubería que el exterior: celdas de getTileSize() y worldToScreen,
       // que es lo que usan el jugador, los NPCs y las entidades.
       const ts = getTileSize();
-      camX = Math.round((W - iCols * ts) / 2);
-      camY = Math.round((H - iRows * ts) / 2);
       const tileToScreen = (col, row) => ({ x: Math.round(camX + col * ts), y: Math.round(camY + row * ts), w: ts, h: ts });
 
       const wp = interior.wallPalette || {
@@ -20389,51 +20422,6 @@ function render() {
     }
   } catch (e) {}
 
-  // decay camera inertia
-  // follow player: update targetCam each frame when enabled
-  if (followPlayer && !isPanning) {
-    const tileSize = getTileSize();
-    if (viewMode === 'iso') {
-      const p = projectIso(player.x, player.y);
-      targetCam = { x: anchoVista()/2 - p.x, y: altoVista()/2 - p.y };
-    } else {
-      targetCam = { x: anchoVista()/2 - player.x * tileSize, y: altoVista()/2 - player.y * tileSize };
-    }
-  }
-
-  if (Math.abs(camVX) > 0.01 || Math.abs(camVY) > 0.01) {
-    camX += camVX;
-    camY += camVY;
-    camVX *= 0.93; camVY *= 0.93;
-    clampCamera();
-  }
-  // smooth center target
-  if (targetCam) {
-    // Con la cámara FIJADA al personaje (T) y el zoom interpolándose, la cámara se
-    // clava en el objetivo: con el lerp del 12 % se quedaba atrás y el personaje se
-    // deslizaba de lado mientras se hacía zoom. El viaje de la T usa un paso rápido
-    // pero sin teletransporte.
-    const _viajando = performance.now() < _viajeJugadorHasta;
-    const k = _viajando ? 0.22 : ((followPlayer && zoomAnimating) ? 1 : 0.12);
-    camX = lerp(camX, targetCam.x, k);
-    camY = lerp(camY, targetCam.y, k);
-    // Con la cámara FIJADA al personaje no se recorta contra el borde del mapa: si
-    // el personaje está cerca del límite, el recorte lo dejaba descentrado y al
-    // hacer zoom parecía que se iba de lado. En cámara libre se recorta igual que
-    // siempre.
-    if (!followPlayer) clampCamera();
-    if (Math.hypot(camX-targetCam.x, camY-targetCam.y) < 0.5) targetCam = null;
-  }
-
-  // overlay difuminado desactivado por rendimiento
-
-  try {
-    camX -= _shakeOffX;
-    camY -= _shakeOffY;
-    _shakeOffX = 0;
-    _shakeOffY = 0;
-  } catch (e) {}
-
   // Si nada de lo que va delante del jugador se ha dibujado todavía, aquí es su
   // turno (encima de todo lo que ya estaba detrás).
   if (!_playerDrawnEnCola) {
@@ -21202,6 +21190,8 @@ function render() {
   try { drawFogOfWar(now); } catch (e) {}
   // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
   try { drawFocusPing(); } catch (e) {}
+  camX -= _shakeOffX;
+  camY -= _shakeOffY;
   // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
   // un lienzo aparte y se compone con opacidad, de modo que se funde igual que
   // los paneles DOM. La opacidad es la menor de dos fundidos: el foco de entidad
@@ -31483,19 +31473,25 @@ const btnCenterPlayer = document.getElementById('btn-center-player');
 // Atajo: T (y L, por compatibilidad con la versión anterior). También el botón
 // "Ir a jugador" alterna el seguimiento.
 let _updateFollowButtonUI = null;
+function cameraTargetForPlayer() {
+  if (viewMode === 'iso') {
+    const p = projectIso(player.x, player.y);
+    return { x: anchoVista() / 2 - p.x, y: altoVista() / 2 - (p.y + getIsoTileSize().h) };
+  }
+  const tileSize = getTileSize();
+  return {
+    x: anchoVista() / 2 - (player.x + 0.5) * tileSize,
+    y: altoVista() / 2 - (player.y + 1) * tileSize
+  };
+}
+
 function setCameraFollow(on, opts = {}) {
   followPlayer = !!on;
   try { if (_updateFollowButtonUI) _updateFollowButtonUI(); } catch (e) {}
   if (followPlayer) {
     // fijar el objetivo suave de inmediato para que no haya salto
     try {
-      const tileSize = getTileSize();
-      if (viewMode === 'iso') {
-        const p = projectIso(player.x, player.y);
-        targetCam = { x: anchoVista() / 2 - p.x, y: altoVista() / 2 - p.y };
-      } else {
-        targetCam = { x: anchoVista() / 2 - player.x * tileSize, y: altoVista() / 2 - player.y * tileSize };
-      }
+      targetCam = cameraTargetForPlayer();
     } catch (e) {}
   } else {
     targetCam = null;
@@ -31505,20 +31501,22 @@ function setCameraFollow(on, opts = {}) {
   }
   return followPlayer;
 }
-// ── T: viaje al jugador con zoom ───────────────────────────────────────────
-// Antes la `T` sólo cambiaba el modo de cámara y, si estabas lejos, tenías que
-// buscarte. Ahora, al encender el seguimiento, la cámara viaja hasta el jugador
-// y acerca el zoom: de un vistazo vuelves a verte (sin alejar si ya estabas más
-// cerca de lo que pide el viaje).
+// ── T: centrar en el jugador y acercar el zoom ────────────────────────────
 const ZOOM_IR_A_JUGADOR = 1.5;
 function irAlJugadorConZoom() {
   try {
     if (_focoEntidad) { try { cerrarFocoEntidad(); } catch (e) {} }
     zoomAnchor = null;
+    fitTransition = null;
     setCameraFollow(true, { silent: true });
+    // Centrar YA en el personaje y animar SÓLO el zoom: si la cámara "viaja", el
+    // mundo se desplaza de lado mientras se acerca y parece que el zoom se va
+    // hacia un sitio. Con la cámara ya centrada, el personaje se queda quieto en
+    // el centro y lo único que cambia es la escala.
+    if (targetCam) { camX = targetCam.x; camY = targetCam.y; }
+    camVX = 0; camVY = 0;
     const destino = Math.max(zoom, targetZoom, ZOOM_IR_A_JUGADOR);
     targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, destino));
-    _viajeJugadorHasta = performance.now() + 1600;
     try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
     markCameraInput();
     try { notify('Cámara: al jugador (T)'); } catch (e) {}
@@ -31527,8 +31525,8 @@ function irAlJugadorConZoom() {
 }
 
 function toggleCameraFollow() {
-  // T (y el botón «Ir a jugador»): al ENCENDER el seguimiento la cámara viaja al
-  // jugador con zoom; al apagarlo vuelve la cámara libre de siempre.
+  // T (y el botón «Ir a jugador»): al encender se centra y acerca el zoom;
+  // al apagar vuelve la cámara libre.
   if (!followPlayer) return irAlJugadorConZoom();
   setCameraFollow(false);
   return followPlayer;
