@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, globalShortcut, protocol, net } = require('electron')
+const { app, BrowserWindow, Menu, globalShortcut, protocol, net, ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 
@@ -44,6 +44,21 @@ function resolveProjectRoot() {
   return _projectRoot;
 }
 
+ipcMain.handle('mesobuilder-save-sprite-adjustments', async (_event, jsonText) => {
+  try {
+    if (typeof jsonText !== 'string') throw new Error('El contenido no es texto JSON.');
+    const payload = JSON.parse(jsonText);
+    const root = resolveProjectRoot();
+    const dataDir = path.join(root, 'data');
+    const target = path.join(dataDir, 'sprite-adjustments.json');
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
+    return { ok: true, path: target };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+
 function registerLocalProtocol() {
   try {
     protocol.handle('meso-local', async (request) => {
@@ -79,6 +94,11 @@ function registerLocalProtocol() {
         const cabeceras = new Headers(res.headers);
         cabeceras.set('Access-Control-Allow-Origin', '*');
         cabeceras.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        const ext = path.extname(filePath).toLowerCase();
+        cabeceras.set('Cache-Control',
+          ext === '.js' || ext === '.mjs' || ext === '.json' || ext === '.html'
+            ? 'no-cache'
+            : 'public, max-age=86400');
         return new Response(res.body, { status: res.status, statusText: res.statusText, headers: cabeceras });
       } catch (e) {
         console.warn('[meso-local] error:', e.message);

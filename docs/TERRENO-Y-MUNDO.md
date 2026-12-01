@@ -215,11 +215,17 @@ poder descartar esta sospecha con datos en vez de a ojo.
 
 ### Suelo con ARTE (baldosas del editor de entidades)
 
-El relleno plano procedural se puede sustituir por baldosas recortadas de la hoja
-(`suelo_arena`, `suelo_tierra`, `suelo_arcilla`, `suelo_agua`): ver
-`docs/EDITOR-DE-ENTIDADES.md` § «El SUELO también». Se pintan en la misma caché, así
-que **no** cuestan nada por fotograma (`perf.info().suelo` dice qué baldosa usa cada
-bioma).
+Los biomas terrestres usan rellenos y detalles procedurales. Sólo el agua puede
+sustituirse explícitamente por la baldosa recortada `suelo_agua`; ver
+`docs/EDITOR-DE-ENTIDADES.md` § «Baldosa de agua». Se pinta en la misma caché, así que
+**no** cuesta nada por fotograma.
+
+Retirar las antiguas entradas `suelo_arena`, `suelo_tierra` y `suelo_arcilla`
+quita sus recortes heredados, pero no modifica `tileBiome` ni el generador. El
+terreno terrestre sigue usando el color, las transiciones y el detalle del bioma
+actual (`getBiomeFillColor`, `drawTransition`, `drawDetailTile`). Si el suelo
+parece uniforme, conviene comprobar primero el reparto de `tileBiome` y la caché;
+no se debe volver a asociar esos tres sprites antiguos.
 
 ## 7. Trampas aprendidas
 

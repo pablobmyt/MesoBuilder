@@ -36,6 +36,14 @@ const STORAGE_KEY = 'meso.debug.overrides.v1';
 
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 function num(v, fallback = 0) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
+function normalizeHitbox(v) {
+  if (!v || typeof v !== 'object') return null;
+  const x = num(v.x, 0);
+  const y = num(v.y, 0);
+  const w = clamp(num(v.w, 1), 0.1, 2);
+  const h = clamp(num(v.h, 1), 0.1, 2);
+  return { x: clamp(x, -1, 1), y: clamp(y, -1, 1), w, h };
+}
 
 export function createDebugTools(deps) {
   // ── Estado interno ────────────────────────────────────────────────────────
@@ -58,7 +66,8 @@ export function createDebugTools(deps) {
     structRadius: 14,
     structId: '',
     undo: [],
-    pausedBackup: null
+    pausedBackup: null,
+    resize: null
   };
 
   // Ajustes por clave de sprite (afectan a TODAS las instancias)
@@ -78,6 +87,7 @@ export function createDebugTools(deps) {
     select: (info) => { setSelection(info); },
     clearSelection: () => setSelection(null),
     exportJSON,
+    saveToSystem,
     importJSON,
     resetAll,
     snapshot: () => ({ sprites: { ...spriteAdjust }, buildings: { ...buildingAdjust } }),
@@ -91,6 +101,7 @@ export function createDebugTools(deps) {
     setVisual,
     undo,
     refreshPanel,
+    draw,
     listSprites: () => getSpriteKeys(),
     // ── Revisión del mundo sin depender del render ──────────────────────────
     // Permiten volcar el mapa a texto/JSON para revisar colocaciones a vista
@@ -313,7 +324,27 @@ export function createDebugTools(deps) {
     try { window._mesoDebugActive = !!state.enabled; } catch (e) {}
     try { window._mesoDbgSprite = Object.keys(spriteAdjust).length ? spriteAdjust : null; } catch (e) {}
     try { window._mesoDbgBuilding = Object.keys(buildingAdjust).length ? buildingAdjust : null; } catch (e) {}
+    try { window._mesoDbgHitbox = Object.keys(buildingAdjust).length ? buildingAdjust : null; } catch (e) {}
     try { window._mesoDbgPrecise = !!(state.enabled ? state.precise : window._mesoDbgPrecise); } catch (e) {}
+  }
+
+  function collectEntityAdjustments() {
+    const out = {};
+    for (const c of activeCollections()) {
+      for (const ref of c.list) {
+        if (!ref || typeof ref !== 'object' || !ref._dbg || ref.id == null) continue;
+        const dbg = ref._dbg;
+        out[String(ref.id)] = {
+          scale: num(dbg.scale, 1),
+          offsetX: num(dbg.offsetX, 0),
+          offsetY: num(dbg.offsetY, 0),
+          alpha: num(dbg.alpha, 1),
+          ...(dbg.hitbox ? { hitbox: dbg.hitbox } : {}),
+          ...(dbg.sprite ? { sprite: dbg.sprite } : {})
+        };
+      }
+    }
+    return out;
   }
 
   // ── Persistencia ──────────────────────────────────────────────────────────
@@ -337,20 +368,23 @@ export function createDebugTools(deps) {
   // Carga data/sprite-adjustments.json (lo aplica el motor siempre, incluso sin F9)
   async function loadFromFile() {
     try {
-      // En Electron el preload es la fuente autoritativa: si no lo trae, el archivo
-      // no existe y no tiene sentido intentar un fetch (evita un 404 inútil).
       if (window.__mesoPreload && window.__mesoPreload.isElectron) {
+        try {
+          const res = await fetch('meso-local://data/sprite-adjustments.json?v=' + Date.now());
+          if (res && res.ok) {
+            applyOverridePayload(await res.json(), { silent: true, replace: true });
+            try { console.log('[MESO_DEBUG] ajustes de sprites cargados desde ' + ADJUST_FILE); } catch (e) {}
+            return;
+          }
+        } catch (e) {}
         const pre = window.__mesoPreload.spriteAdjustments;
-        if (pre) {
-          applyOverridePayload(pre, { silent: true });
-          try { console.log('[MESO_DEBUG] ajustes de sprites cargados desde ' + ADJUST_FILE); } catch (e) {}
-        }
+        if (pre) applyOverridePayload(pre, { silent: true, replace: true });
         return;
       }
       const res = await fetch(ADJUST_FILE + '?v=' + Date.now());
       if (res && res.ok) {
         const json = await res.json();
-        applyOverridePayload(json, { silent: true });
+          applyOverridePayload(json, { silent: true, replace: true });
         try { console.log('[MESO_DEBUG] ajustes de sprites cargados desde ' + ADJUST_FILE); } catch (e) {}
       }
     } catch (e) { /* no existe el archivo: normal */ }
@@ -362,14 +396,19 @@ export function createDebugTools(deps) {
       if (!src) return false;
       const sprites = src.sprites || src.spriteAdjust || null;
       const buildings = src.buildings || src.buildingAdjust || null;
+      if (opts.replace) {
+        for (const k of Object.keys(spriteAdjust)) delete spriteAdjust[k];
+        for (const k of Object.keys(buildingAdjust)) delete buildingAdjust[k];
+      }
       if (sprites) {
         for (const k of Object.keys(sprites)) {
           const v = sprites[k] || {};
           spriteAdjust[k] = {
-            scale: clamp(num(v.scale, 1), 0.1, 4),
+            scale: Math.max(0.1, num(v.scale, 1)),
             offsetX: clamp(num(v.offsetX, 0), -2, 2),
             offsetY: clamp(num(v.offsetY, 0), -2, 2),
-            alpha: clamp(num(v.alpha, 1), 0.05, 1)
+            alpha: clamp(num(v.alpha, 1), 0.05, 1),
+            hitbox: normalizeHitbox(v.hitbox)
           };
         }
       }
@@ -377,10 +416,29 @@ export function createDebugTools(deps) {
         for (const k of Object.keys(buildings)) {
           const v = buildings[k] || {};
           buildingAdjust[k] = {
-            scale: clamp(num(v.scale, 1), 0.1, 4),
+            scale: Math.max(0.1, num(v.scale, 1)),
             offsetX: clamp(num(v.offsetX, 0), -2, 2),
-            offsetY: clamp(num(v.offsetY, 0), -2, 2)
+            offsetY: clamp(num(v.offsetY, 0), -2, 2),
+            hitbox: normalizeHitbox(v.hitbox)
           };
+        }
+      }
+      const entityAdjustments = src.entities || null;
+      if (entityAdjustments) {
+        for (const c of activeCollections()) {
+          for (const ref of c.list) {
+            if (!ref || typeof ref !== 'object') continue;
+            const id = ref.id != null ? String(ref.id) : null;
+            if (!id || !entityAdjustments[id]) continue;
+            const v = entityAdjustments[id];
+            ref._dbg = Object.assign(ref._dbg || {}, {
+              scale: Math.max(0.1, num(v.scale, 1)),
+              offsetX: clamp(num(v.offsetX, 0), -2, 2),
+              offsetY: clamp(num(v.offsetY, 0), -2, 2),
+              alpha: clamp(num(v.alpha, 1), 0.05, 1),
+              hitbox: normalizeHitbox(v.hitbox)
+            });
+          }
         }
       }
       syncGlobals();
@@ -395,7 +453,8 @@ export function createDebugTools(deps) {
       generatedBy: 'MesoBuilder debug tools',
       savedAt: new Date().toISOString(),
       sprites: spriteAdjust,
-      buildings: buildingAdjust
+      buildings: buildingAdjust,
+      entities: collectEntityAdjustments()
     }, null, 2);
   }
 
@@ -415,6 +474,10 @@ export function createDebugTools(deps) {
 
   function downloadJSON() {
     try {
+      if (window.__mesoPreload && typeof window.__mesoPreload.saveSpriteAdjustments === 'function') {
+        saveToSystem();
+        return;
+      }
       const blob = new Blob([exportJSON()], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -427,6 +490,24 @@ export function createDebugTools(deps) {
     } catch (e) {
       deps.notify('No se pudo exportar.');
     }
+  }
+
+  function saveToSystem() {
+    if (!(window.__mesoPreload && typeof window.__mesoPreload.saveSpriteAdjustments === 'function')) {
+      downloadJSON();
+      return;
+    }
+    const payload = exportJSON();
+    persist();
+    Promise.resolve(window.__mesoPreload.saveSpriteAdjustments(exportJSON()))
+      .then(result => {
+        if (result && result.ok) {
+          deps.notify('Ajustes guardados en ' + ADJUST_FILE);
+        } else {
+          deps.notify('No se pudo guardar el archivo: ' + (result && result.error ? result.error : 'error desconocido'));
+        }
+      })
+      .catch(e => deps.notify('No se pudo guardar el archivo: ' + (e && e.message ? e.message : e)));
   }
 
   function resetAll(opts = {}) {
@@ -445,6 +526,10 @@ export function createDebugTools(deps) {
   // ── Activación / desactivación ────────────────────────────────────────────
   function setEnabled(on) {
     state.enabled = !!on;
+    try {
+      const btn = document.getElementById('btn-debug-mode');
+      if (btn) { btn.classList.toggle('selected', state.enabled); btn.style.outline = state.enabled ? '1px solid #FFD27A' : ''; }
+    } catch (e) {}
     try {
       if (state.enabled) {
         ensureOverlay();
@@ -569,6 +654,102 @@ export function createDebugTools(deps) {
     } catch (e) { return null; }
   }
 
+  function selectedFrame() {
+    const sel = state.selected;
+    if (!sel) return null;
+    if (sel.type === 'building' && sel.building) return buildingFrame(sel.building);
+    if (sel.ref) return entityFrame(sel.ref);
+    return null;
+  }
+
+  function entityHitFrame(ref) {
+    const frame = entityFrame(ref);
+    if (!frame) return null;
+    const key = ref ? spriteKeyOf(ref) : null;
+    const adj = (key && spriteAdjust[key]) ? spriteAdjust[key]
+      : (ref && ref._dbg ? ref._dbg : null);
+    const hb = adj && adj.hitbox ? adj.hitbox : null;
+    if (!hb) return frame;
+    return {
+      x: frame.x + frame.w * hb.x,
+      y: frame.y + frame.h * hb.y,
+      w: frame.w * hb.w,
+      h: frame.h * hb.h,
+      exact: frame.exact
+    };
+  }
+
+  function hitboxForSelection(create = false) {
+    const sel = state.selected;
+    if (!sel) return null;
+    if (sel.type === 'building' && sel.building) {
+      const obj = buildingAdjust[sel.building.type] || (create ? ensureBuildingAdjust(sel.building.type) : null);
+      if (!obj) return null;
+      if (create && !obj.hitbox) obj.hitbox = { x: 0, y: 0, w: 1, h: 1 };
+      return obj.hitbox || null;
+    }
+    if (sel.ref) {
+      const key = spriteKeyOf(sel.ref);
+      const obj = key ? (spriteAdjust[key] || (create ? ensureSpriteAdjust(key) : null)) : ensureEntityDbg(sel.ref);
+      if (!obj) return null;
+      if (create && !obj.hitbox) obj.hitbox = { x: 0, y: 0, w: 1, h: 1 };
+      return obj.hitbox || null;
+    }
+    return null;
+  }
+
+  function hitResizeHandle(canvasX, canvasY) {
+    const frame = selectedFrame();
+    if (!frame) return null;
+    const hb = hitboxForSelection(false);
+    const left = frame.x + frame.w * (hb ? hb.x : 0);
+    const top = frame.y + frame.h * (hb ? hb.y : 0);
+    const width = frame.w * (hb ? hb.w : 1);
+    const height = frame.h * (hb ? hb.h : 1);
+    const right = left + width;
+    const bottom = top + height;
+    const handles = {
+      nw: { x: left, y: top }, ne: { x: right, y: top },
+      sw: { x: left, y: bottom }, se: { x: right, y: bottom }
+    };
+    let found = null, nearest = 12;
+    Object.keys(handles).forEach(name => {
+      const h = handles[name];
+      const d = Math.hypot(canvasX - h.x, canvasY - h.y);
+      if (d < nearest) { nearest = d; found = name; }
+    });
+    return found;
+  }
+
+  function resizeFromHandle(handle, canvasX, canvasY, frame) {
+    if (!frame) return;
+    const hb = hitboxForSelection(true);
+    if (!hb) return;
+    const left = frame.x + frame.w * hb.x;
+    const top = frame.y + frame.h * hb.y;
+    const right = left + frame.w * hb.w;
+    const bottom = top + frame.h * hb.h;
+    let nl = left, nt = top, nr = right, nb = bottom;
+    if (handle.indexOf('w') >= 0) nl = canvasX;
+    if (handle.indexOf('e') >= 0) nr = canvasX;
+    if (handle.indexOf('n') >= 0) nt = canvasY;
+    if (handle.indexOf('s') >= 0) nb = canvasY;
+    const minW = Math.max(4, frame.w * 0.05);
+    const minH = Math.max(4, frame.h * 0.05);
+    if (nr - nl < minW) {
+      if (handle.indexOf('w') >= 0) nl = nr - minW; else nr = nl + minW;
+    }
+    if (nb - nt < minH) {
+      if (handle.indexOf('n') >= 0) nt = nb - minH; else nb = nt + minH;
+    }
+    hb.x = (nl - frame.x) / frame.w;
+    hb.y = (nt - frame.y) / frame.h;
+    hb.w = (nr - nl) / frame.w;
+    hb.h = (nb - nt) / frame.h;
+    syncGlobals();
+    try { deps.render(); } catch (e) {}
+  }
+
   // ── Picking ───────────────────────────────────────────────────────────────
   function pickAt(canvasX, canvasY, opts = {}) {
     try {
@@ -597,10 +778,17 @@ export function createDebugTools(deps) {
       // entidades / animales / tumbas / enemigos
       const collections = activeCollections();
       for (const c of collections) {
-        for (let i = c.list.length - 1; i >= 0; i--) {
-          const ref = c.list[i];
+        let candidatesList = c.list;
+        if (c.name === 'entities' && window.SceneManager && typeof window.SceneManager.queryNearby === 'function') {
+          try {
+            const nearby = window.SceneManager.queryNearby(world.x, world.y, 3);
+            if (Array.isArray(nearby)) candidatesList = nearby;
+          } catch (e) {}
+        }
+        for (let i = candidatesList.length - 1; i >= 0; i--) {
+          const ref = candidatesList[i];
           if (!ref || typeof ref !== 'object') continue;
-          const fr = entityFrame(ref);
+          const fr = entityHitFrame(ref);
           const a = entityAnchor(ref);
           const near = Math.hypot((a.x + 0.5) - world.x, (a.y + 0.6) - world.y);
           const radius = Math.max(0.45, 0.5 * Math.max(0.6, num(ref.size, 1)));
@@ -766,16 +954,18 @@ export function createDebugTools(deps) {
   function adjustVisual(field, delta) {
     const t = currentAdjustTarget(true);
     if (!t || !t.obj) return;
-    const clampMap = { scale: [0.1, 4], offsetX: [-2, 2], offsetY: [-2, 2], alpha: [0.05, 1] };
+    const clampMap = { offsetX: [-2, 2], offsetY: [-2, 2], alpha: [0.05, 1] };
     const [lo, hi] = clampMap[field] || [-4, 4];
     const base = num(t.obj[field], field === 'scale' || field === 'alpha' ? 1 : 0);
-    t.obj[field] = clamp(base + delta, lo, hi);
+    t.obj[field] = field === 'scale'
+      ? Math.max(0.1, base + delta)
+      : clamp(base + delta, lo, hi);
     // SIEMPRE: al primer ajuste la tabla local estaba vacía y `syncGlobals()` sólo
     // se llamaba para los sprites de entidad, así que `window._mesoDbgBuilding`
     // seguía siendo null y `drawBuilding` no veía nunca el ajuste de un edificio.
     syncGlobals();
     persist();
-    refreshPanel();
+    try { if (dom && dom.panel) { /* no reconstruir controles durante input */ } } catch (e) {}
     try { deps.render(); } catch (e) {}
     deps.notify(`${field} = ${t.obj[field].toFixed(2)}`);
   }
@@ -783,10 +973,12 @@ export function createDebugTools(deps) {
   function setVisual(field, value) {
     const t = currentAdjustTarget(true);
     if (!t || !t.obj) return;
-    t.obj[field] = num(value, t.obj[field]);
+    t.obj[field] = field === 'scale'
+      ? Math.max(0.1, num(value, num(t.obj[field], 1)))
+      : num(value, t.obj[field]);
     syncGlobals();
     persist();
-    refreshPanel();
+    refreshPanelLive();
     try { deps.render(); } catch (e) {}
   }
 
@@ -875,6 +1067,15 @@ export function createDebugTools(deps) {
     const p = pointOnCanvas(ev);
     if (!p) return;
     try {
+      if (ev.button === 0 && state.selected) {
+        const handle = hitResizeHandle(p.x, p.y);
+        if (handle) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          state.resize = { handle, startCanvas: { x: p.x, y: p.y }, frame: selectedFrame() };
+          return;
+        }
+      }
       // Botón derecho: deselecciona. Si no hay selección, dejamos pasar el evento
       // para que el motor siga usando el botón derecho para el zoom.
       if (ev.button === 2) {
@@ -910,6 +1111,13 @@ export function createDebugTools(deps) {
     try {
       const world = deps.screenToWorldFloat(p.x, p.y);
       state.cursor = { canvas: p, world, col: Math.floor(world.x), row: Math.floor(world.y) };
+      if (state.resize) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        resizeFromHandle(state.resize.handle, p.x, p.y, state.resize.frame);
+        refreshPanelLive();
+        return;
+      }
       if (state.drag) {
         ev.stopPropagation();
         const d = state.drag;
@@ -939,6 +1147,15 @@ export function createDebugTools(deps) {
   function onPointerUp(ev) {
     if (!state.enabled) return;
     if (insidePanel(ev)) return;
+    if (state.resize) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      state.resize = null;
+      persist();
+      refreshPanel();
+      deps.notify('Hitbox ajustada.');
+      return;
+    }
     if (state.drag) {
       ev.stopPropagation();
       const d = state.drag;
@@ -1117,8 +1334,8 @@ export function createDebugTools(deps) {
     return `
       <div class="mdp-hint">Ámbito: ${scopeLabel}</div>
       <div class="mdp-row"><span>Escala</span>
-        <input type="range" data-field="scale" min="0.2" max="3" step="0.01" value="${num(o.scale, 1)}">
-        <input type="number" data-field="scale" min="0.1" max="4" step="0.01" value="${num(o.scale, 1)}" style="width:56px">
+        <input type="range" data-field="scale" min="0.1" max="${Math.max(20, num(o.scale, 1))}" step="0.01" value="${num(o.scale, 1)}">
+        <input type="number" data-field="scale" min="0.1" step="0.01" value="${num(o.scale, 1)}" style="width:56px">
       </div>
       <div class="mdp-row"><span>Offset X</span>
         <input type="range" data-field="offsetX" min="-0.5" max="0.5" step="0.005" value="${num(o.offsetX, 0)}">
@@ -1135,6 +1352,10 @@ export function createDebugTools(deps) {
       <div class="mdp-row">
         <button class="mdp-btn" data-act2="resetVisual">Reset ajuste</button>
         <button class="mdp-btn" data-act2="applyToAll">Aplicar a todas las copias</button>
+      </div>
+      <div class="mdp-row">
+        <button class="mdp-btn" data-act2="resetHitbox">Reset hitbox</button>
+        <span class="mdp-hint">Arrastra las esquinas del cuadro naranja.</span>
       </div>
     `;
   }
@@ -1262,6 +1483,7 @@ export function createDebugTools(deps) {
           <button class="mdp-btn warn" data-act2="removeAdjust" data-key="${k}" data-kind="building">×</button></span></div>`).join('')}</div>` : ''}
       <h4>Herramientas</h4>
       <div class="mdp-row">
+        <button class="mdp-btn" data-act2="saveSystem" style="border-color:#76c97a;color:#dfffdc">Guardar ajustes</button>
         <button class="mdp-btn" data-act2="export">Exportar JSON</button>
         <button class="mdp-btn" data-act2="import">Importar JSON</button>
         <button class="mdp-btn warn" data-act2="resetAll">Reset todo</button>
@@ -1499,7 +1721,14 @@ export function createDebugTools(deps) {
           const f = el.getAttribute('data-field');
           const val = el.value;
           // sincroniza slider ↔ número
-          dom.body.querySelectorAll(`[data-field="${f}"]`).forEach(sib => { if (sib !== el) sib.value = val; });
+          dom.body.querySelectorAll(`[data-field="${f}"]`).forEach(sib => {
+            if (sib === el) return;
+            if (f === 'scale' && sib.type === 'range') {
+              const scaleVal = Math.max(0.1, num(val, 1));
+              sib.max = String(Math.max(20, scaleVal));
+            }
+            sib.value = val;
+          });
           setVisual(f, val);
         });
       });
@@ -1538,6 +1767,20 @@ export function createDebugTools(deps) {
               syncGlobals();
               persist(); refreshPanel(); try { deps.render(); } catch (e) {}
             }
+          } else if (act === 'resetHitbox') {
+            const hb = hitboxForSelection(true);
+            if (hb) {
+              const sel = state.selected;
+              if (sel && sel.type === 'building' && sel.building) delete buildingAdjust[sel.building.type].hitbox;
+              else if (sel && sel.ref) {
+                const key = spriteKeyOf(sel.ref);
+                if (key && spriteAdjust[key]) delete spriteAdjust[key].hitbox;
+                else if (sel.ref._dbg) delete sel.ref._dbg.hitbox;
+              }
+              syncGlobals();
+              persist(); refreshPanel(); try { deps.render(); } catch (e) {}
+              deps.notify('Hitbox restablecida.');
+            }
           } else if (act === 'applyToAll') {
             const sel = state.selected;
             const ref = sel && sel.ref;
@@ -1567,6 +1810,8 @@ export function createDebugTools(deps) {
             syncGlobals(); persist(); refreshPanel(); try { deps.render(); } catch (e) {}
           } else if (act === 'export') {
             downloadJSON();
+          } else if (act === 'saveSystem') {
+            saveToSystem();
           } else if (act === 'import') {
             const fi = document.getElementById('mdp-import-file');
             if (fi) {
@@ -1630,6 +1875,7 @@ export function createDebugTools(deps) {
   function draw() {
     try {
       if (!state.enabled || !dom.ctx) return;
+      if (!state.showGrid && !state.showBoxes && !state.selected) return;
       try { refreshCursorReadout(); } catch (e) {}
       if (!syncOverlaySize()) return;
       const ctx = dom.ctx;
@@ -1650,7 +1896,7 @@ export function createDebugTools(deps) {
       // rejilla alrededor del cursor
       const c = state.cursor;
       if (state.showGrid && c && Number.isFinite(c.col)) {
-        const R = 6;
+        const R = state.precise ? 4 : 3;
         ctx.lineWidth = 1;
         for (let row = c.row - R; row <= c.row + R; row++) {
           for (let col = c.col - R; col <= c.col + R; col++) {
@@ -1738,13 +1984,18 @@ export function createDebugTools(deps) {
       ctx.save();
       ctx.lineWidth = isSelected ? 2 : 1;
       ctx.strokeStyle = color;
-      ctx.strokeRect(Math.round(f.x) + 0.5, Math.round(f.y) + 0.5, Math.round(f.w), Math.round(f.h));
+      const hb = hitboxForSelection(false);
+      const hx = f.x + f.w * (hb ? hb.x : 0);
+      const hy = f.y + f.h * (hb ? hb.y : 0);
+      const hw = f.w * (hb ? hb.w : 1);
+      const hh = f.h * (hb ? hb.h : 1);
+      ctx.strokeRect(Math.round(hx) + 0.5, Math.round(hy) + 0.5, Math.round(hw), Math.round(hh));
       if (isSelected) {
         // esquinas
         const s = 5;
         ctx.fillStyle = color;
-        [[f.x, f.y], [f.x + f.w, f.y], [f.x, f.y + f.h], [f.x + f.w, f.y + f.h]].forEach(([hx, hy]) => {
-          ctx.fillRect(Math.round(hx) - s / 2, Math.round(hy) - s / 2, s, s);
+        [[hx, hy], [hx + hw, hy], [hx, hy + hh], [hx + hw, hy + hh]].forEach(([vx, vy]) => {
+          ctx.fillRect(Math.round(vx) - s / 2, Math.round(vy) - s / 2, s, s);
         });
         // radio real de selección del motor (0.42 * size)
         try {
@@ -1776,30 +2027,10 @@ export function createDebugTools(deps) {
   }
 
   // ── Bucle del overlay ─────────────────────────────────────────────────────
-  let _rafStarted = false;
   let _lastPauseCheck = 0;
   function startLoop() {
-    if (_rafStarted) return;
-    _rafStarted = true;
-    const tick = () => {
-      try {
-        if (state.enabled) {
-          draw();
-          // El motor puede reanudar el tiempo por su cuenta (widgets, eventos,
-          // apertura de menús...). Mientras el debug pida pausa, la reafirmamos.
-          const now = Date.now();
-          if (state.pauseWorld && now - _lastPauseCheck > 400) {
-            _lastPauseCheck = now;
-            if (num(window._timeScale, 1) !== 0) {
-              window._timeScale = 0;
-              try { if (window._refreshTimeWidget) window._refreshTimeWidget(); } catch (e) {}
-            }
-          }
-        }
-      } catch (e) {}
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
+    // El overlay se dibuja desde el fotograma principal del motor. Un rAF propio
+    // duplicaba el trabajo y podía abrir bucles extra al activar/desactivar F9.
   }
 
   // ── init ──────────────────────────────────────────────────────────────────
@@ -1858,10 +2089,6 @@ export function createDebugTools(deps) {
       btn.innerHTML = `${iconoUI('llave', { size: 13 })}<span>Debug (F9)</span>`;
       btn.addEventListener('click', () => setEnabled(!state.enabled));
       target.appendChild(btn);
-      // indicador de estado en el botón
-      setInterval(() => {
-        try { btn.classList.toggle('selected', state.enabled); btn.style.outline = state.enabled ? '1px solid #FFD27A' : ''; } catch (e) {}
-      }, 500);
     } catch (e) {}
   }
 

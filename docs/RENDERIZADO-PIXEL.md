@@ -578,7 +578,8 @@ const graves = [];     // tumbas (entidades especiales)
 `tickEntities(now)` se llama cada frame y maneja:
 - Movimiento de NPCs (patrullaje, persecución)
 - Movimiento de animales (aleatorio)
-- Diálogos automáticos de NPCs
+- Sin diálogo automático por tick: las frases ambientales se disparan al pasar
+  cerca de un NPC y tienen enfriamiento por personaje y global.
 - Envejecimiento y muerte de entidades
 
 ---

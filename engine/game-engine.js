@@ -1081,6 +1081,9 @@ let mapCacheIso = null;      // terrain cache for isometric view   (zoom=1 base)
 let mapCacheDirty = true;
 let _terrainOverviewCanvas = null;
 let _terrainOverviewDirty = true;
+// Banda nueva durante expansión incremental. La caché antigua se conserva
+// desplazada y sólo esta región se dibuja con el detalle real.
+let _terrainGrowthUntil = 0;
 // Ampliación de cachés pendiente (se hace en el hueco siguiente al crecimiento:
 // reasignar un lienzo de decenas de millones de píxeles y copiar el viejo es lo
 // más caro de expandir el mundo, y no hace falta en el mismo fotograma).
@@ -1299,10 +1302,8 @@ function isWaterPaintCell(c, r) {
 }
 
 // ── SUELO CON ARTE (recortes de la hoja del editor de entidades) ────────────
-// El terreno se pintaba con colores planos + una capa de detalle procedural: las
-// «texturas antiguas del suelo». Si en el editor de entidades se han recortado
-// VISTAS para los suelos, la caché de terreno usa esa baldosa en lugar del
-// relleno clásico:
+// El terreno usa rellenos y detalles procedurales. Sólo el agua conserva una
+// baldosa opcional del editor, que sustituye su relleno cuando se activa:
 //   · ortogonal → la baldosa tal cual, en el cuadro de la celda,
 //   · isométrico → la misma baldosa deformada al rombo de la celda y enmascarada,
 // con CUATRO VOLTEOS fijos por celda (elegidos con el ruido de la posición) para
@@ -1312,17 +1313,6 @@ function isWaterPaintCell(c, r) {
 // otra, la usa igual. Sin arte recortado NO cambia nada: se sigue pintando como
 // antes.
 const SUELO_POR_BIOMA = {
-  alluvial: 'suelo_arena',
-  sand: 'suelo_arena',
-  desert: 'suelo_arena',
-  saline: 'suelo_arena',
-  steppe: 'suelo_tierra',
-  grass: 'suelo_tierra',
-  riparian: 'suelo_tierra',
-  marsh: 'suelo_tierra',
-  forest: 'suelo_tierra',
-  hills: 'suelo_arcilla',
-  canal_road: 'suelo_tierra',
   water: 'suelo_agua',
   deep_water: 'suelo_agua'
 };
@@ -1330,6 +1320,12 @@ const SUELO_POR_BIOMA = {
 let _cacSueloArte = { clave: null, mapa: {} };
 function claveDeSueloPara(bioma) {
   try {
+    // Los recortes de agua sólo se habilitan de forma explícita.
+    if (window._mesoSueloRecortes === true) {
+      // Sólo se habilita manualmente desde la API de arte en caliente.
+    } else {
+      return null;
+    }
     const base = SUELO_POR_BIOMA[bioma];
     if (!base) return null;
     const clave = ((viewMode === 'iso') ? '_iso' : '_sup') + '|' + _versionArteEntidades;
@@ -1584,88 +1580,7 @@ function repaintTerrainRegion(c0, r0, c1, r1) {
   } catch (e) { return false; }
 }
 
-// Repintado por TROZOS de la banda nueva. El repintado detallado (texturas,
-// transiciones, bordillos) cuesta decenas de ms por fila y hacerlo de golpe
-// congelaba el juego; aquí se pinta primero el color plano de cada celda (una
-// pasada barata, para que no quede un agujero) y luego se va añadiendo el detalle
-// unas filas por fotograma.
-let _bandRepaintQueue = [];
-let _bandRepaintRunning = false;
-
-function flatFillTerrainRegion(c0, r0, c1, r1) {
-  const geoIso = isoTerrainCacheGeometry(COLS, ROWS);
-  const fill = (g, iso, minX, minY) => {
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const biome = (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
-        g.fillStyle = getBiomeFillColor(biome);
-        if (iso) {
-          const w1 = TILE, h1 = TILE * ISO_RATIO;
-          const px = Math.floor((c - r) * (w1 / 2) - minX);
-          const py = Math.floor((c + r) * (h1 / 2) - h1 / 2 - minY);
-          g.beginPath();
-          g.moveTo(px, py); g.lineTo(px + w1 / 2, py + h1 / 2);
-          g.lineTo(px, py + h1); g.lineTo(px - w1 / 2, py + h1 / 2);
-          g.closePath(); g.fill();
-        } else {
-          g.fillRect(c * TILE, r * TILE, TILE, TILE);
-        }
-      }
-    }
-  };
-  try {
-    if (mapCacheOrtho && mapCacheOrtho.width === COLS * TILE && mapCacheOrtho.height === ROWS * TILE) {
-      fill(mapCacheOrtho.getContext('2d'), false, 0, 0);
-    }
-    if (mapCacheIso && mapCacheIso._isoOffset && mapCacheIso.width === geoIso.w && mapCacheIso.height === geoIso.h) {
-      fill(mapCacheIso.getContext('2d'), true, geoIso.minX, geoIso.minY);
-    }
-  } catch (e) {}
-}
-
-function queueTerrainBandRepaint(c0, r0, c1, r1) {
-  try {
-    const c0c = Math.max(0, Math.floor(c0) - 1), c1c = Math.min(COLS - 1, Math.ceil(c1) + 1);
-    const r0c = Math.max(0, Math.floor(r0) - 1), r1c = Math.min(ROWS - 1, Math.ceil(r1) + 1);
-    if (c1c < c0c || r1c < r0c) return false;
-    flatFillTerrainRegion(c0c, r0c, c1c, r1c);
-    _bandRepaintQueue.push({ c0: c0c, r0: r0c, c1: c1c, r1: r1c, r: r0c });
-    if (!_bandRepaintRunning) {
-      _bandRepaintRunning = true;
-      setTimeout(runBandRepaintChunk, 0);
-    }
-    return true;
-  } catch (e) { return false; }
-}
-
-function runBandRepaintChunk() {
-  const ROWS_PER_TICK = 3;
-  try {
-    let guard = 0;
-    while (guard++ < ROWS_PER_TICK && _bandRepaintQueue.length) {
-      const job = _bandRepaintQueue[0];
-      const r = job.r;
-      if (r > job.r1) { _bandRepaintQueue.shift(); continue; }
-      const geoIso = isoTerrainCacheGeometry(COLS, ROWS);
-      if (mapCacheOrtho && mapCacheOrtho.width === COLS * TILE && mapCacheOrtho.height === ROWS * TILE) {
-        const g = mapCacheOrtho.getContext('2d');
-        for (let c = job.c0; c <= job.c1; c++) paintTerrainCellInCache(g, c, r, { iso: false });
-      }
-      if (mapCacheIso && mapCacheIso._isoOffset && mapCacheIso.width === geoIso.w && mapCacheIso.height === geoIso.h) {
-        const g = mapCacheIso.getContext('2d');
-        for (let c = job.c0; c <= job.c1; c++) paintTerrainCellInCache(g, c, r, { iso: true, minX: geoIso.minX, minY: geoIso.minY });
-      }
-      job.r = r + 1;
-      if (job.r > job.r1) _bandRepaintQueue.shift();
-    }
-  } catch (e) { console.warn('repintado de banda', e); }
-  if (_bandRepaintQueue.length) {
-    setTimeout(runBandRepaintChunk, 0);
-  } else {
-    _bandRepaintRunning = false;
-    mapCacheDirty = false;
-  }
-}
+// Banda nueva: el suelo se dibuja directamente con su bioma y detalle real.
 
 function nearestSheepfold(maxDist = 2.2) {
   try {
@@ -1826,34 +1741,14 @@ function relocateSheepfoldsOutsideWalls() {
 // tiraban y se reconstruían enteras (las dos vistas) → tirón de rendimiento.
 function growTerrainCaches(dc, dr) {
   try {
-    const tileSize = TILE;
-    const oW = COLS * tileSize, oH = ROWS * tileSize;
-    const oldO = mapCacheOrtho;
-    if (oldO && oldO.width > 1) {
-      const next = document.createElement('canvas');
-      next.width = Math.max(1, oW); next.height = Math.max(1, oH);
-      const nc = next.getContext('2d');
-      try { nc.imageSmoothingEnabled = false; } catch (e) {}
-      nc.drawImage(oldO, dc * tileSize, dr * tileSize);
-      mapCacheOrtho = next;
-      mapCacheOrtho._cacheZoom = 1;
-    }
-    const geo = isoTerrainCacheGeometry(COLS, ROWS);
-    const oldI = mapCacheIso;
-    const oldOff = (oldI && oldI._isoOffset) ? oldI._isoOffset : null;
-    if (oldI && oldOff && oldI.width > 1) {
-      const next = document.createElement('canvas');
-      next.width = geo.w; next.height = geo.h;
-      const ic = next.getContext('2d');
-      try { ic.imageSmoothingEnabled = false; } catch (e) {}
-      // Dónde estaba la celda (0,0) en el lienzo viejo y dónde debe estar ahora.
-      const oldOrigin = { x: geo.proj(0, 0).x - oldOff.minX, y: geo.proj(0, 0).y - oldOff.minY };
-      const newOrigin = { x: geo.proj(dc, dr).x - geo.minX, y: geo.proj(dc, dr).y - geo.minY };
-      ic.drawImage(oldI, Math.floor(newOrigin.x - oldOrigin.x), Math.floor(newOrigin.y - oldOrigin.y));
-      mapCacheIso = next;
-      mapCacheIso._isoOffset = { minX: geo.minX, minY: geo.minY };
-      mapCacheIso._cacheZoom = 1;
-    }
+    // No copiar ni reconstruir el lienzo completo. Las cachés viejas son
+    // inválidas desde el cambio de dimensiones y se sustituyen por una
+    // construcción incremental de la vista activa.
+    _terrainGrowthUntil = Date.now() + 3000;
+    mapCacheOrtho = null;
+    mapCacheIso = null;
+    mapCacheDirty = true;
+    mapCacheFingerprint = '';
     return true;
   } catch (e) { return false; }
 }
@@ -2464,6 +2359,24 @@ let standaloneEditorEntityScale = 1;
 window.floatingTexts = window.floatingTexts || [];
 window.effectParticles = window.effectParticles || [];
 window.smokeParticles = window.smokeParticles || [];
+
+const FX_MAX_FLOATING = 10;
+const FX_MAX_EFFECTS = 180;
+const FX_MAX_SMOKE = 220;
+
+function pruneFrameEffects() {
+  try {
+    if (window.floatingTexts.length > FX_MAX_FLOATING) {
+      window.floatingTexts.splice(0, window.floatingTexts.length - FX_MAX_FLOATING);
+    }
+    if (window.effectParticles.length > FX_MAX_EFFECTS) {
+      window.effectParticles.splice(0, window.effectParticles.length - FX_MAX_EFFECTS);
+    }
+    if (window.smokeParticles.length > FX_MAX_SMOKE) {
+      window.smokeParticles.splice(0, window.smokeParticles.length - FX_MAX_SMOKE);
+    }
+  } catch (e) {}
+}
 window._VILLAGES = window._VILLAGES || [];
 window._LAST_VILLAGE_ID = window._LAST_VILLAGE_ID || null;
 window._ZONE_SPAWN_PRESETS = window._ZONE_SPAWN_PRESETS || {};
@@ -2480,12 +2393,14 @@ try {
 
 window.spawnFloatingText = function(worldX, worldY, text, colorOrOpts) {
   try {
-    // backward-compatible args: colorOrOpts can be a color string or an options object { color, force }
-    let color = '#FFF'; let force = false; let icono = null;
+    // backward-compatible args: colorOrOpts can be a color string or an options object
+    let color = '#FFF'; let force = false; let icono = null; let life = 2600; let maxPlayerDistance = null;
     if (typeof colorOrOpts === 'object' && colorOrOpts !== null) {
       color = colorOrOpts.color || '#FFF';
       force = !!colorOrOpts.force;
       icono = colorOrOpts.icono || null;
+      if (Number.isFinite(colorOrOpts.life) && colorOrOpts.life > 0) life = colorOrOpts.life;
+      if (Number.isFinite(colorOrOpts.maxPlayerDistance) && colorOrOpts.maxPlayerDistance >= 0) maxPlayerDistance = colorOrOpts.maxPlayerDistance;
     } else if (typeof colorOrOpts === 'string') color = colorOrOpts;
 
     // If not forced, avoid showing floating text for non-NPC/non-player entities accidentally
@@ -2503,7 +2418,7 @@ window.spawnFloatingText = function(worldX, worldY, text, colorOrOpts) {
     // OJO: `force` e `icono` TIENEN que viajar en el objeto; antes `force` se
     // calculaba y se perdía, así que el recorte por zoom/animación se aplicaba
     // también a lo forzado.
-    window.floatingTexts.push({ born: Date.now(), life: 2600, worldX: worldX, worldY: worldY, yv: -0.35, color: color || '#FFF', text, force, icono });
+    window.floatingTexts.push({ born: Date.now(), life, worldX, worldY, yv: -0.35, color: color || '#FFF', text, force, icono, maxPlayerDistance });
   } catch (e) { }
 };
 
@@ -3224,6 +3139,40 @@ function loadAppState() {
           grid[r] = row;
         }
         for (let r = copyRows; r < ROWS; r++) grid[r] = Array(COLS).fill(null);
+        // Partidas anteriores podían restaurar una huella completa sobre el río
+        // aunque el terreno y el mapa de agua fueran correctos. Al cargar se
+        // elimina sólo el edificio/huella involucrado: el río, el bioma y las
+        // demás estructuras se conservan.
+        const basesToClear = new Set();
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            if (!isRiver(c, r)) continue;
+            const cell = grid[r] && grid[r][c];
+            if (!cell) continue;
+            const type = typeof cell === 'string' ? cell : (cell.type || '');
+            if (!type || ['road', 'concrete_road', 'canal_road', 'wall_segment', 'wall_tower', 'dock'].includes(type)) continue;
+            if (typeof cell === 'object' && Number.isFinite(cell.baseCol) && Number.isFinite(cell.baseRow)) {
+              basesToClear.add(`${type}|${cell.baseCol}|${cell.baseRow}`);
+            } else {
+              basesToClear.add(`${type}|${c}|${r}`);
+            }
+          }
+        }
+        let restoredCleared = 0;
+        for (const key of basesToClear) {
+          const parts = key.split('|');
+          const type = parts[0];
+          const bc = Number(parts[1]);
+          const br = Number(parts[2]);
+          const size = getBuildingSize(type);
+          for (let rr = br; rr < br + size.h; rr++) {
+            for (let cc = bc; cc < bc + size.w; cc++) {
+              if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+              if (grid[rr] && grid[rr][cc]) { grid[rr][cc] = null; restoredCleared++; }
+            }
+          }
+        }
+        if (restoredCleared) console.warn('[carga] eliminadas huellas de edificios sobre el río:', restoredCleared);
         normalizeRestoredGrid();
         try { growLegacyZiggurats(); } catch (e) {}
         try { growLegacySheepfolds(); } catch (e) {}
@@ -3653,6 +3602,17 @@ function speakToPet(context, pet, opts = {}) {
   try {
     const line = getPetDialogueLine(context, pet);
     if (!line) return;
+    if (opts.proximityBubble && pet && window.spawnFloatingText) {
+      const petX = (typeof pet.x === 'number' ? pet.x : (pet.col || 0)) + 0.2;
+      const petY = (typeof pet.y === 'number' ? pet.y : (pet.row || 0)) - 0.3;
+      window.spawnFloatingText(petX, petY, line, {
+        color: '#FFD27A',
+        force: true,
+        life: 1500,
+        maxPlayerDistance: 3
+      });
+      return;
+    }
     notify(line);
     if (opts.forceBubble && window.spawnFloatingText && pet) {
       window.spawnFloatingText((pet.x || pet.col) + 0.2, (pet.y || pet.row) - 0.3, '', { icono: 'perro', color: '#FFD27A', force: true });
@@ -4171,7 +4131,8 @@ try { window.MESO_SETTLEMENTS = settlementPlanner; } catch (e) {}
 const fx = createFx({
   worldToScreen: (col, row) => worldToScreen(col, row),
   getTileSize: () => getTileSize(),
-  getBiomeAt: (col, row) => { try { return (tileBiome[row] && tileBiome[row][col]) || null; } catch (e) { return null; } }
+  getBiomeAt: (col, row) => { try { return (tileBiome[row] && tileBiome[row][col]) || null; } catch (e) { return null; } },
+  getPlayer: () => player
 });
 try { window.MESO_FX = fx; } catch (e) {}
 // Estado del polvo de pisadas
@@ -5598,11 +5559,19 @@ function updateGateGuards(now) {
       // hace una vez por aproximación, no cada fotograma.
       if (d > 9) { g._armed = true; continue; }
       // Primer aviso al acercarse.
-      if (!g.hailed && d <= 7) {
+      if (!g.hailed && d <= 3) {
         g.hailed = true;
         const urss = (window._currentEpoch || 'mesopotamia') === 'urss';
         const txt = urss ? '¡Alto! Control de paso.' : '¡Alto! Control de la puerta.';
-        try { if (window.spawnFloatingText) window.spawnFloatingText(g.c + 0.5, g.r - 0.15, txt, '#FFD27A'); } catch (e) {}
+        try {
+          if (window.spawnFloatingText) {
+            window.spawnFloatingText(g.c + 0.5, g.r - 0.15, txt, {
+              color: '#FFD27A',
+              life: 1500,
+              maxPlayerDistance: 4
+            });
+          }
+        } catch (e) {}
         try {
           (entities || []).forEach(en => {
             if (!en || en._gateId !== g.id) return;
@@ -5637,13 +5606,15 @@ function updateGateGuards(now) {
 // porque el índice 0 de las rejillas es el borde del mundo. De ese desplazamiento
 // se encarga `worldShiftEverything`, y cualquier sistema nuevo que guarde
 // coordenadas de mundo debe apuntarse a `window._WORLD_SHIFT_HOOKS`.
-const WORLD_BAND = 8;            // bandas cortas para crecer sin tirones
+const WORLD_BAND = 2;            // bandas mínimas; se generan antes de que el jugador llegue al borde
 // La expansión se anticipa antes del borde y avanza en franjas pequeñas. Así la
 // generación nueva no aparece de golpe ni obliga a copiar una región enorme.
-const WORLD_EDGE_MARGIN = 18;
-// Una banda de 8 celdas queda preparada mientras el jugador recorre el margen.
+// La niebla de borde fija puede preparar terreno nuevo con antelación.
+// El margen indica cuándo cargar una banda nueva; no controla el radio visual.
+const WORLD_EDGE_MARGIN = 64;
+// Una banda corta queda preparada mientras el jugador recorre el margen.
 // El enfriamiento evita encadenar copias de caché en la misma ventana.
-const WORLD_GROW_COOLDOWN_MS = 2800;
+const WORLD_GROW_COOLDOWN_MS = 8000;
 const WORLD_MAX = 1024;          // tope de seguridad (cachés de terreno)
 let _worldGrowBusy = false;
 let _worldGrowCooldown = 0;
@@ -5838,13 +5809,16 @@ function worldShiftEverything(dc, dr, oldCols, oldRows) {
   player.x += dc; player.y += dr;
   if (viewMode === 'iso') {
     const iso = (() => { try { return getIsoTileSize(); } catch (e) { return { w: 32, h: 16 }; } })();
-    camX += (dc - dr) * (iso.w / 2);
-    camY += (dc + dr) * (iso.h / 2);
-    try { targetCam.x += (dc - dr) * (iso.w / 2); targetCam.y += (dc + dr) * (iso.h / 2); } catch (e) {}
+    // El propio mundo y todas sus entidades ya se desplazaron +dc/+dr.
+    // Para que permanezcan en el mismo píxel hay que compensar la cámara
+    // con el vector opuesto, no sumar otra vez el desplazamiento.
+    camX -= (dc - dr) * (iso.w / 2);
+    camY -= (dc + dr) * (iso.h / 2);
+    try { targetCam.x -= (dc - dr) * (iso.w / 2); targetCam.y -= (dc + dr) * (iso.h / 2); } catch (e) {}
   } else {
     const ts = (() => { try { return getTileSize(); } catch (e) { return 32; } })();
-    camX += dc * ts; camY += dr * ts;
-    try { targetCam.x += dc * ts; targetCam.y += dr * ts; } catch (e) {}
+    camX -= dc * ts; camY -= dr * ts;
+    try { targetCam.x -= dc * ts; targetCam.y -= dr * ts; } catch (e) {}
   }
   // Ganchos externos (cualquier sistema nuevo con coordenadas de mundo)
   (window._WORLD_SHIFT_HOOKS || []).forEach(fn => { try { fn(dc, dr); } catch (e) {} });
@@ -6072,29 +6046,15 @@ function expandWorld(dir, band) {
     } catch (e) {}
     try { refreshRiverCols(); } catch (e) {}
     try { rebuildMapSceneTriggers(); } catch (e) {}
-    // Cachés de terreno: se AMPLÍAN conservando lo pintado y sólo se repinta la
-    // banda nueva. Antes se invalidaba todo y se reconstruían las dos vistas
-    // (ortho + iso) enteras, y eso era el tirón al acercarse a un borde.
-    // La ampliación en sí (reallocar y copiar lienzos grandes) se deja para el
-    // hueco siguiente: aquí sólo se encola, así que el crecimiento no bloquea el
-    // fotograma en curso. Mientras llega, el render pinta el terreno por celdas.
-    _pendingCacheGrow = { dc, dr };
-    const ampliarCacheEnReposo = () => {
-      const p = _pendingCacheGrow;
-      _pendingCacheGrow = null;
-      if (!p) return;
-      try { growTerrainCaches(p.dc, p.dr); } catch (e) { console.warn('ampliar cachés de terreno', e); }
-      try {
-        // El detalle se pinta por trozos en los fotogramas siguientes: la banda ya
-        // se ve (color plano) y no hay tirón.
-        queueTerrainBandRepaint(band.c0, band.r0, band.c0 + band.cols - 1, band.r0 + band.rows - 1);
-      } catch (e) {}
+    // Invalidar sin copiar: ningún lienzo antiguo puede mezclarse con nuevas
+    // coordenadas. La caché se reconstruirá gradualmente fuera del fotograma.
+    _pendingCacheGrow = null;
+    growTerrainCaches(dc, dr);
+    const rebuildInIdle = () => {
+      try { rebuildMapCachesAsync(); } catch (e) { console.warn('reconstruir caché tras crecer', e); }
     };
-    if (window.requestIdleCallback) {
-      window.requestIdleCallback(ampliarCacheEnReposo, { timeout: 1400 });
-    } else {
-      setTimeout(ampliarCacheEnReposo, 120);
-    }
+    if (window.requestIdleCallback) window.requestIdleCallback(rebuildInIdle, { timeout: 160 });
+    else setTimeout(rebuildInIdle, 120);
     try { growFogCanvas(dc, dr); } catch (e) {}
     try { window._miniMapCache = null; } catch (e) {}
     // Guardado: serializar el mundo entero (rejillas + entidades) cuesta, y con
@@ -6939,7 +6899,6 @@ const debugTools = createDebugTools({
       },
       // Repintado SÍNCRONO de una región de las cachés de terreno (diagnóstico).
       repaintRegion: (c0, r0, c1, r1) => repaintTerrainRegion(c0, r0, c1, r1),
-      repaintPending: () => ({ cola: _bandRepaintQueue.length, activo: _bandRepaintRunning })
     },
     // Jugador: dónde ha aparecido y si está en la puerta de su casa.
     player: {
@@ -9370,8 +9329,8 @@ let _spriteBitmapBytes = 0;
 // 15 ms a 97 ms por fotograma (edificios 1,1 → 33 ms). Ahora el tamaño se
 // cuantiza (para que dos peticiones casi iguales compartan bitmap) y la caché
 // desaloja lo más viejo cuando se pasa.
-const SPRITE_BITMAP_MAX_BYTES = 12 * 1024 * 1024;
-const SPRITE_BITMAP_MAX_ENTRIES = 400;
+const SPRITE_BITMAP_MAX_BYTES = 8 * 1024 * 1024;
+const SPRITE_BITMAP_MAX_ENTRIES = 260;
 
 // Mismo tamaño visual con menos variantes: pasos de 1 px en los sprites
 // pequeños, 2 px hasta 40 y 4 px a partir de ahí. La diferencia con el tamaño
@@ -10755,6 +10714,12 @@ async function cargarVistasDeEntidades() {
     _animEntidades.indexar(clave, { hoja: e.hoja || hoja, animaciones: e.animaciones });
     if (!porHoja.has(hoja)) porHoja.set(hoja, []);
     porHoja.get(hoja).push({ clave, e, esPersonaje });
+    for (const variante of (Array.isArray(e.variantes) ? e.variantes : [])) {
+      if (!variante || typeof variante !== 'object' || !variante.id) continue;
+      const rutaVariante = variante.hoja || hoja;
+      if (!porHoja.has(rutaVariante)) porHoja.set(rutaVariante, []);
+      porHoja.get(rutaVariante).push({ clave, e: variante, esPersonaje: false, varianteId: variante.id });
+    }
   }
   const _tRecorte = performance.now();
   let vistasHechas = 0;
@@ -10781,8 +10746,11 @@ async function cargarVistasDeEntidades() {
           _vistasRegistradas.push('character_' + vista, 'character_' + dir);
         } else {
           const sufijo = vista === 'sup' ? '_sup' : '_iso';
-          lib[item.clave + sufijo] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
-          _vistasRegistradas.push(item.clave + sufijo);
+          const claveVista = item.varianteId
+            ? item.clave + '__' + item.varianteId + sufijo
+            : item.clave + sufijo;
+          lib[claveVista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
+          _vistasRegistradas.push(claveVista);
         }
         registradas++;
         if ((++vistasHechas % 4) === 0) { try { await cederHilo(); } catch (e) {} }
@@ -10793,6 +10761,7 @@ async function cargarVistasDeEntidades() {
   if (registradas) {
     try { clearSpriteBitmaps(); } catch (e) {}
     try { mapCacheDirty = true; } catch (e) {}
+    try { rebuildMapCacheDebounced(40); } catch (e) {}
     console.log('[vistas] ' + registradas + ' vistas de entidad registradas desde PNG');
   }
   // Ortogonal: H es el sprite unico para lienzos rectos. Si wall_segment_v
@@ -10826,6 +10795,12 @@ try {
       if (v === 'clasico' || v === 'nuevo') window._mesoEstiloForzado = v;
       else if (v === null || v === undefined) window._mesoEstiloForzado = null;   // volver al del fichero
       return Promise.resolve(cargarVistasDeEntidades()).then(() => window._mesoEstiloArte);
+    },
+    sueloRecortes: (enabled) => {
+      window._mesoSueloRecortes = enabled === true;
+      try { clearSpriteBitmaps(); } catch (e) {}
+      try { mapCacheDirty = true; rebuildMapCacheDebounced(40); } catch (e) {}
+      return !!window._mesoSueloRecortes;
     },
     actual: () => window._mesoEstiloArte || 'nuevo'
   };
@@ -12617,11 +12592,49 @@ const INTERIOR_BY_BUILDING = {
   mesopotamian_baths: 'baths'
 };
 
+let _buildingVariantMap = null;
+
+function buildingVariantMap() {
+  if (_buildingVariantMap) return _buildingVariantMap;
+  try {
+    if (window.__mesoPreload && window.__mesoPreload.entityViews) {
+      _buildingVariantMap = window.__mesoPreload.entityViews.entidades || window.__mesoPreload.entityViews;
+      return _buildingVariantMap;
+    }
+  } catch (e) {}
+  _buildingVariantMap = {};
+  return _buildingVariantMap;
+}
+
+function buildingVariantStable(type, col, row) {
+  try {
+    const def = buildingVariantMap()[type];
+    const variants = def && Array.isArray(def.variantes) ? def.variantes : [];
+    if (!variants.length) return null;
+    const seed = ((((Number(col) || 0) * 73856093) ^ ((Number(row) || 0) * 19349663)) >>> 0);
+    return variants[seed % variants.length];
+  } catch (e) { return null; }
+}
+
+function buildingVariantFromGrid(info) {
+  if (!info) return null;
+  if (info.variantId) {
+    const def = buildingVariantMap()[info.type];
+    const list = def && Array.isArray(def.variantes) ? def.variantes : [];
+    return list.find(v => v && v.id === info.variantId) || null;
+  }
+  return buildingVariantStable(info.type, info.baseCol, info.baseRow);
+}
+
 // Devuelve el id del interior del edificio (o null si no tiene).
-function interiorIdForBuilding(type) {
+function interiorIdForBuilding(type, info) {
   try {
     const t = String(type || '').toLowerCase();
     if (!t) return null;
+    const variant = buildingVariantFromGrid(info);
+    if (variant && Object.prototype.hasOwnProperty.call(variant, 'interiorId')) {
+      return variant.interiorId || null;
+    }
     if (INTERIOR_BY_BUILDING[t]) return INTERIOR_BY_BUILDING[t];
     if (t.includes('house') || t.includes('villa')) return 'house';
     if (t.includes('block')) return 'residential_tower';
@@ -12640,7 +12653,7 @@ function rebuildInteriorDoorsFromGrid() {
         const type = String(info.type || '');
         // Cualquier edificio con interior (casas, templos, mercados, graneros,
         // talleres, cuarteles, baños…) tiene su puerta de entrada.
-        const intId = interiorIdForBuilding(type);
+        const intId = interiorIdForBuilding(type, info);
         if (!intId) continue;
         const size = getBuildingSize(type);
         const doorCol = Math.max(0, Math.min(COLS - 1, info.baseCol + Math.floor((size.w - 1) / 2)));
@@ -12746,9 +12759,27 @@ function endBulkBuild() {
 function setBuildingCells(baseCol, baseRow, type, orient) {
   const effectiveType = resolveEpochBuildingType(type);
   const size = getBuildingSize(type);
+  const variant = buildingVariantStable(effectiveType, baseCol, baseRow);
+  const variantId = variant && variant.id ? String(variant.id) : null;
+  baseCol = Math.floor(Number(baseCol));
+  baseRow = Math.floor(Number(baseRow));
+  if (!Number.isFinite(baseCol) || !Number.isFinite(baseRow) ||
+      baseCol < 0 || baseRow < 0 ||
+      baseCol + size.w > COLS || baseRow + size.h > ROWS) return false;
+  // Guard rail for saved or procedural data: an already-occupied river cell
+  // must never become a building footprint. This keeps the river/canal visually
+  // continuous and prevents the ziggurat or other monuments from being written
+  // over water after a restore.
   for (let r = 0; r < size.h; r++) {
     for (let c = 0; c < size.w; c++) {
-      const cell = orient ? { type: effectiveType, baseCol, baseRow, orient } : { type: effectiveType, baseCol, baseRow };
+      if (isRiver(baseCol + c, baseRow + r)) return false;
+    }
+  }
+  for (let r = 0; r < size.h; r++) {
+    for (let c = 0; c < size.w; c++) {
+      const cell = orient
+        ? { type: effectiveType, baseCol, baseRow, orient, ...(variantId ? { variantId } : {}) }
+        : { type: effectiveType, baseCol, baseRow, ...(variantId ? { variantId } : {}) };
       if (effectiveType === 'sheepfold') cell.gateOpen = false;
       grid[baseRow + r][baseCol + c] = cell;
     }
@@ -12770,6 +12801,7 @@ function setBuildingCells(baseCol, baseRow, type, orient) {
   // ejecutaba un escaneo completo de la rejilla para CUALQUIER edificio.
   if (esRefugio) { try { rebuildInteriorDoorsFromGrid(); } catch (e) {} }
   try { saveAppStateDebounced(); } catch (e) {}
+  return true;
 }
 
 // ── HELPERS DEL MODO DEBUG ────────────────────────────────────────────────
@@ -15044,6 +15076,7 @@ function canWalkTo(col, row, options = null) {
     const cols = interior.width || interior.cols || (interior.tiles && interior.tiles[0] ? interior.tiles[0].length : 8);
     const rows = interior.height || interior.rows || (interior.tiles ? interior.tiles.length : 6);
     if (col < 0 || col >= cols || row < 0 || row >= rows) return false;
+    if (interior.hitboxes && interior.hitboxes[row] && interior.hitboxes[row][col]) return false;
     const tile = (interior.tiles && interior.tiles[row] && interior.tiles[row][col]) ? interior.tiles[row][col] : 'floor';
     // Sólo bloquean los MUROS y los MUEBLES. El suelo, la alfombra y el vano de
     // la puerta se pisan. Antes sólo bloqueaba `wall`: se atravesaban camas,
@@ -15704,6 +15737,7 @@ const SEAMLESS_BUILDINGS = new Set([
 ]);
 const BUILDING_VISUAL_SCALES = Object.freeze({
   mesopotamian_arch: 1.89,
+  mesopotamian_baths: 1.22,
   farm: 1.52,
   collective_farm: 1.52
 });
@@ -17440,6 +17474,11 @@ function dibujarTextosFlotantes(W, H, tileSize, nowEff, cinematicActive) {
       if (t >= 1) { floatingTexts.splice(i,1); continue; }
       // during cinematics, skip rendering floating speech bubbles
       if (cinematicActive && !ft.force) continue;
+      if (Number.isFinite(ft.maxPlayerDistance)) {
+        const px = (typeof player.x === 'number' ? player.x : (player.col || 0)) + 0.5;
+        const py = (typeof player.y === 'number' ? player.y : (player.row || 0)) + 0.5;
+        if (Math.hypot(ft.worldX - px, ft.worldY - py) > ft.maxPlayerDistance) continue;
+      }
       // cheap cull for floating texts not near viewport
       try {
         if (typeof ft.worldX === 'number' && typeof ft.worldY === 'number') {
@@ -17594,10 +17633,12 @@ function lienzoParecePlano() {
         for (let x = bx; x < Math.min(bx + 24, x1); x++, k++) {
           if (k % 37 !== 0) continue;   // misma densidad de muestreo que antes
           const i = ((y - y0) * bw + (x - x0)) * 4;
+          if (datos[i + 3] < 16) continue;   // transparente: lo borró otra capa, no es terreno plano
           tonos.add((datos[i] >> 3) + ',' + (datos[i + 1] >> 3) + ',' + (datos[i + 2] >> 3));
         }
       }
     }
+    if (tonos.size === 0) return false;
     return tonos.size <= 3;
   } catch (e) { return false; }
 }
@@ -18061,6 +18102,8 @@ function render() {
         // final snap – cache is at base TILE size so zoom never invalidates it
         zoom = targetZoom;
         zoomAnimating = false;
+        _zoomCacheSettledAt = now;
+        _zoomCacheCleanupPending = true;
       }
     }
   }
@@ -18111,8 +18154,20 @@ function render() {
   try { window._drawCalls = 0; } catch (e) {}
   try { window._drawImageCalls = 0; } catch (e) {}
   try { window._entitiesDrawn = 0; } catch (e) {}
+  pruneFrameEffects();
   const isoSize = getIsoTileSize();
   const cameraBusy = isPanning || isZooming || zoomAnimating || (now - lastCameraInputAt) < 220;
+  if (_zoomCacheCleanupPending && !cameraBusy && _zoomCacheSettledAt && (now - _zoomCacheSettledAt) > 750) {
+    _zoomCacheCleanupPending = false;
+    try { evictSpriteBitmaps(); } catch (e) {}
+    try {
+      while (_arbolSwayCache.size > 160) {
+        const first = _arbolSwayCache.keys().next();
+        if (first.done) break;
+        _arbolSwayCache.delete(first.value);
+      }
+    } catch (e) {}
+  }
   // Durante el movimiento/zoom se pinta en subpíxel (fluido); en reposo, a píxel
   // entero y sin suavizado (pixel-art nítido).
   _renderSubpixel = cameraBusy || Math.abs(zoom - targetZoom) > 0.0005;
@@ -18123,7 +18178,7 @@ function render() {
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
     if (window.SceneManager) {
-      try { if (typeof window.SceneManager.ensureInit === 'function') window.SceneManager.ensureInit(tileSize); } catch (e) {}
+      try { if (typeof window.SceneManager.ensureInit === 'function') window.SceneManager.ensureInit(4); } catch (e) {}
       try { if (typeof window.SceneManager.ensureBuilt === 'function') window.SceneManager.ensureBuilt(window.entities || []); } catch (e) {}
     }
   } catch (e) {}
@@ -18384,7 +18439,8 @@ function render() {
         _cacheWatchAt = now;
         try {
           const fp = terrainCacheFingerprint();
-          if (fp && fp !== mapCacheFingerprint && !_rebuildMapAsyncRunning) {
+          if (fp && fp !== mapCacheFingerprint && !_rebuildMapAsyncRunning &&
+              !_pendingCacheGrow && Date.now() >= _terrainGrowthUntil) {
             mapCacheDirty = true;
             rebuildMapCacheDebounced(60);
           }
@@ -18527,30 +18583,6 @@ function render() {
   // if day wrapped, apply daily production
   if (prevDayHour > dayHour) {
     applyDailyProduction();
-  }
-  // Dawn trigger (crossing 7:00) — NPCs greet the morning
-  if (prevDayHour < 7 && dayHour >= 7) {
-    try {
-      const dawnPhrases = ['¡Un nuevo día amanece!', 'Buenos días, viajero.', '¡El sol está saliendo!', 'Hora de trabajar...', 'Que los dioses nos protejan hoy.'];
-      const npcs = entities.filter(en => en && en.id && en.id.indexOf('npc-') === 0 && en.col !== -999);
-      if (npcs.length > 0) {
-        const en = npcs[Math.floor(Math.random() * npcs.length)];
-        const ph = dawnPhrases[Math.floor(Math.random() * dawnPhrases.length)];
-        if (window.spawnFloatingText) window.spawnFloatingText(en.col + 0.5, en.row - 0.3, ph, { color: '#FFE8A0', force: true });
-      }
-    } catch(e) {}
-  }
-  // Dusk trigger (crossing 20:00) — NPCs head inside
-  if (prevDayHour < 20 && dayHour >= 20) {
-    try {
-      const duskPhrases = ['El sol se pone. A descansar.', 'Ya es de noche, hay que entrar.', 'Los peligros acechan en la oscuridad.'];
-      const npcs = entities.filter(en => en && en.id && en.id.indexOf('npc-') === 0 && en.col !== -999);
-      if (npcs.length > 0) {
-        const en = npcs[Math.floor(Math.random() * npcs.length)];
-        const ph = duskPhrases[Math.floor(Math.random() * duskPhrases.length)];
-        if (window.spawnFloatingText) window.spawnFloatingText(en.col + 0.5, en.row - 0.3, ph, { color: '#FFB060', force: true });
-      }
-    } catch(e) {}
   }
   // Sky gradient — smooth 4-phase day cycle
   // Colour stops: [night, dawn, day, dusk, night]
@@ -18831,6 +18863,22 @@ function render() {
         right: '#8A5A41', rightBrick: '#7A5535'
       };
 
+      let baseImg = null;
+      try {
+        const baseImagePath = interior.baseImage || null;
+        if (baseImagePath) {
+          if (!window._interiorBaseImages) window._interiorBaseImages = new Map();
+          baseImg = window._interiorBaseImages.get(baseImagePath);
+          if (!baseImg) {
+            baseImg = new Image();
+            baseImg.crossOrigin = 'anonymous';
+            baseImg.onload = () => { try { window._interiorBaseDirty = true; } catch (e) {} };
+            baseImg.src = baseImagePath;
+            window._interiorBaseImages.set(baseImagePath, baseImg);
+          }
+        }
+      } catch (e) {}
+
       // Helper: sprite de pixel-art directo con fillRect (sin drawImage)
       const drawInteriorPixelSprite = (name, sx, sy, sw, sh) => {
         const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
@@ -18978,6 +19026,13 @@ function render() {
         }
       }
 
+      if (baseImg && baseImg.complete && baseImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.drawImage(baseImg, camX, camY, iCols * ts, iRows * ts);
+        ctx.restore();
+      }
+
       // ── Muebles, alfombra y vano (encima del suelo) ───────────────────────
       for (let r = 0; r < iRows; r++) {
         for (let c = 0; c < iCols; c++) {
@@ -19006,7 +19061,25 @@ function render() {
             const spriteMap = { bed: 'interior_bed', table: 'interior_table', pot: 'interior_pot',
               chest: 'interior_chest', firepit: 'interior_firepit', chair: 'interior_chair',
               plant: 'interior_plant', bookshelf: 'interior_bookshelf', counter: 'interior_counter' };
-            const spriteName = spriteMap[t];
+            const cellImagePath = interior.cellImages && interior.cellImages[r] ? interior.cellImages[r][c] : null;
+            if (cellImagePath) {
+              try {
+                if (!window._interiorCellImages) window._interiorCellImages = new Map();
+                let img = window._interiorCellImages.get(cellImagePath);
+                if (!img) {
+                  img = new Image();
+                  img.crossOrigin = 'anonymous';
+                  img.src = cellImagePath;
+                  window._interiorCellImages.set(cellImagePath, img);
+                }
+                if (img.complete && img.naturalWidth > 0) {
+                  ctx.drawImage(img, pos.x, pos.y, pos.w, pos.h);
+                  continue;
+                }
+              } catch (e) {}
+            }
+            const override = interior.cellSprites && interior.cellSprites[r] ? interior.cellSprites[r][c] : null;
+            const spriteName = override || spriteMap[t];
             if (spriteName) {
               // Sombra de contacto bajo el mueble (antes flotaban)
               try {
@@ -19020,6 +19093,30 @@ function render() {
           }
         }
       }
+
+      // Marcadores editoriales: salida y acciones posibles colocadas sobre la imagen base.
+      try {
+        const exitMarker = interior.exitMarker || null;
+        if (exitMarker) {
+          const p = tileToScreen(exitMarker.col || 0, exitMarker.row || 0);
+          ctx.save();
+          ctx.fillStyle='rgba(220,55,55,.78)';
+          ctx.beginPath();ctx.arc(p.x+p.w/2,p.y+p.h/2,Math.max(7,p.w*.28),0,Math.PI*2);ctx.fill();
+          ctx.fillStyle='#fff';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+          ctx.fillText(exitMarker.label||'SALIDA',p.x+p.w/2,p.y+p.h/2);
+          ctx.restore();
+        }
+        for (const action of (interior.actionMarkers||[])) {
+          if (!action) continue;
+          const p = tileToScreen(action.col||0, action.row||0);
+          ctx.save();
+          ctx.fillStyle='rgba(45,175,220,.82)';
+          ctx.beginPath();ctx.arc(p.x+p.w/2,p.y+p.h/2,Math.max(7,p.w*.26),0,Math.PI*2);ctx.fill();
+          ctx.fillStyle='#fff';ctx.font='bold 9px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+          ctx.fillText(action.label||'Acción',p.x+p.w/2,p.y+p.h/2);
+          ctx.restore();
+        }
+      } catch (e) {}
 
       // ── Room label ──
       try {
@@ -19619,8 +19716,15 @@ function render() {
   const _entityList = window.currentInterior ? _sortEntities(_entitySource.slice()) : (() => {
     const out = [];
     const c0 = minC - _cullPad, c1 = maxC + _cullPad, r0 = minR - _cullPad, r1 = maxR + _cullPad;
-    for (let i = 0; i < _entitySource.length; i++) {
-      const e = _entitySource[i];
+    let candidates = _entitySource;
+    try {
+      const indexed = window.SceneManager && typeof window.SceneManager.queryRect === 'function'
+        ? window.SceneManager.queryRect(c0, r0, c1, r1)
+        : null;
+      if (Array.isArray(indexed)) candidates = indexed;
+    } catch (e) {}
+    for (let i = 0; i < candidates.length; i++) {
+      const e = candidates[i];
       if (!e) continue;
       const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
       const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
@@ -20472,6 +20576,7 @@ function render() {
       } catch (e) {}
     } else if (ent.kind === 'tree') {
       if (isOffscreen) return;
+      try { fx.onAmbientTree(ent, nowEnt); } catch (e) {}
       // Y-depth sort: los árboles que estén a la altura del jugador o por debajo
       // se dibujan DESPUÉS (delante). La comparación es con filas ENTERAS: con
       // decimales el árbol cambiaba de capa al andar y parpadeaba. El corte es
@@ -21339,8 +21444,9 @@ function render() {
       }
 
       try {
-        const nearDist = Math.hypot((player.x + 0.5) - dog.x, (player.y + 0.5) - dog.y);
-        if (nearDist <= 2.2) {
+        const dogPassedBy = playerPassesEntity(dog, 2.2, 3.5);
+        const nextLineAt = player._nextDogCompanionLineAt || 0;
+        if (dogPassedBy && now >= nextLineAt) {
           let hasOthersNearby = false;
           for (let i = 0; i < entities.length; i++) {
             const ent = entities[i];
@@ -21359,11 +21465,8 @@ function render() {
             }
           }
           if (!hasOthersNearby) {
-            const nextLineAt = player._nextDogCompanionLineAt || 0;
-            if (now >= nextLineAt) {
-              player._nextDogCompanionLineAt = now + 26000 + Math.floor(Math.random() * 18000);
-              speakToPet('alone', dog);
-            }
+            player._nextDogCompanionLineAt = now + 120000;
+            speakToPet('alone', dog, { proximityBubble: true });
           }
         }
       } catch (e) {}
@@ -21562,8 +21665,22 @@ function render() {
       const doorRow2 = iRows - 2;
       const doorCol2 = interior.entryCol || 1;
       const px2 = Math.floor(player.x), py2 = Math.floor(player.y);
+      const exitMarker = interior.exitMarker || null;
+      if (exitMarker && Math.abs(px2-(exitMarker.col||0))<=1 && Math.abs(py2-(exitMarker.row||0))<=1) {
+        _interactionScanCache = { kind:'interior-exit-marker', ref:exitMarker, actionText:exitMarker.label||'Salir', showPrompt:true };
+        window._interactionTarget = _interactionScanCache;
+      } else {
+        const actionMarker = (interior.actionMarkers||[]).find(a => a &&
+          Math.abs(px2-(a.col||0))<=1 && Math.abs(py2-(a.row||0))<=1);
+        if (actionMarker) {
+          _interactionScanCache = { kind:'interior-action', ref:actionMarker, actionText:actionMarker.label||'Interactuar', showPrompt:true };
+          window._interactionTarget = _interactionScanCache;
+        } else {
+          _interactionScanCache = null;
+        }
+      }
       const hasExitDoor2 = !!(interior.tiles && interior.tiles[doorRow2] && interior.tiles[doorRow2][doorCol2] === 'door');
-      if (hasExitDoor2 && py2 >= doorRow2 && Math.abs(px2 - doorCol2) <= 1) {
+      if (!window._interactionTarget && hasExitDoor2 && py2 >= doorRow2 && Math.abs(px2 - doorCol2) <= 1) {
         _interactionScanCache = { kind: 'interior-exit', actionText: 'Salir', showPrompt: true };
         window._interactionTarget = _interactionScanCache;
       } else if (interior._furniture) {
@@ -21887,6 +22004,7 @@ function render() {
       const en = entities[i];
       if (!en || !en.id || en.id.indexOf('npc-') !== 0) continue;
       if (isDownedEntity(en, nowNpc)) continue;
+      try { speakNpcOnPlayerPass(en, nowNpc); } catch (e) {}
       // throttle AI updates for distant NPCs (story NPCs are always updated)
       try { if (!shouldUpdateEntity(en, { near: 3, far: 36, baseIntervalMs: 1000 })) continue; } catch (e) {}
       // ── FESTIVAL: los vecinos van a la plaza y celebran ──────────────────
@@ -21897,7 +22015,6 @@ function render() {
         if (nowNpc >= fiesta.until) {
           delete en._fiesta;
           delete en._pose;
-          delete en._fiestaFrase;
           if (en._fiestaVelOriginal !== undefined) { en.speed = en._fiestaVelOriginal; delete en._fiestaVelOriginal; }
         } else {
           if (en.col === -999 && en._prevCol !== undefined) {
@@ -21926,11 +22043,6 @@ function render() {
             else en.dir = fiesta.y < ey ? 'up' : 'down';
             const baile = ((en.id.length + en.id.charCodeAt(en.id.length - 1)) % 2 === 0) ? 'dance' : 'cheer';
             en._pose = { name: baile, until: nowNpc + 2200 };
-            if (!en._fiestaFrase || nowNpc - en._fiestaFrase > 6500) {
-              en._fiestaFrase = nowNpc;
-              const frases = ['¡Viva!', '¡Que empiece la fiesta!', '¡Por la cosecha!', '¡Música, música!', '¡Bailemos todos!'];
-              try { spawnFloatingText(ex, ey - 0.9, frases[Math.floor(Math.random() * frases.length)], { color: '#FFE8A0', force: true }); } catch (e) {}
-            }
           }
           continue;
         }
@@ -22094,49 +22206,9 @@ function render() {
             break;
           }
         }
-        // occasional speech with cooldown per-NPC
-        try {
-          const last = en._lastSpeak || 0;
-          const cooldown = en._speakCooldown || (6000 + Math.floor(Math.random() * 8000));
-          if (nowNpc - last >= cooldown) {
-            if (Math.random() < 0.16) {
-              const dlgType = en.npcType || 'villager';
-              const ph = fraseAleatoriaDeNpc(dlgType);
-              if (ph) {
-                if (window.spawnFloatingText) window.spawnFloatingText(en.col + 0.5, en.row - 0.1, ph, '#FFF');
-                else if (window.floatingTexts) window.floatingTexts.push({ born: nowNpc, life: 2600, x: 0, y: 0, yv: -0.3, color: '#FFF', text: ph, worldX: en.col + 0.5, worldY: en.row - 0.1 });
-                en._lastSpeak = nowNpc;
-                en._speakCooldown = 6000 + Math.floor(Math.random() * 10000);
-              }
-            }
-          }
-        } catch (e) {}
       }
     }
   } catch (e) { /* ignore NPC AI errors */ }
-
-  // Auto-speak: every NPC_SPEAK_INTERVAL ms, pick one NPC and make it speak (best-effort)
-  try {
-    if (window.AUTO_NPC_SPEAK) {
-      const last = window._npcLastAutoSpeak || 0;
-      const interval = window.NPC_SPEAK_INTERVAL || 30000;
-      if (now - last >= interval) {
-        window._npcLastAutoSpeak = now;
-        try {
-          const npcList = entities.filter(en => en && en.id && en.id.indexOf('npc-') === 0);
-          if (npcList.length > 0) {
-            const en = npcList[Math.floor(Math.random() * npcList.length)];
-            const ph = fraseAleatoriaDeNpc(en.npcType || 'villager');
-            if (ph) {
-              if (window.spawnFloatingText) window.spawnFloatingText(en.col + 0.5, en.row - 0.1, ph, '#FFF');
-              else if (window.floatingTexts) window.floatingTexts.push({ born: now, life: 2600, worldX: en.col + 0.5, worldY: en.row - 0.1, yv: -0.3, color: '#FFF', text: ph });
-              en._lastSpeak = now;
-            }
-          }
-        } catch (e) { /* ignore speak errors */ }
-      }
-    }
-  } catch (e) {}
   }   // fín de la simulación de NPC (5 Hz)
 
   try { tickEnemies(now); } catch (e) { /* ignore enemy tick errors */ }
@@ -22244,6 +22316,7 @@ function render() {
     }
   } catch (e) {}
   try { drawPerfHud(realDt); } catch (e) {}
+  try { if (window.MESO_DEBUG && typeof window.MESO_DEBUG.draw === 'function') window.MESO_DEBUG.draw(); } catch (e) {}
   _mark('diag');
   try {
     const shots = window._shotProjectiles;
@@ -25177,11 +25250,8 @@ function createMenuBar() {
   devMenu.appendChild(devViewHdr); devMenu.appendChild(devViewRow);
   devViewOrthoBtn.addEventListener('click', () => { setViewMode('ortho'); });
   devViewIsoBtn.addEventListener('click', () => { setViewMode('iso'); });
-  // Auto-NPC speak config and dialogue loader
+  // Dialogue loader for conversations the player starts.
   try {
-    window.AUTO_NPC_SPEAK = typeof window.AUTO_NPC_SPEAK === 'boolean' ? window.AUTO_NPC_SPEAK : true;
-    window.NPC_SPEAK_INTERVAL = window.NPC_SPEAK_INTERVAL || 30000; // ms
-    window._npcLastAutoSpeak = window._npcLastAutoSpeak || 0;
     window.loadNpcDialoguesFromData = function() {
       try {
         // Electron preload: use data injected via contextBridge (avoids file:// fetch CORS)
@@ -25197,7 +25267,7 @@ function createMenuBar() {
           ? 'meso-local://data/npc-dialogues.json'
           : 'data/npc-dialogues.json';
         console.log('[renderer] npc-dialogues: trying fetch from', fetchUrl);
-        fetch(fetchUrl).then(r => { if (!r.ok) throw new Error('no file'); return r.json(); }).then(obj => { try { window.loadNpcDialogues(obj); notify && notify('Diálogos cargados'); } catch (e) { console.warn(e); } }).catch(err => {
+        fetch(fetchUrl).then(r => { if (!r.ok) throw new Error('no file'); return r.json(); }).then(obj => { try { window.loadNpcDialogues(obj); } catch (e) { console.warn(e); } }).catch(err => {
           console.warn('[renderer] No se pudo cargar npc-dialogues.json', err);
           notify && notify('No se encontraron diálogos en data/');
         });
@@ -25207,15 +25277,10 @@ function createMenuBar() {
     try { window.loadNpcDialoguesFromData(); } catch (e) {}
   } catch (e) {}
 
-  // Dev controls for auto-speak
-  const autoSpeakLabel = document.createElement('label'); autoSpeakLabel.style.display='block'; autoSpeakLabel.style.cursor='pointer'; autoSpeakLabel.style.marginTop='8px';
-  autoSpeakLabel.innerHTML = `<input type='checkbox' ${window.AUTO_NPC_SPEAK ? 'checked' : ''}> Auto NPC (cada ${Math.round(window.NPC_SPEAK_INTERVAL/1000)}s)`;
-  autoSpeakLabel.querySelector('input').addEventListener('change', (e) => { window.AUTO_NPC_SPEAK = !!e.target.checked; });
   const reloadDlgBtn = document.createElement('button'); reloadDlgBtn.textContent = 'Recargar diálogos desde data'; reloadDlgBtn.style.display='block'; reloadDlgBtn.style.marginTop='6px';
   reloadDlgBtn.addEventListener('click', () => { try { window.loadNpcDialoguesFromData(); } catch (e) { notify && notify('Error recargando diálogos'); } });
   const showDlgBtn = document.createElement('button'); showDlgBtn.textContent = 'Mostrar diálogos cargados'; showDlgBtn.style.display='block'; showDlgBtn.style.marginTop='6px';
   showDlgBtn.addEventListener('click', () => { try { alert(JSON.stringify(window.NPC_DIALOGUES || {}, null, 2)); } catch (e) { notify && notify('Error mostrando diálogos'); } });
-  devMenu.appendChild(autoSpeakLabel);
   devMenu.appendChild(reloadDlgBtn);
   devMenu.appendChild(showDlgBtn);
   // Dev quick actions: test dialogues and NPC helpers
@@ -25294,6 +25359,14 @@ function createMenuBar() {
         interior.entryRow = (typeof floor.entryRow === 'number') ? floor.entryRow : (typeof interior.entryRow === 'number' ? interior.entryRow : Math.max(1, interior.height - 3));
         interior.tiles = cloneInteriorTiles(floor.tiles || interior.tiles);
         interior.npcs = Array.isArray(floor.npcs) ? floor.npcs.map(n => ({ ...n })) : [];
+        interior.wallPalette = floor.wallPalette || interior.wallPalette || null;
+        interior.baseImage = floor.baseImage || null;
+        interior.cellImages = floor.cellImages ? floor.cellImages.map(row => Array.isArray(row) ? row.slice() : row) : null;
+        interior.cellSprites = floor.cellSprites ? floor.cellSprites.map(row => Array.isArray(row) ? row.slice() : row) : null;
+        interior.hitboxes = floor.hitboxes ? floor.hitboxes.map(row => Array.isArray(row) ? row.slice() : row) : null;
+        interior.exitMarker = floor.exitMarker ? { ...floor.exitMarker } : null;
+        interior.actionMarkers = Array.isArray(floor.actionMarkers) ? floor.actionMarkers.map(a => ({ ...a })) : [];
+        interior.cellImages = floor.cellImages ? floor.cellImages.map(row => Array.isArray(row) ? row.slice() : row) : null;
         interior.chestItems = Array.isArray(floor.chestItems)
           ? floor.chestItems.slice()
           : (Array.isArray(interior.chestItems) ? interior.chestItems.slice() : ['wheat']);
@@ -25422,18 +25495,19 @@ function createMenuBar() {
 
     window.enterInterior = function(id, doorRef) {
       const _loadInteriorData = function(callback) {
-        // Electron preload: use data injected via contextBridge
-        try {
-          if (window.__mesoPreload && window.__mesoPreload.interiors && window.__mesoPreload.interiors[id]) {
-            callback(null, window.__mesoPreload.interiors[id]);
-            return;
-          }
-        } catch (e) {}
-        // Fallback: fetch from disk
-        fetch('data/interiors/' + id + '.json')
+        // Primero leer el fichero actualizado, no el preload congelado del arranque.
+        fetch('data/interiors/' + id + '.json?v=' + Date.now(), { cache:'no-store' })
           .then(r => { if (!r.ok) throw new Error('missing'); return r.json(); })
           .then(data => callback(null, data))
-          .catch(err => callback(err));
+          .catch(err => {
+            try {
+              if (window.__mesoPreload && window.__mesoPreload.interiors && window.__mesoPreload.interiors[id]) {
+                callback(null, window.__mesoPreload.interiors[id]);
+                return;
+              }
+            } catch (e) {}
+            callback(err);
+          });
       };
       try {
         try {
@@ -26041,6 +26115,15 @@ function createTaskPanel() {
 }
 
 // find entity (resource/player) or rabbit near world float coords (x,y in tiles)
+function getAdjustedEntityHitbox(ent) {
+  try {
+    const key = resolveEntitySpriteKeyDeEntidad(ent);
+    const spr = key && window._mesoDbgSprite ? window._mesoDbgSprite[key] : null;
+    const entAdj = ent && ent._dbg ? ent._dbg : null;
+    return (spr && spr.hitbox) ? spr.hitbox : (entAdj && entAdj.hitbox ? entAdj.hitbox : null);
+  } catch (e) { return null; }
+}
+
 function findEntityAtWorld(x, y) {
   // Prefer buildings (check footprint first so clicking roof selects building)
   try {
@@ -26049,7 +26132,21 @@ function findEntityAtWorld(x, y) {
         const info = getCellInfo(c, r);
         if (!info || !info.isBase) continue;
         const sz = getBuildingSize(info.type || '');
-        if (x >= info.baseCol && x <= info.baseCol + sz.w && y >= info.baseRow && y <= info.baseRow + sz.h) {
+        let left = info.baseCol;
+        let top = info.baseRow;
+        let right = info.baseCol + sz.w;
+        let bottom = info.baseRow + sz.h;
+        try {
+          const adj = window._mesoDbgBuilding && window._mesoDbgBuilding[info.type];
+          const hb = adj && adj.hitbox;
+          if (hb) {
+            left = info.baseCol + sz.w * hb.x;
+            top = info.baseRow + sz.h * hb.y;
+            right = left + sz.w * hb.w;
+            bottom = top + sz.h * hb.h;
+          }
+        } catch (e) {}
+        if (x >= left && x <= right && y >= top && y <= bottom) {
           return { kind: 'building', type: info.type, baseCol: info.baseCol, baseRow: info.baseRow, size: sz };
         }
       }
@@ -26082,8 +26179,20 @@ function findEntityAtWorld(x, y) {
     const ex = (typeof ent.x === 'number') ? (ent.x + 0.5) : (ent.col + 0.5);
     const ey = (typeof ent.y === 'number') ? (ent.y + 0.6) : (ent.row + 0.6);
     const sizeFactor = Math.max(0.55, (ent.size || 1));
-    const clickRadius = 0.42 * sizeFactor;
-    updateNearest(ent, ex, ey, clickRadius);
+    const hb = getAdjustedEntityHitbox(ent);
+    if (hb) {
+      const cx = ex - 0.5 + sizeFactor * (hb.x + hb.w / 2);
+      const cy = ey - 0.6 + sizeFactor * (hb.y + hb.h / 2);
+      const rx = sizeFactor * hb.w / 2;
+      const ry = sizeFactor * hb.h / 2;
+      if (Math.abs(x - cx) <= rx && Math.abs(y - cy) <= ry) {
+        const dist = Math.hypot(cx - x, cy - y);
+        if (dist < nearestDist) { nearest = ent; nearestDist = dist; }
+      }
+    } else {
+      const clickRadius = 0.42 * sizeFactor;
+      updateNearest(ent, ex, ey, clickRadius);
+    }
   }
   // check rabbits
   for (let i = rabbits.length - 1; i >= 0; i--) {
@@ -30642,6 +30751,56 @@ function fraseAleatoriaDeNpc(tipo, epoch) {
   return frases.length ? frases[Math.floor(Math.random() * frases.length)] : '';
 }
 
+let _lastNpcAmbientSpeechAt = 0;
+function playerPassesEntity(ent, range, resetRange) {
+  try {
+    if (!ent || window.currentInterior) return false;
+    const px = (typeof player.x === 'number' ? player.x : (player.col || 0)) + 0.5;
+    const py = (typeof player.y === 'number' ? player.y : (player.row || 0)) + 0.5;
+    const ex = (typeof ent.x === 'number' ? ent.x : (ent.col || 0)) + 0.5;
+    const ey = (typeof ent.y === 'number' ? ent.y : (ent.row || 0)) + 0.5;
+    const distance = Math.hypot(ex - px, ey - py);
+    const previousDistance = ent._ambientSpeechDistance;
+    const previousPlayerX = ent._ambientSpeechPlayerX;
+    const previousPlayerY = ent._ambientSpeechPlayerY;
+    const playerMoved = Number.isFinite(previousPlayerX) && Number.isFinite(previousPlayerY) &&
+      Math.hypot(px - previousPlayerX, py - previousPlayerY) > 0.008;
+    const approaching = Number.isFinite(previousDistance) && previousDistance - distance > 0.008;
+    ent._ambientSpeechDistance = distance;
+    ent._ambientSpeechPlayerX = px;
+    ent._ambientSpeechPlayerY = py;
+    if (distance > resetRange) ent._ambientSpeechPassReady = true;
+    if (ent._ambientSpeechPassReady === undefined) ent._ambientSpeechPassReady = true;
+    if (distance > range || !ent._ambientSpeechPassReady || !playerMoved || !approaching) return false;
+    ent._ambientSpeechPassReady = false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function speakNpcOnPlayerPass(npc, now) {
+  if (!npc || npc.col === -999 || npc.row === -999 || npc.isStoryNPC || npc.isGateGuard ||
+      !playerPassesEntity(npc, 3.2, 4.5)) return false;
+  if (now - (npc._lastAmbientDialogueAt || 0) < 120000 || now - _lastNpcAmbientSpeechAt < 20000) return false;
+  const phrase = npc._fiesta
+    ? ['¡Viva!', '¡Que empiece la fiesta!', '¡Por la cosecha!', '¡Música, música!', '¡Bailemos todos!'][Math.floor(Math.random() * 5)]
+    : fraseAleatoriaDeNpc(npc.npcType || 'villager');
+  if (!phrase) return false;
+  const x = (typeof npc.x === 'number' ? npc.x : (npc.col || 0)) + 0.5;
+  const y = (typeof npc.y === 'number' ? npc.y : (npc.row || 0)) - 0.1;
+  if (window.spawnFloatingText) {
+    window.spawnFloatingText(x, y, phrase, {
+      color: npc._fiesta ? '#FFE8A0' : '#FFF',
+      life: 1500,
+      maxPlayerDistance: 4
+    });
+  }
+  npc._lastAmbientDialogueAt = now;
+  _lastNpcAmbientSpeechAt = now;
+  return true;
+}
+
 // entities.js (otro módulo) también hace hablar a los caminantes.
 window.frasesDeNpc = frasesDeNpc;
 window.fraseAleatoriaDeNpc = fraseAleatoriaDeNpc;
@@ -31210,18 +31369,10 @@ function clearFogPixel(c, r) {
 // NUEVA, que es la única zona que el lienzo viejo no cubría.
 function growFogCanvas(dc, dr) {
   try {
-    const old = _fogCanvas;
-    const next = document.createElement('canvas');
-    next.width = COLS; next.height = ROWS;
-    const g = next.getContext('2d');
-    g.fillStyle = '#000';
-    if (dc > 0) g.fillRect(0, 0, dc, ROWS);
-    else if (dc < 0) g.fillRect(COLS + dc, 0, -dc, ROWS);
-    if (dr > 0) g.fillRect(0, 0, COLS, dr);
-    else if (dr < 0) g.fillRect(0, ROWS + dr, COLS, -dr);
-    if (old && old.width > 1) g.drawImage(old, dc, dr);
-    _fogCanvas = next;
-    _fogDirty = false;
+    // Al crecer el mundo, el borde circular se recalcula sobre las dimensiones
+    // nuevas. No se arrastra una máscara rectangular antigua.
+    _fogCanvas = null;
+    _fogDirty = true;
     return true;
   } catch (e) { return false; }
 }
@@ -31242,25 +31393,35 @@ function markExploredNow(radius) {
 
 function buildFogCanvas() {
   try {
-    const ex = ensureExploredMap();
     if (!_fogCanvas || _fogCanvas.width !== COLS || _fogCanvas.height !== ROWS) {
       _fogCanvas = document.createElement('canvas');
       _fogCanvas.width = COLS; _fogCanvas.height = ROWS;
     }
     const g = _fogCanvas.getContext('2d');
-    // Relleno en bloque (mucho más rápido que 1 fillRect por celda) y luego se
-    // "agujerean" las celdas exploradas con clearRect, que también se acumulan
-    // en franjas horizontales contiguas.
     g.clearRect(0, 0, COLS, ROWS);
+    // Marco circular fijo al mundo, como el rectángulo anterior. El círculo
+    // conserva su centro y radio en coordenadas de mapa; sólo cambia al crecer.
+    const cx = (COLS - 1) * 0.5;
+    const cy = (ROWS - 1) * 0.5;
+    const rx = cx + 1;
+    const ry = cy + 1;
+    const soft = 5;
     g.fillStyle = '#000';
     for (let r = 0; r < ROWS; r++) {
-      let runStart = -1;
-      for (let c = 0; c <= COLS; c++) {
-        const unexplored = (c < COLS) && !ex[r * COLS + c];
-        if (unexplored && runStart < 0) runStart = c;
-        else if (!unexplored && runStart >= 0) { g.fillRect(runStart, r, c - runStart, 1); runStart = -1; }
+      for (let c = 0; c < COLS; c++) {
+        const dx = (c - cx) / rx;
+        const dy = (r - cy) / ry;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist >= 0.94) {
+          g.fillRect(c, r, 1, 1);
+        } else if (dist >= 0.94 - (soft / Math.max(rx, ry))) {
+          g.globalAlpha = Math.max(0, Math.min(1, (dist - (0.94 - (soft / Math.max(rx, ry)))) /
+            (soft / Math.max(rx, ry))));
+          g.fillRect(c, r, 1, 1);
+        }
       }
     }
+    g.globalAlpha = 1;
     _fogDirty = false;
     return true;
   } catch (e) { return false; }
@@ -31269,65 +31430,69 @@ function buildFogCanvas() {
 function drawFogOfWar(now) {
   try {
     if (!window._fogEnabled) return;
-    if (zoom < 0.38) return;
     if (window.currentInterior) return;
-    // Marcar lo explorado alrededor del jugador (y de los pueblos conocidos).
-    if (!_fogTickAt || now - _fogTickAt > 500) {
-      _fogTickAt = now;
-      markExploredNow(10);
-    }
-    if (!_fogCanvas || _fogDirty) buildFogCanvas();
-    if (!_fogCanvas) return;
-    const ts = getTileSize();
+    const Wscreen = anchoVista();
+    const Hscreen = altoVista();
+    const cxWorld = (COLS - 1) * 0.5;
+    const cyWorld = (ROWS - 1) * 0.5;
+    const center = worldToScreen(cxWorld, cyWorld);
+
+    let mapRadius;
     if (viewMode === 'iso') {
-      const { w, h } = getIsoTileSize();
-      const ex = window._explored;
-      // Sólo las celdas VISIBLES: recorrer el mapa entero en cada fotograma era
-      // el coste más alto del isométrico con el mundo grande.
+      const iso = getIsoTileSize();
+      mapRadius = Math.hypot(COLS * iso.w * 0.5, ROWS * iso.h * 0.5);
+    } else {
       const ts = getTileSize();
-      const vc0 = Math.max(0, Math.floor((-camX) / ts) - 3);
-      const vc1 = Math.min(COLS - 1, Math.ceil((anchoVista() - camX) / ts) + 3);
-      const vr0 = Math.max(0, Math.floor((-camY) / ts) - 3);
-      const vr1 = Math.min(ROWS - 1, Math.ceil((altoVista() - camY) / ts) + 3);
-      ctx.save();
-      ctx.fillStyle = '#000';
-      for (let r = vr0; r <= vr1; r++) {
-        for (let c = vc0; c <= vc1; c++) {
-          if (ex[r * COLS + c]) continue;
-          const p = worldToScreen(c, r);
-          if (p.x + w < 0 || p.x - w > anchoVista() || p.y + h < 0 || p.y > altoVista()) continue;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + w / 2, p.y + h / 2);
-          ctx.lineTo(p.x, p.y + h);
-          ctx.lineTo(p.x - w / 2, p.y + h / 2);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-      return;
+      mapRadius = Math.hypot(COLS * ts * 0.5, ROWS * ts * 0.5);
     }
-    // Ortogonal: el mapa es un rectángulo, así que basta un drawImage escalado
-    // (con suavizado para que el borde no salga a celdas cuadradas).
-    const origin = worldToScreen(0, 0);
-    const prevSmoothing = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = true;
-    // El rectángulo del mundo mide COLS celdas de ancho y ROWS de alto. Antes se
-    // usaba `COLS * ts` también de ALTO (mezclaba columnas y filas): la niebla se
-    // pintaba enorme y, al alejar en isométrico, tapaba toda la escena.
-    ctx.drawImage(_fogCanvas, 0, 0, COLS, ROWS, _snapPx(origin.x), _snapPx(origin.y), _renderSubpixel ? (COLS * ts) : Math.round(COLS * ts), _renderSubpixel ? (ROWS * ts) : Math.round(ROWS * ts));
-    ctx.imageSmoothingEnabled = prevSmoothing;
+    const corners = [
+      Math.hypot(0 - center.x, 0 - center.y),
+      Math.hypot(Wscreen - center.x, 0 - center.y),
+      Math.hypot(0 - center.x, Hscreen - center.y),
+      Math.hypot(Wscreen - center.x, Hscreen - center.y)
+    ];
+    const screenRadius = Math.max.apply(null, corners);
+    const zoomRange = Math.max(0.01, 0.36 - ZOOM_MIN);
+    const atCloseZoom = Math.max(0, Math.min(1, (zoom - ZOOM_MIN) / zoomRange));
+    // Zoom mínimo: el círculo llega hasta las esquinas. Al alejar menos, se
+    // conserva alrededor del perímetro del mundo.
+    const outer = atCloseZoom < 1
+      ? mapRadius + (screenRadius - mapRadius) * (1 - atCloseZoom)
+      : mapRadius + 18;
+    const inner = Math.max(1, outer * 0.70);
+
+    ctx.save();
+    ctx.setTransform(ESCALA_RENDER, 0, 0, ESCALA_RENDER, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    // Velo por ENCIMA del mundo. Antes se rellenaba el lienzo de negro y se
+    // recortaba el círculo con destination-out: eso no destapa lo de debajo,
+    // lo borra. Con el zoom alejado el círculo cubre toda la ventana y el mapa
+    // desaparece (sólo quedan el HUD y las nubes, que se pintan después).
+    const veil = ctx.createRadialGradient(center.x, center.y, inner, center.x, center.y, outer);
+    veil.addColorStop(0, 'rgba(0,0,0,0)');
+    veil.addColorStop(0.58, 'rgba(0,0,0,0)');
+    veil.addColorStop(0.82, 'rgba(0,0,0,0.28)');
+    veil.addColorStop(0.96, 'rgba(0,0,0,0.88)');
+    veil.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, Wscreen, Hscreen);
+    ctx.restore();
   } catch (e) {}
 }
 
 try {
   window.MESO_FOG = {
-    enable: (v) => { window._fogEnabled = (v === undefined) ? true : !!v; _fogDirty = true; return window._fogEnabled; },
-    toggle: () => { window._fogEnabled = !window._fogEnabled; _fogDirty = true; return window._fogEnabled; },
-    clear: () => { ensureExploredMap().fill(0); _fogDirty = true; },
-    revealAll: () => { ensureExploredMap().fill(1); _fogDirty = true; },
-    stats: () => { const ex = ensureExploredMap(); let n = 0; for (let i = 0; i < ex.length; i++) if (ex[i]) n++; return { activa: !!window._fogEnabled, exploradas: n, total: ex.length, pct: +(100 * n / ex.length).toFixed(1) }; }
+    enable: (v) => { window._fogEnabled = (v === undefined) ? true : !!v; return window._fogEnabled; },
+    toggle: () => { window._fogEnabled = !window._fogEnabled; return window._fogEnabled; },
+    clear: () => { ensureExploredMap().fill(0); },
+    revealAll: () => { ensureExploredMap().fill(1); },
+    stats: () => ({
+      activa: !!window._fogEnabled,
+      modo: 'bordes-fijos',
+      exploradas: 0,
+      total: COLS * ROWS,
+      pct: 100
+    })
   };
 } catch (e) {}
 
@@ -31356,7 +31521,7 @@ function drawMiniMap(ctx, W, H) {
     if (buildMiniMapCache(mapW, mapH, scaleX, scaleY)) _miniMapCacheAt = _mmNow;
   }
   if (_miniMapCache) { try { ctx.drawImage(_miniMapCache, ox, oy); } catch (e) {} }
-  // La niebla también en el minimapa: mismo lienzo de 1 px por celda, escalado.
+  // La niebla del minimapa usa exactamente la misma máscara fija del mundo.
   try {
     if (window._fogEnabled && _fogCanvas) {
       ctx.imageSmoothingEnabled = true;
@@ -32641,6 +32806,8 @@ document.addEventListener('mouseup', (e) => {
 let targetZoom = zoom;
 let zoomLerpSpeed = 0.18; // higher = faster
 let zoomAnimating = false;
+let _zoomCacheSettledAt = 0;
+let _zoomCacheCleanupPending = false;
 
 // ¿El clic lo tiene que consumir el diálogo? (hay opciones a la espera, o se
 // acaba de elegir una). Mientras se elige no se dispara el arma, ni se abre la
@@ -33679,6 +33846,21 @@ document.addEventListener('keydown', e => {
     if (window._introSeq && !window._introSeq.done) { try { advanceIntroSequence(); } catch (_) {} e.preventDefault(); return; }
     const it = window._interactionTarget;
     if (it) {
+      if (it.kind === 'interior-exit-marker') {
+        try { if (window.exitInterior) window.exitInterior(); } catch (_) {}
+        e.preventDefault(); return;
+      }
+      if (it.kind === 'interior-action') {
+        const ref = it.ref || {};
+        try {
+          if (ref.actionId && window._interiorActions && typeof window._interiorActions[ref.actionId] === 'function') {
+            window._interiorActions[ref.actionId](ref);
+          } else {
+            notify && notify(ref.label || 'Acción');
+          }
+        } catch (_) {}
+        e.preventDefault(); return;
+      }
       // NPC interaction — opens cinematic dialogue panel (story or generic)
       if (it.kind === 'player' && it.ref && it.ref.id && it.ref.id.indexOf('npc-') === 0) {
         try { openNpcDialogue(it.ref); } catch (_) {}

@@ -71,10 +71,13 @@ const server = http.createServer((req, res) => {
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
+    const cacheControl = (ext === '.js' || ext === '.mjs' || ext === '.html' || ext === '.json')
+      ? 'no-cache'
+      : 'public, max-age=86400';
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': 'no-store'
+      'Cache-Control': cacheControl
     });
     fs.createReadStream(filePath).pipe(res);
   });

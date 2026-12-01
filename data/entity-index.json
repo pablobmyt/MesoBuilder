@@ -1,11 +1,11 @@
 {
-  "generado": "2026-11-30T16:34:09.305Z",
+  "generado": "2026-12-01T18:15:42.163Z",
   "nota": "Generado por tools/build-entity-index.mjs. Es la lista que enseña el editor de entidades (npm run editor).",
-  "total": 125,
+  "total": 122,
   "grupos": [
     {
       "nombre": "Suelos (baldosas)",
-      "cuantos": 4
+      "cuantos": 1
     },
     {
       "nombre": "Personajes y animales",
@@ -47,80 +47,59 @@
   "problemas": [],
   "claves": [
     {
-      "clave": "suelo_arena",
-      "grupo": "Suelos (baldosas)",
-      "nota": "desierto, aluvial y salino",
-      "origen": "fijo",
-      "orden": 1
-    },
-    {
-      "clave": "suelo_tierra",
-      "grupo": "Suelos (baldosas)",
-      "nota": "estepa, hierba, ribera, marisma y bosque",
-      "origen": "fijo",
-      "orden": 2
-    },
-    {
-      "clave": "suelo_arcilla",
-      "grupo": "Suelos (baldosas)",
-      "nota": "colinas",
-      "origen": "fijo",
-      "orden": 3
-    },
-    {
       "clave": "suelo_agua",
       "grupo": "Suelos (baldosas)",
       "nota": "agua",
       "origen": "fijo",
-      "orden": 4
+      "orden": 1
     },
     {
       "clave": "PERSONAJE",
       "grupo": "Personajes y animales",
       "nota": "el jugador",
       "origen": "fijo",
-      "orden": 5
+      "orden": 2
     },
     {
       "clave": "NPC",
       "grupo": "Personajes y animales",
       "nota": "aldeanos y PNJ",
       "origen": "fijo",
-      "orden": 6
+      "orden": 3
     },
     {
       "clave": "PERRO",
       "grupo": "Personajes y animales",
       "nota": "Kidu",
       "origen": "fijo",
-      "orden": 7
+      "orden": 4
     },
     {
       "clave": "CABALLO",
       "grupo": "Personajes y animales",
       "nota": "caballo",
       "origen": "fijo",
-      "orden": 8
+      "orden": 5
     },
     {
       "clave": "LOBO",
       "grupo": "Personajes y animales",
       "origen": "fijo",
-      "orden": 9,
+      "orden": 6,
       "nota": ""
     },
     {
       "clave": "CONEJO",
       "grupo": "Personajes y animales",
       "origen": "fijo",
-      "orden": 10,
+      "orden": 7,
       "nota": ""
     },
     {
       "clave": "ZORRO",
       "grupo": "Personajes y animales",
       "origen": "fijo",
-      "orden": 11,
+      "orden": 8,
       "nota": ""
     },
     {
@@ -4804,7 +4783,7 @@
       "grupo": "Edificios",
       "nota": "recortes observatory_sup / observatory_iso",
       "origen": "fijo",
-      "orden": 12,
+      "orden": 9,
       "def": {
         "grid": 32,
         "gridW": 32,

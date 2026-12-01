@@ -1,7 +1,7 @@
 // electron/preload.js
 // Reads JSON data files from disk and exposes them to the renderer process.
 // This works around the fact that fetch() fails for file:// URLs in Electron/Chromium.
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -104,6 +104,7 @@ contextBridge.exposeInMainWorld('__mesoPreload', {
   interiors,
   spriteAdjustments,
   structures,
+  saveSpriteAdjustments: (jsonText) => ipcRenderer.invoke('mesobuilder-save-sprite-adjustments', jsonText),
   // Flag so the engine knows it's running in Electron with preloaded data
   isElectron: true,
   // Dev mode: clear all localStorage caches on startup

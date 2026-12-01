@@ -142,29 +142,6 @@ export function tickEntities(now) {
             break;
           }
         }
-        // occasional speech
-        if (Math.random() < 0.12) {
-          try {
-            const dlgType = en.npcType || 'villager';
-            // Frase POR ÉPOCA cuando el motor expone el ayudante (el fichero de
-            // diálogos trae frases de la URSS y juegos propios para Mesopotamia y
-            // medieval); si no, se usa el respaldo de siempre.
-            let ph = '';
-            if (typeof window.fraseAleatoriaDeNpc === 'function') {
-              ph = window.fraseAleatoriaDeNpc(dlgType) || '';
-            } else {
-              const cfg = window.NPC_DIALOGUES[dlgType] || null;
-              if (cfg && Array.isArray(cfg.phrases) && cfg.phrases.length > 0) {
-                ph = cfg.phrases[Math.floor(Math.random() * cfg.phrases.length)];
-              }
-            }
-            if (ph) {
-              // floating text near NPC
-              if (window.spawnFloatingText) window.spawnFloatingText(en.col + 0.5, en.row - 0.1, ph, '#FFF');
-              else if (window.floatingTexts) window.floatingTexts.push({ born: now, life: 2600, x: 0, y: 0, yv: -0.3, color: '#FFF', text: ph, col: en.col, row: en.row });
-            }
-          } catch (e) {}
-        }
       }
     }
   } catch (e) {}

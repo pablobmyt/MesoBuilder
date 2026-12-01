@@ -91,6 +91,12 @@
   .caja > h3:first-child { margin-top: 0; }
   .rejilla-campos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .rejilla-campos label { margin-top: 0; }
+  .variante-lista { display:grid; gap:6px; margin:6px 0; }
+  .variante-item { display:flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:7px; padding:6px; }
+  .variante-item.act { border-color:var(--gold); background:rgba(227,201,140,.10); }
+  .variante-item button { flex:1; text-align:left; }
+  .variante-item .quitar { flex:0 0 auto; color:var(--bad); padding:4px 8px; }
+  .seccion-editor { border:1px solid var(--line); border-radius:8px; padding:8px; margin-top:8px; background:rgba(0,0,0,.14); }
   #subentidades { display: grid; gap: 6px; margin-top: 6px; }
   #subentidades select { width: 100%; }
   #subentidadLista { display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow: auto; }
@@ -193,8 +199,38 @@
   </div>
   <p class="ayuda" id="ayudaSistema"></p>
   <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
-
-  <h3>4 · Vistas</h3>
+  <details class="seccion-editor" open>
+    <summary><b>Variantes</b></summary>
+    <div id="varianteLista" class="variante-lista"></div>
+    <div class="fila">
+      <input id="varianteNombre" type="text" placeholder="Nombre (p. ej. Casa barro)">
+      <button id="varianteNueva">Nueva</button>
+    </div>
+    <p class="ayuda">Cada variante puede tener otras vistas y otro interior. El juego elige aleatoriamente una variante al colocar la entidad.</p>
+  </details>
+  <details class="seccion-editor" open>
+    <summary><b>Interior</b></summary>
+    <select id="varianteInterior">
+      <option value="">Sin interior</option>
+      <option value="house">Casa</option>
+      <option value="house-small">Casa pequeña</option>
+      <option value="house_large">Casa grande</option>
+      <option value="house_garden">Casa con jardín</option>
+      <option value="barracks">Cuartel</option>
+      <option value="baths">Termas</option>
+      <option value="granary">Granero</option>
+      <option value="market">Mercado</option>
+      <option value="residential_tower">Torre residencial</option>
+      <option value="temple">Templo</option>
+      <option value="workshop">Taller</option>
+    </select>
+    <div class="fila" style="margin-top:6px">
+      <button id="abrirEditorInterior" type="button">Abrir editor de interiores</button>
+      <button id="cargarInteriorActual" type="button">Cargar predefinido</button>
+    </div>
+  </details>
+  <details class="seccion-editor" open>
+    <summary><b>4 · Vistas</b></summary>
   <div id="slots" class="slots"></div>
   <div class="fila" style="margin-top:8px">
     <button id="btnCapturar">Capturar recorte aquí</button>
@@ -232,6 +268,7 @@
     <option value="1">Sí: deja margen para caer en la huella (recomendado)</option>
     <option value="0">No: el sprite llena toda la caja (25 % más grande)</option>
   </select>
+  </details>
   <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
 
   <!-- ── Animaciones ───────────────────────────────────────────────────────
@@ -240,7 +277,8 @@
        cuadro es un recorte del PNG (una celda de la rejilla). El juego usa
        «andar» cuando el personaje camina y «parado» cuando se queda quieto; en
        edificios, la primera animación de la vista. -->
-  <h3>5 · Animaciones</h3>
+  <details class="seccion-editor" open>
+    <summary><b>5 · Animaciones</b></summary>
   <div class="fila">
     <input id="animNombre" list="animNombres" type="text" placeholder="andar">
     <input id="animFps" type="number" min="1" max="30" value="8" title="Fotogramas por segundo" style="max-width:74px">
@@ -271,9 +309,11 @@
   </div>
   <div id="animTira" class="tira" style="margin-top:8px"></div>
   <p class="ayuda" id="animAyuda"></p>
+  </details>
   <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
 
-  <h3>6 · Guardar</h3>
+  <details class="seccion-editor" open>
+    <summary><b>6 · Guardar</b></summary>
   <div class="fila" style="margin-bottom:6px">
     <button id="btnAplicar">Guardar en el proyecto</button>
     <button id="btnBorrar">Borrar todo</button>
@@ -291,6 +331,7 @@
   <span class="kbd">data/sheets/</span> al guardar</b>: el juego no puede recortar de un fichero
   que no tiene. Recarga el juego (F5) y ya se ve. «Exportar JSON» descarga una copia, sólo si la
   quieres a mano.</p>
+  </details>
   <h3 style="margin-top:12px">Vista previa</h3>
   <div id="vistaPrevia"></div>
 </aside>
@@ -343,6 +384,7 @@ const est = {
   extras: {},             // claves del JSON que no son hoja/entidades (se conservan)
   cargado: false,         // ¿se ha podido LEER data/entity-views.json? (sin esto no se guarda)
   sel: null,
+  variante: null,
   slot: 'iso',
   rect: null,             // recorte en curso (px del PNG)
   // ── Rejilla de la hoja (separar automáticamente) ──────────────────────────
@@ -380,6 +422,7 @@ async function sondearApi(base, ms) {
 }
 
 function pintarEstadoApi() {
+  try { refrescarListaInteriores(); } catch (e) {}
   const el = $('apiEstado');
   const extra = $('apiAviso');
   if (!el) return;
@@ -427,6 +470,21 @@ function asegurarApi() {
   return descubriendo;
 }
 
+async function refrescarListaInteriores() {
+  const select=$('varianteInterior');
+  if(!select)return;
+  const actual=select.value;
+  let nombres=[];
+  try {
+    await asegurarApi();
+    const r=await fetch((API_BASE||'')+'/api/interiores',{cache:'no-store'});
+    if(r.ok){const j=await r.json();if(Array.isArray(j.interiores))nombres=j.interiores;}
+  } catch(e){}
+  if(!nombres.length)nombres=['house','house-small','house_large','house_garden','barracks','baths','granary','market','residential_tower','temple','workshop','house_player_home'];
+  select.innerHTML='<option value="">Sin interior</option>'+nombres.map(n=>'<option value="'+n+'">'+n+'</option>').join('');
+  if(actual)select.value=actual;
+}
+
 async function enviarVistas(datos) {
   const r = await fetch(API_BASE + API_VISTAS, {
     method: 'POST',
@@ -453,6 +511,10 @@ const rutaProyecto = (p) => (/^([a-z]+:|\/|data:)/i.test(p) ? p : RAIZ_PROYECTO 
 // del JSON) y se avisa de que es compartida.
 function rutaHojaDe(clave) {
   const e = clave && est.entidades[clave];
+  if (est.variante && e && Array.isArray(e.variantes)) {
+    const v = e.variantes.find(v => v.id === est.variante);
+    if (v && v.hoja) return v.hoja;
+  }
   return (e && e.hoja) || est.hojaPorDefecto || '';
 }
 
@@ -465,7 +527,7 @@ function cargarHoja(ruta, opciones) {
     return;
   }
   if (op.asignarA !== false) {
-    if (est.sel) def(est.sel).hoja = pedida;      // la hoja es de ESTA entidad
+    if (est.sel) (datosActivos() || def(est.sel)).hoja = pedida;
     else est.hojaPorDefecto = pedida;             // sin entidad: es la compartida
   }
   const propia = !!(est.sel && est.entidades[est.sel] && est.entidades[est.sel].hoja);
@@ -507,6 +569,7 @@ function cargarHoja(ruta, opciones) {
 // ya tiene recortes, se encuadra el zoom sobre ellos para verlos de un golpe.
 function seleccionar(clave) {
   est.sel = clave;
+  est.variante = null;
   est.rect = null;
   est.subentidad = null;
   // La rejilla, las celdas y la animación son DE LA ENTIDAD: al cambiar de entidad
@@ -871,11 +934,8 @@ $('lienzo').addEventListener('pointerup', (ev) => {
 // funciona como antes (JSON + fijos) para no quedarse sin lista.
 async function cargarNombres() {
   const fijos = ['PERSONAJE', 'NPC', 'PERRO', 'CABALLO', 'LOBO', 'CONEJO', 'ZORRO'];
-  // SUELOS: baldosas del terreno. El motor las busca por estos nombres exactos
-  // (ver `SUELO_POR_BIOMA` en `engine/game-engine.js`): arena (desierto, aluvial,
-  // salino), tierra (estepa, hierba, ribera, marisma, bosque), arcilla (colinas)
-  // y agua. Van las primeras de la lista para tenerlas a mano.
-  const suelos = ['suelo_arena', 'suelo_tierra', 'suelo_arcilla', 'suelo_agua'];
+  // Sólo se conserva la baldosa opcional de agua; el resto del terreno es procedural.
+  const suelos = ['suelo_agua'];
   // OBSERVATORIO: no está en `entity-pixels.json` (su sprite provisional lo
   // registra el motor en memoria, ver `registerObservatorySprite`), pero hay que
   // poder recortarle el PNG como a cualquier otro edificio. Sus recortes son
@@ -938,6 +998,25 @@ function esPersonaje(n) { return PERSONAJE_DIRECCIONES && /PERSONAJE|NPC|PERRO|C
 
 // El buscador y los filtros de la lista repintan la lista.
 $('buscar').addEventListener('input', pintarLista);
+$('varianteNueva').addEventListener('click', nuevaVariante);
+$('varianteNombre').addEventListener('keydown', (e) => { if (e.key === 'Enter') nuevaVariante(); });
+$('abrirEditorInterior').addEventListener('click', () => {
+  const id=$('varianteInterior').value || 'house';
+  window.open(RAIZ_PROYECTO+'tools/Support/interior-editor.html?id='+encodeURIComponent(id),'mesoInteriorEditor');
+});
+$('cargarInteriorActual').addEventListener('click', () => {
+  const id=$('varianteInterior').value;
+  if(!id){aviso('Selecciona primero un interior',true);return;}
+  window.open(RAIZ_PROYECTO+'tools/Support/interior-editor.html?id='+encodeURIComponent(id),'mesoInteriorEditor');
+});
+$('varianteInterior').addEventListener('change', (e) => {
+  if (!est.sel) return;
+  const d = datosActivos();
+  if (!d) return;
+  d.interiorId = e.target.value || null;
+  if (!d.interiorId) delete d.interiorId;
+  aviso(d.interiorId ? 'Interior asignado: ' + d.interiorId : 'Variante sin interior');
+});
 $('soloAnim').addEventListener('change', pintarLista);
 if ($('soloSin')) $('soloSin').addEventListener('change', pintarLista);
 
@@ -945,7 +1024,10 @@ if ($('soloSin')) $('soloSin').addEventListener('change', pintarLista);
 // escribir nada: sólo se crea la entrada cuando de verdad se edita algo).
 function animacionesDeEntidad(n) {
   const e = n && est.entidades[n];
-  return (e && e.animaciones && typeof e.animaciones === 'object') ? Object.keys(e.animaciones) : [];
+  const propias = (e && e.animaciones && typeof e.animaciones === 'object') ? Object.keys(e.animaciones) : [];
+  const variantes = Array.isArray(e && e.variantes) ? e.variantes : [];
+  const extras = variantes.flatMap(v => v.animaciones && typeof v.animaciones === 'object' ? Object.keys(v.animaciones) : []);
+  return Array.from(new Set(propias.concat(extras)));
 }
 
 // Texto de una animación para el globo (título) de la lista.
@@ -1035,15 +1117,117 @@ function def(n) {
   if (!est.entidades[n]) est.entidades[n] = { sistema: 'antiguo', vistas: {}, subentidades: [], ajusteHuella: true };
   if (!est.entidades[n].vistas) est.entidades[n].vistas = {};
   if (!Array.isArray(est.entidades[n].subentidades)) est.entidades[n].subentidades = [];
+  if (!Array.isArray(est.entidades[n].variantes)) est.entidades[n].variantes = [];
   return est.entidades[n];
+}
+
+function varianteActiva() {
+  if (!est.sel) return null;
+  const d = def(est.sel);
+  if (!est.variante) return null;
+  return d.variantes.find(v => v.id === est.variante) || null;
+}
+
+function datosActivos() {
+  if (!est.sel) return null;
+  return varianteActiva() || def(est.sel);
+}
+
+function pintarVariantes() {
+  const cont = $('varianteLista');
+  if (!cont) return;
+  cont.innerHTML = '';
+  if (!est.sel) return;
+  const d = def(est.sel);
+  if (!d.variantes.length) {
+    const base = document.createElement('div');
+    base.className = 'variante-item act';
+    base.innerHTML = '<button type="button">Base (sin variante)</button>';
+    base.querySelector('button').addEventListener('click', () => seleccionarVariante(null));
+    cont.appendChild(base);
+    return;
+  }
+  const base = document.createElement('div');
+  base.className = 'variante-item' + (!est.variante ? ' act' : '');
+  base.innerHTML = '<button type="button">Base (siempre disponible)</button>';
+  base.querySelector('button').addEventListener('click', () => seleccionarVariante(null));
+  cont.appendChild(base);
+  d.variantes.forEach(v => {
+    const item = document.createElement('div');
+    item.className = 'variante-item' + (est.variante === v.id ? ' act' : '');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = v.nombre || v.id;
+    btn.addEventListener('click', () => seleccionarVariante(v.id));
+    const quitar = document.createElement('button');
+    quitar.type = 'button';
+    quitar.className = 'quitar';
+    quitar.textContent = '×';
+    quitar.title = 'Eliminar variante';
+    quitar.addEventListener('click', () => eliminarVariante(v.id));
+    item.appendChild(btn); item.appendChild(quitar); cont.appendChild(item);
+  });
+}
+
+function seleccionarVariante(id) {
+  est.variante = id || null;
+  est.rect = null;
+  est.celda = null;
+  est.subentidad = null;
+  est.anim = null;
+  pintarVariantes();
+  pintarSlots();
+  pintarVistaSelect();
+  pintarAnimaciones();
+  dibujar();
+  const activo = datosActivos();
+  $('varianteInterior').value = activo && activo.interiorId ? activo.interiorId : '';
+  if (est.variante) {
+    const ruta = rutaHojaDe(est.sel);
+    if (ruta && (!est.hojaCargada || est.hojaCargada !== ruta)) cargarHoja(ruta, { asignarA: false });
+  }
+}
+
+function nuevaVariante() {
+  if (!est.sel) { aviso('Elige una entidad', true); return; }
+  const d = def(est.sel);
+  let nombre = $('varianteNombre').value.trim();
+  if (!nombre) nombre = 'Variante ' + (d.variantes.length + 1);
+  const id = (nombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'variante') + '-' + (Date.now().toString(36));
+  d.variantes.push({
+    id,
+    nombre,
+    sistema: d.sistema || 'nuevo',
+    hoja: d.hoja || null,
+    vistas: JSON.parse(JSON.stringify(d.vistas || {})),
+    animaciones: JSON.parse(JSON.stringify(d.animaciones || {})),
+    subentidades: JSON.parse(JSON.stringify(d.subentidades || [])),
+    ajusteHuella: d.ajusteHuella !== false,
+    interiorId: d.interiorId || null
+  });
+  $('varianteNombre').value = '';
+  seleccionarVariante(id);
+  pintarLista();
+  aviso('Creada variante «' + nombre + '»');
+}
+
+function eliminarVariante(id) {
+  if (!est.sel) return;
+  const d = def(est.sel);
+  d.variantes = d.variantes.filter(v => v.id !== id);
+  if (est.variante === id) seleccionarVariante(null);
+  pintarVariantes();
+  pintarLista();
+  aviso('Variante eliminada');
 }
 
 function pintarSlots() {
   const cont = $('slots');
   cont.innerHTML = '';
+  pintarVariantes();
   $('deQuien').textContent = est.sel ? '· de ' + est.sel : '· compartida';
   if (!est.sel) { cont.innerHTML = '<p class="ayuda">Elige una entidad a la izquierda.</p>'; return; }
-  const d = def(est.sel);
+  const d = datosActivos() || def(est.sel);
   const lista = esPersonaje(est.sel) ? PERSONAJE_DIRECCIONES : EDIFICIOS_DIRECCIONES;
   if (!lista.some((s) => s.id === est.slot)) est.slot = lista[0].id;
   $('sysAntiguo').classList.toggle('act', d.sistema !== 'nuevo');
@@ -1095,7 +1279,7 @@ function subentidadesPorDefecto(n, d) {
 
 function subentidadActiva() {
   if (!est.sel) return null;
-  const d = def(est.sel);
+  const d = datosActivos() || def(est.sel);
   subentidadesPorDefecto(est.sel, d);
   if (est.subentidad) return d.subentidades.find((s) => s.id === est.subentidad) || null;
   return d.subentidades[0] || null;
@@ -1103,7 +1287,7 @@ function subentidadActiva() {
 
 function pintarSubentidades() {
   if (!est.sel) return;
-  const d = def(est.sel);
+  const d = datosActivos() || def(est.sel);
   subentidadesPorDefecto(est.sel, d);
   const select = $('subentidadSelect');
   select.innerHTML = '';
@@ -1554,7 +1738,7 @@ function restaurarRejillaDeEntidad() {
 // juego las usa: «andar» al caminar y «parado» al quedarse quieto; en edificios,
 // la primera animación de esa vista.
 function animacionesDe(n) {
-  const d = def(n);
+  const d = n === est.sel ? (datosActivos() || def(n)) : def(n);
   if (!d.animaciones || typeof d.animaciones !== 'object') d.animaciones = {};
   return d.animaciones;
 }
@@ -1682,7 +1866,8 @@ function guardarAnimacion() {
     cuadros: Array.isArray(ya.cuadros) ? ya.cuadros : []
   };
   est.anim = clave;
-  def(est.sel).sistema = 'nuevo';
+  const activo = datosActivos() || def(est.sel);
+  activo.sistema = 'nuevo';
   pintarLista(); pintarSlots(); pintarVistaSelect(); pintarAnimaciones();
   aviso('Animación «' + clave + '» (' + vista + ', ' + fps + ' fps, ' +
     anims[clave].cuadros.length + ' cuadros)');
@@ -1697,7 +1882,7 @@ $('btnRepartirRejilla').addEventListener('click', () => {
   if (!est.sel) { aviso('Elige antes una entidad', true); return; }
   if (!est.rejilla) { aviso('Detecta o aplica antes una rejilla', true); return; }
   const lista = esPersonaje(est.sel) ? PERSONAJE_DIRECCIONES : EDIFICIOS_DIRECCIONES;
-  const d = def(est.sel);
+  const d = datosActivos() || def(est.sel);
   d.sistema = 'nuevo';
   let puestas = 0;
   lista.forEach((s, i) => {
@@ -1718,7 +1903,7 @@ $('btnAnimQuitar').addEventListener('click', () => {
   const anims = animacionesDe(est.sel);
   if (!anims[est.anim]) return;
   delete anims[est.anim];
-  if (!Object.keys(anims).length) delete def(est.sel).animaciones;
+  if (!Object.keys(anims).length) delete (datosActivos() || def(est.sel)).animaciones;
   est.anim = null;
   // La lista lleva el globo con cuántas animaciones tiene cada entidad: al quitar
   // una hay que repintarla o el número se queda viejo.
@@ -1776,37 +1961,42 @@ $('buscar').addEventListener('input', pintarLista);
 $('sysAntiguo').addEventListener('click', () => { if (!est.sel) return; def(est.sel).sistema = 'antiguo'; pintarLista(); pintarSlots(); });
 $('sysNuevo').addEventListener('click', () => { if (!est.sel) return; def(est.sel).sistema = 'nuevo'; pintarLista(); pintarSlots(); });
 $('ajusteHuella').addEventListener('change', (e) => { if (est.sel) def(est.sel).ajusteHuella = e.target.value === '1'; });
-$('btnCapturar').addEventListener('click', () => {
+function capturarActual() {
   if (!est.sel) { aviso('Elige una entidad', true); return; }
   if (!est.rect) { aviso('Arrastra antes sobre el PNG para recortar', true); return; }
-  const d = def(est.sel);
+  const d = datosActivos() || def(est.sel);
   d.sistema = 'nuevo';
-  if (est.subentidad) {
+  if (est.hojaCargada) d.hoja = est.hojaCargada;
+  if (est.subentidad && !est.variante) {
     subentidadesPorDefecto(est.sel, d);
     const pieza = d.subentidades.find((s) => s.id === est.subentidad);
     if (!pieza) { aviso('Selecciona una subentidad', true); return; }
     if (!pieza.vistas) pieza.vistas = {};
-    pieza.vistas[est.slot] = Object.assign({}, est.rect);
+    pieza.vistas[est.slot] = { x: est.rect.x, y: est.rect.y, w: est.rect.w, h: est.rect.h };
     // Los muros se dibujan por la entidad principal (`wall_segment_h`,
     // `wall_segment_v`, `wall_side`, `wall_tower`). Las subentidades sólo son
     // piezas de composición en el editor y el motor no las consulta. Sin copiar
     // el recorte a d.vistas el botón "Capturar" parecía guardarlo, pero el juego
     // seguía mostrando el sprite anterior.
     if (/wall|muralla/i.test(est.sel || '')) {
-      d.vistas[est.slot] = Object.assign({}, est.rect);
+      d.vistas[est.slot] = { x: est.rect.x, y: est.rect.y, w: est.rect.w, h: est.rect.h };
     }
   } else {
-    d.vistas[est.slot] = Object.assign({}, est.rect);
+    d.vistas[est.slot] = { x: est.rect.x, y: est.rect.y, w: est.rect.w, h: est.rect.h };
   }
   pintarLista(); pintarSlots(); dibujar();
-  aviso('«' + est.slot + '» de ' + est.sel + ': ' + est.rect.w + '×' + est.rect.h + ' · guardando…');
+  const destino = est.variante
+    ? ('variante «' + (varianteActiva().nombre || varianteActiva().id) + '»')
+    : ('base');
+  aviso('«' + est.slot + '» de ' + est.sel + ' [' + destino + ']: ' + est.rect.w + '×' + est.rect.h + ' · guardando…');
   // El recorte debe persistir al pulsar este botón. Antes solo cambiaba el estado
   // de la página y podía perderse si no se pulsaba también "Guardar en el proyecto".
   $('btnAplicar').click();
-});
+}
+$('btnCapturar').addEventListener('click',capturarActual);
 $('btnLimpiarSlot').addEventListener('click', () => {
   if (!est.sel) return;
-  const d = def(est.sel);
+  const d = datosActivos() || def(est.sel);
   if (est.subentidad) {
     const pieza = d.subentidades.find((s) => s.id === est.subentidad);
     if (pieza && pieza.vistas) delete pieza.vistas[est.slot];
@@ -2007,6 +2197,7 @@ cargarNombres();
 // busca en paralelo: así la búsqueda no retrasa la carga del editor.
 cargarVistasGuardadas();
 asegurarApi();
+refrescarListaInteriores();
 dibujar();
 </script>
 </body>

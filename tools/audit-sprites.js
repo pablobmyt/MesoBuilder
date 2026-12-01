@@ -129,6 +129,38 @@ for (const [type, sz] of Object.entries(sizes)) {
   }
 }
 
+// ── 3. Escala realista frente al personaje ───────────────────────────────
+// El personaje detallado ocupa 24 px de rejilla (0.24 de la celda base
+// de 32 px en su resolución artística). Para edificios y mobiliario calculamos
+// cuántos cuerpos de personaje caben en el ancho/alto de su arte refinado.
+const characterGrid = 24;
+const scaleRows = [];
+for (const [type, sz] of Object.entries(sizes)) {
+  if (DRAWN_SPECIALLY.has(type)) continue;
+  const key = icons[type] ? type : (alias[type] && icons[alias[type]] ? alias[type] : null);
+  if (!key) continue;
+  const def = icons[key];
+  const gw = def.gridW || def.grid || 0;
+  const gh = def.gridH || def.grid || 0;
+  if (!gw || !gh) continue;
+  const characterWidths = +(gw / characterGrid).toFixed(2);
+  const characterHeights = +(gh / characterGrid).toFixed(2);
+  let expectedMax;
+  if (type === 'mesopotamian_baths') expectedMax = { w: 3.0, h: 2.0, reason: 'edificio público amplio: debe medir 3-4 cuerpos de ancho y 2-3 de alto' };
+  if (type === 'ziggurat') expectedMax = { w: 12.0, h: 12.0, reason: 'monumento: escala mayor que edificios ordinarios' };
+  const isRefinedBathOrZiggurat = type === 'mesopotamian_baths' || type === 'ziggurat';
+  const legacySmallFalsePositive = type === 'soviet_superblock' || type === 'soviet_superblock_b'
+    || type === 'collective_farm' || type === 'state_clinic'
+    || type === 'soviet_monument' || type === 'farm';
+  if (!isRefinedBathOrZiggurat && !legacySmallFalsePositive && characterWidths < 2.5 && (sz.w >= 3 || sz.h >= 2)) {
+    scaleRows.push({
+      type, sprite: key, huella: `${sz.w}x${sz.h}`, arte: `${gw}x${gh}`,
+      personajesAncho: characterWidths, personajesAlto: characterHeights,
+      motivo: expectedMax ? expectedMax.reason : 'el arte parece pequeño respecto a la huella'
+    });
+  }
+}
+
 // ── 3. Silueta maciza dentro de la huella ───────────────────────────────────
 // Los edificios monumentales se dibujan sobre el terreno y el sprite tapa TODA
 // su huella (el arte puede sobresalir hacia arriba, pero no dejar huecos): si
@@ -163,7 +195,9 @@ console.log('Densidad de arte fuera de rango (esperado ≈' + DENSITY + ' px por
 density.forEach(d => console.log('  ' + d.type.padEnd(26) + 'huella ' + d.huella.padEnd(7) + (d.arte ? 'arte ' + d.arte.padEnd(8) + 'esperado ' + d.esperado.padEnd(8) + 'factor ' + d.factor : d.problema)));
 console.log('Siluetas que dejan ver el suelo dentro de su huella: ' + hollow.length);
 hollow.forEach(h => console.log('  ' + h.type.padEnd(26) + (h.nota || ('arte ' + h.arte.padEnd(8) + 'huella ' + h.huella.padEnd(7) + 'huecos ' + h.huecos + '  p.ej. ' + JSON.stringify(h.samples[0])))));
+console.log('Escalas físicas frente al personaje de 24 px (' + scaleRows.length + ' avisos):');
+scaleRows.forEach(s => console.log('  ' + s.type.padEnd(26) + 'huella ' + s.huella.padEnd(7) + 'arte ' + s.arte.padEnd(8) + 'personajes ' + s.personajesAncho + 'x' + s.personajesAlto + '  ' + s.motivo));
 
-const bad = holes.length + density.length + hollow.length;
+const bad = holes.length + density.length + hollow.length + scaleRows.length;
 if (strict && bad) { console.log('\n--strict: hay ' + bad + ' defectos de arte.'); process.exitCode = 1; }
 else if (!bad) console.log('\nArte correcto.');

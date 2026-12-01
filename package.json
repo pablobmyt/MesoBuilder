@@ -4,6 +4,8 @@
   "description": "MesoBuilder - standalone desktop wrapper",
   "main": "electron/main.js",
   "scripts": {
+    "audit-sprites": "node tools/audit-sprites.js",
+    "syntax-check": "node tools/syntax_check.js",
     "start-electron": "npx electron --js-flags=\"--max-old-space-size=4096\" .",
     "start-electron-dev": "set MESOBUILDER_EXTERNAL_PATH=%CD% && npx electron --js-flags=\"--max-old-space-size=4096\" .",
     "start-electron-dev-limpio": "node scripts/clean-dev.js --hard && set MESOBUILDER_EXTERNAL_PATH=%CD% && set MESOBUILDER_CLEAR_CACHE=1 && npx electron --js-flags=\"--max-old-space-size=4096\" .",

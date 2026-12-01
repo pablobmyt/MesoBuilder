@@ -113,6 +113,50 @@ function crearApiVistas(ROOT, opciones) {
     return { ruta: 'data/sheets/' + limpio, bytes: fs.statSync(destino).size };
   }
 
+  function listarInteriores() {
+    const dir = path.join(ROOT, 'data', 'interiors');
+    fs.mkdirSync(dir, { recursive: true });
+    return fs.readdirSync(dir)
+      .filter(nombre => nombre.toLowerCase().endsWith('.json'))
+      .map(nombre => nombre.replace(/\.json$/i, ''))
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  function listarHojas() {
+    const sheetsDir = path.join(ROOT, 'data', 'sheets');
+    const interiorDir = path.join(ROOT, 'data', 'interiors', 'images');
+    fs.mkdirSync(sheetsDir, { recursive: true });
+    fs.mkdirSync(interiorDir, { recursive: true });
+    const out = [];
+    fs.readdirSync(sheetsDir).filter(n => /\.(png|jpg|jpeg|webp)$/i.test(n)).forEach(n => out.push('data/sheets/' + n));
+    fs.readdirSync(interiorDir).filter(n => /\.(png|jpg|jpeg|webp)$/i.test(n)).forEach(n => out.push('data/interiors/images/' + n));
+    return Array.from(new Set(out)).sort((a, b) => a.localeCompare(b));
+  }
+
+  function guardarImagenInterior(nombre, datosUrl) {
+    const limpio = String(nombre || 'imagen').replace(/[^a-zA-Z0-9_.-]+/g, '_').replace(/^\.+/, '');
+    const m = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i.exec(String(datosUrl || ''));
+    if (!m) throw new Error('esperaba una imagen PNG/JPG/WebP');
+    const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+    const base = limpio.toLowerCase().replace(/\.(png|jpg|jpeg|webp)$/i, '') + '.' + ext;
+    const dir = path.join(ROOT, 'data', 'interiors', 'images');
+    fs.mkdirSync(dir, { recursive: true });
+    const destino = path.join(dir, base);
+    fs.writeFileSync(destino, Buffer.from(m[2], 'base64'));
+    return { ruta: 'data/interiors/images/' + base, bytes: fs.statSync(destino).size };
+  }
+
+  function guardarInterior(nombre, interior) {
+    const limpio = String(nombre || '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+    if (!limpio) throw new Error('nombre de interior no válido');
+    if (!interior || typeof interior !== 'object') throw new Error('interior no válido');
+    const dir = path.join(ROOT, 'data', 'interiors');
+    fs.mkdirSync(dir, { recursive: true });
+    const destino = path.join(dir, limpio + '.json');
+    fs.writeFileSync(destino, JSON.stringify(interior, null, 2) + '\n', 'utf-8');
+    return { nombre: limpio, fichero: 'data/interiors/' + limpio + '.json' };
+  }
+
   function responderJson(res, codigo, obj) {
     res.writeHead(codigo, Object.assign({
       'Content-Type': 'application/json; charset=utf-8',
@@ -173,6 +217,51 @@ function crearApiVistas(ROOT, opciones) {
             responderJson(res, 200, Object.assign({ ok: true }, r));
           } catch (e) {
             console.warn('[' + etiqueta + '] no he podido guardar: ' + e.message);
+            responderJson(res, 400, { ok: false, error: e.message });
+          }
+        });
+        return true;
+      }
+      responderJson(res, 405, { ok: false, error: 'método no permitido' });
+      return true;
+    }
+
+    if (urlPath === '/api/interior-imagen') {
+      if (req.method !== 'POST') {
+        responderJson(res, 405, { ok:false, error:'método no permitido' });
+        return true;
+      }
+      leerCuerpo(req, res, 80e6, (datos) => {
+        try {
+          const r = guardarImagenInterior(datos && datos.nombre, datos && datos.datosUrl);
+          responderJson(res, 200, Object.assign({ ok:true }, r));
+        } catch (e) {
+          responderJson(res, 400, { ok:false, error:e.message });
+        }
+      });
+      return true;
+    }
+
+    if (urlPath === '/api/hojas') {
+      if (req.method === 'GET') {
+        responderJson(res, 200, { ok:true, hojas:listarHojas() });
+        return true;
+      }
+      responderJson(res, 405, { ok:false, error:'método no permitido' });
+      return true;
+    }
+
+    if (urlPath === '/api/interiores') {
+      if (req.method === 'GET') {
+        responderJson(res, 200, { ok: true, interiores: listarInteriores() });
+        return true;
+      }
+      if (req.method === 'POST') {
+        leerCuerpo(req, res, 4e6, (datos) => {
+          try {
+            const r = guardarInterior(datos && datos.nombre, datos && datos.interior);
+            responderJson(res, 200, Object.assign({ ok: true }, r));
+          } catch (e) {
             responderJson(res, 400, { ok: false, error: e.message });
           }
         });

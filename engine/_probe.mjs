@@ -747,17 +747,6 @@ function isWaterPaintCell(c, r) {
 // otra, la usa igual. Sin arte recortado NO cambia nada: se sigue pintando como
 // antes.
 const SUELO_POR_BIOMA = {
-  alluvial: 'suelo_arena',
-  sand: 'suelo_arena',
-  desert: 'suelo_arena',
-  saline: 'suelo_arena',
-  steppe: 'suelo_tierra',
-  grass: 'suelo_tierra',
-  riparian: 'suelo_tierra',
-  marsh: 'suelo_tierra',
-  forest: 'suelo_tierra',
-  hills: 'suelo_arcilla',
-  canal_road: 'suelo_tierra',
   water: 'suelo_agua',
   deep_water: 'suelo_agua'
 };

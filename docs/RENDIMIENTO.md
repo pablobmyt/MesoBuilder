@@ -181,7 +181,9 @@ a 16,5 ms por el camino celda a celda: **comprobar siempre
    especie.
 3. **Recorte antes de ordenar**: la lista de entidades se filtra por el rectángulo
    visible (±12 casillas de margen) y *después* se ordena, en vez de ordenar las
-   ~25.000 del mundo para dibujar 200.
+   ~25.000 del mundo para dibujar 200. Los candidatos salen del hash espacial
+   (`queryRect`, celdas de 4 casillas), que se reconstruye cada 250 ms; mientras
+   el índice aún no está listo se conserva el filtrado lineal como respaldo.
 4. **Directorio del HUD** (ver `docs/HUD-DINAMICO.md`): los bloques caros dejan de
    pintarse cuando no hay nada que contar.
 5. **Una sola cola de profundidad** y claves enteras: ver la sección 2 de

@@ -49,12 +49,14 @@ export function createFx(deps) {
   const worldToScreen = (deps && typeof deps.worldToScreen === 'function') ? deps.worldToScreen : (c, r) => ({ x: c, y: r });
   const getTileSize = (deps && typeof deps.getTileSize === 'function') ? deps.getTileSize : () => 24;
   const getBiomeAt = (deps && typeof deps.getBiomeAt === 'function') ? deps.getBiomeAt : () => null;
+  const getPlayer = (deps && typeof deps.getPlayer === 'function') ? deps.getPlayer : () => null;
 
   const parts = [];
   let lastNow = 0;
   // Contador acumulativo: sirve para comprobar en pruebas que un suceso genera
   // partículas aunque ya se hayan desvanecido cuando se lee el estado.
   let spawnedTotal = 0;
+  let nextAmbientLeafAt = 0;
 
   // ── Partículas ────────────────────────────────────────────────────────────
   // x,y en coordenadas de mundo (mismo sistema que ent.x/ent.y).
@@ -75,7 +77,10 @@ export function createFx(deps) {
       size: Math.max(1, Number(o.size) || 1.6),
       kind: o.kind || 'dust',
       phase: Math.random() * Math.PI * 2,
-      wobble: Number.isFinite(o.wobble) ? o.wobble : 0
+      wobble: Number.isFinite(o.wobble) ? o.wobble : 0,
+      settled: false,
+      settleY: Number.isFinite(o.settleY) ? o.settleY : null,
+      groundLife: Number.isFinite(o.groundLife) ? o.groundLife : null
     });
   }
 
@@ -190,6 +195,40 @@ export function createFx(deps) {
     } catch (e) {}
   }
 
+  // Caída ambiental muy leve: se genera una sola hoja por intervalo global,
+  // nunca una lluvia de hojas ni un barrido de todo el bosque por fotograma.
+  function onAmbientTree(ent, now) {
+    try {
+      if (!ent || ent.kind !== 'tree') return;
+      const variant = String(ent.variant || '').toLowerCase();
+      if (variant === 'weed' || variant === 'tallgrass' || variant === 'hedge' ||
+          variant === 'bush' || variant === 'shrub') return;
+      const t = Number.isFinite(now) ? now : Date.now();
+      if (t < nextAmbientLeafAt) return;
+      if (ent._leafNextAt && t < ent._leafNextAt) return;
+      ent._leafNextAt = t + 28000 + Math.floor(Math.random() * 42000);
+      nextAmbientLeafAt = t + 900 + Math.floor(Math.random() * 1800);
+      if (Math.random() > 0.12) return;
+
+      const cx = (typeof ent.x === 'number' ? ent.x : ent.col) + (Math.random() - 0.5) * 0.8;
+      const cy = (typeof ent.y === 'number' ? ent.y : ent.row) - 0.75 - Math.random() * 0.55;
+      const groundY = (typeof ent.y === 'number' ? ent.y : ent.row) + 0.08;
+      spawn(cx, cy, {
+        vx: (Math.random() - 0.5) * 0.018,
+        vy: 0.002 + Math.random() * 0.004,
+        gravity: 0.006,
+        drag: 0.995,
+        life: 7000,
+        color: pick(PALETTE.leaf),
+        size: 1.25,
+        kind: 'leaf',
+        wobble: 1.2,
+        settleY: groundY,
+        groundLife: 90000
+      });
+    } catch (e) {}
+  }
+
   // ── Sacudida de entidades ────────────────────────────────────────────────
   function shake(ent, opts) {
     try {
@@ -220,9 +259,33 @@ export function createFx(deps) {
     const t = Number.isFinite(now) ? now : Date.now();
     const dt = lastNow ? clamp((t - lastNow) / 16.667, 0.25, 3) : 1;   // pasos de ~1 fotograma
     lastNow = t;
+    const player = getPlayer();
+    const px = player ? ((typeof player.x === 'number') ? player.x : player.col) : null;
+    const py = player ? ((typeof player.y === 'number') ? player.y : player.row) : null;
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
+      if (p.settleY !== null && p.y >= p.settleY && p.kind === 'leaf') {
+        p.settled = true;
+        p.y = p.settleY;
+        p.vx = 0;
+        p.vy = 0;
+        p.g = 0;
+        p.kind = 'leaf_ground';
+        p.life = p.groundLife || 90000;
+      }
       if (t - p.born >= p.life) { parts.splice(i, 1); continue; }
+
+      if (p.kind === 'leaf_ground' && px !== null && py !== null) {
+        const dx = p.x - px;
+        const dy = p.y - py;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.72 && dist > 0.02) {
+          p.vx += (dx / dist) * 0.018 * dt;
+          p.vy -= 0.004 * dt;
+          p.phase += 0.35 * dt;
+          p.vx += Math.sin(p.phase) * 0.004 * dt;
+        }
+      }
       p.vy += p.g * dt;
       p.vx *= Math.pow(p.drag, dt);
       p.vy *= Math.pow(p.drag, dt);
@@ -231,6 +294,11 @@ export function createFx(deps) {
       if (p.wobble) {
         p.phase += 0.22 * dt;
         p.x += Math.sin(p.phase) * 0.012 * p.wobble * dt;
+      }
+      if (p.kind === 'leaf_ground') {
+        p.vx *= Math.pow(0.82, dt);
+        p.vy *= Math.pow(0.82, dt);
+        if (p.settleY !== null) p.y = p.settleY;
       }
     }
   }
@@ -272,6 +340,7 @@ export function createFx(deps) {
     spawn, burst, update, draw, clear,
     shake, shakeOffset,
     onWeaponHit, onChopStart, onChopped, onPickup, onFootstep,
+    onAmbientTree,
     get count() { return parts.length; },
     get spawnedTotal() { return spawnedTotal; },
     palette: PALETTE

@@ -55,20 +55,22 @@
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 38,
-          "y": 120,
-          "w": 254,
-          "h": 203
+          "x": 65,
+          "y": 137,
+          "w": 225,
+          "h": 213
         },
         "iso": {
-          "x": 736,
-          "y": 533,
-          "w": 362,
-          "h": 330
+          "x": 760,
+          "y": 521,
+          "w": 315,
+          "h": 324
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Designer.png"
+      "hoja": "data/sheets/Designer.png",
+      "subentidades": [],
+      "animaciones": {}
     },
     "hut": {
       "sistema": "nuevo",
@@ -721,13 +723,82 @@
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Observatory.png"
+      "hoja": "data/sheets/Observatory.png",
+      "subentidades": [],
+      "variantes": [
+        {
+          "id": "variante-prueba-mx50tl05",
+          "nombre": "variante prueba",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/Observatory.png",
+          "vistas": {
+            "sup": {
+              "x": 394,
+              "y": 104,
+              "w": 342,
+              "h": 207
+            },
+            "iso": {
+              "x": 100,
+              "y": 100,
+              "w": 120,
+              "h": 140
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": null
+        }
+      ],
+      "animaciones": {}
     },
     "weed": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 153,
+          "y": 285,
+          "w": 79,
+          "h": 76
+        },
+        "iso": {
+          "x": 153,
+          "y": 285,
+          "w": 79,
+          "h": 76
+        }
+      },
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "subentidades": [],
+      "variantes": [
+        {
+          "id": "variante1-mx51790c",
+          "nombre": "Variante1",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/hierbajos.png",
+          "vistas": {
+            "sup": {
+              "x": 146,
+              "y": 401,
+              "w": 95,
+              "h": 94
+            },
+            "iso": {
+              "x": 146,
+              "y": 401,
+              "w": 95,
+              "h": 94
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": null
+        }
+      ],
+      "hoja": "data/sheets/hierbajos.png"
     },
     "watchtower": {
       "sistema": "nuevo",
@@ -774,13 +845,15 @@
       "sistema": "antiguo",
       "vistas": {},
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "subentidades": []
     },
     "mesopotamian_house": {
       "sistema": "antiguo",
       "vistas": {},
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "subentidades": []
     },
     "mesopotamian_gate_v": {
       "sistema": "antiguo",
@@ -862,27 +935,6 @@
       "ajusteHuella": true,
       "animaciones": {}
     },
-    "suelo_tierra": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true,
-      "animaciones": {},
-      "subentidades": []
-    },
-    "suelo_arena": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true,
-      "animaciones": {},
-      "subentidades": []
-    },
-    "suelo_arcilla": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true,
-      "animaciones": {},
-      "subentidades": []
-    },
     "suelo_agua": {
       "sistema": "antiguo",
       "vistas": {},
@@ -946,13 +998,17 @@
       },
       "ajusteHuella": true,
       "animaciones": {},
-      "hoja": "data/sheets/Casas_2_.png"
+      "hoja": "data/sheets/Casas_2_.png",
+      "subentidades": [],
+      "variantes": [],
+      "interiorId": "house"
     },
     "house_large": {
       "sistema": "antiguo",
       "vistas": {},
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "subentidades": []
     },
     "ziggurat": {
       "sistema": "nuevo",
@@ -992,6 +1048,49 @@
       "subentidades": [],
       "ajusteHuella": true,
       "animaciones": {}
+    },
+    "house_garden": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 37,
+          "y": 541,
+          "w": 792,
+          "h": 283
+        },
+        "iso": {
+          "x": 37,
+          "y": 29,
+          "w": 788,
+          "h": 480
+        }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "animaciones": {},
+      "hoja": "data/sheets/Casa_con_jardin.png",
+      "variantes": []
+    },
+    "pottery": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 36,
+          "y": 530,
+          "w": 798,
+          "h": 273
+        },
+        "iso": {
+          "x": 58,
+          "y": 34,
+          "w": 754,
+          "h": 458
+        }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "animaciones": {},
+      "hoja": "data/sheets/Alfareria.png"
     }
   }
 }

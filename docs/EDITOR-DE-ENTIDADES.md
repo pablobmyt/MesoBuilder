@@ -282,7 +282,7 @@ Los grupos (en este orden):
 
 | Grupo | Qué trae |
 |---|---|
-| Suelos (baldosas) | `suelo_arena`, `suelo_tierra`, `suelo_arcilla`, `suelo_agua` |
+| Suelos (baldosas) | `suelo_agua` |
 | Personajes y animales | `PERSONAJE`, `NPC`, `PERRO`, `CABALLO`, `LOBO`, `CONEJO`, `ZORRO`, `beast`, `raider`… |
 | Cultivos (fases de crecimiento) | `wheat0..3`, `vine0..3`, `bush0..3`, `leafy0..3`… |
 | Cadáveres y tumbas | `tumba`, `esqueleto_humano`, `esqueleto_animal` |
@@ -579,31 +579,23 @@ Dos detalles prácticos:
 Recuerda: el cambio se ve **al recargar el juego** (F5), que es cuando se registran
 las variantes.
 
-## El SUELO también (2026-10-01)
+## Baldosa de agua
 
-La hoja de sprites trae una sección **«SUELOS Y TERRENOS (TILES)»** (arena, suelo de
-tierra, pavimentado, arcilla, agua) y el mundo seguía pintando el suelo con colores
-planos procedurales: esas son «las texturas antiguas del suelo» que se veían por
-debajo. Ahora se pueden sustituir por baldosas de la hoja.
-
-**Cómo**: en el editor, recorta estos nombres (van los primeros de la lista):
+Las antiguas entradas de arena, tierra y arcilla se retiraron del editor: eran
+registros heredados sin recortes. Los biomas terrestres siguen dibujándose con sus
+rellenos y detalles procedurales actuales. Sólo se conserva la baldosa opcional de
+agua:
 
 | Clave | Se usa en |
 | --- | --- |
-| `suelo_arena` | desierto, aluvial, salino |
-| `suelo_tierra` | estepa, hierba, ribera, marisma, bosque y corredor de tierra |
-| `suelo_arcilla` | colinas |
 | `suelo_agua` | agua y agua profunda |
 
 Cómo funciona por dentro (motor):
 
-- `SUELO_POR_BIOMA` traduce bioma → clave de suelo y `claveDeSueloPara()` resuelve el
-  sufijo de vista **igual que los árboles** (`suelo_arena_sup` / `suelo_arena_iso`, con
-  la otra vista como respaldo si sólo hay una).
-- Se pinta en **la caché de terreno** (`paintTerrainCellInCache`), que es de donde sale
-  el suelo del mundo: la baldosa **sustituye** al relleno plano, a las transiciones
-  entre biomas y a la capa de detalle procedural (si no, se seguirían mezclando los
-  dos estilos). Sin recortes, todo sigue exactamente como antes.
+- `SUELO_POR_BIOMA` sólo asocia el agua con `suelo_agua`; `claveDeSueloPara()` resuelve
+  sus vistas (`suelo_agua_sup` / `suelo_agua_iso`).
+- Cuando se activa explícitamente y tiene recorte, la baldosa se pinta en la caché de
+  terreno (`paintTerrainCellInCache`) y sustituye el relleno de agua.
 - En ortogonal se dibuja en el cuadro de la celda; **en isométrico** se deforma al rombo
   y se enmascara al rombo, con una caché por clave y tamaño. Cada celda usa uno de
   **cuatro volteos** (normal, espejo X, espejo Y y ambos) elegidos con el ruido de su

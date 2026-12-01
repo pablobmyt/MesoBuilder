@@ -16,7 +16,7 @@
 //   · las que registra el motor en marcha (cultivos,  → origen «motor»
 //     esqueletos, tumba, observatorio…)
 //   · las que el editor necesita aunque no estén en   → origen «fijo»
-//     el JSON (los suelos y los personajes)
+//     el JSON (el agua y los personajes)
 //
 // Los registros del motor se obtienen IMPORTANDO sus módulos y llamando a sus
 // funciones de registro con un objeto vacío: no se adivina nada por el nombre,
@@ -54,9 +54,6 @@ function grupoDe(clave) {
 // Nombres «bonitos» para las claves del motor (en la lista se ve el nombre y la
 // clave; sin esto hay que adivinar qué es `leafy2`).
 const NOTAS = {
-  'suelo_arena': 'baldosa de desierto, aluvial y salino',
-  'suelo_tierra': 'baldosa de estepa, hierba, ribera, marisma y bosque',
-  'suelo_arcilla': 'baldosa de colinas',
   'suelo_agua': 'baldosa de agua',
   'observatory': 'observatorio (recortes: observatory_sup / observatory_iso)'
 };
@@ -155,9 +152,6 @@ async function desdeMotor() {
 // tenerlos siempre arriba aunque el JSON no los traiga.
 function fijos() {
   const lista = [
-    { clave: 'suelo_arena', grupo: 'Suelos (baldosas)', nota: 'desierto, aluvial y salino' },
-    { clave: 'suelo_tierra', grupo: 'Suelos (baldosas)', nota: 'estepa, hierba, ribera, marisma y bosque' },
-    { clave: 'suelo_arcilla', grupo: 'Suelos (baldosas)', nota: 'colinas' },
     { clave: 'suelo_agua', grupo: 'Suelos (baldosas)', nota: 'agua' },
     { clave: 'PERSONAJE', grupo: 'Personajes y animales', nota: 'el jugador' },
     { clave: 'NPC', grupo: 'Personajes y animales', nota: 'aldeanos y PNJ' },
@@ -175,13 +169,13 @@ const vistos = new Set();
 const todas = [];
 // Orden de los grupos en el JSON y en la lista del editor.
 const ordenGrupos = ['Suelos (baldosas)', 'Personajes y animales', 'Cultivos (fases de crecimiento)', 'Cadáveres y tumbas', 'Vegetación', 'Interiores (muebles y adornos)', 'Edificios', 'URSS', 'Iconos e interfaz', GRUPO_POR_DEFECTO];
-let ordenManual = 0;   // los «fijos» guardan su orden (los suelos, tal cual se leen)
+let ordenManual = 0;   // los «fijos» guardan su orden
 const anadir = (entrada) => {
   if (!entrada || !entrada.clave) return;
   const id = entrada.clave;
   if (vistos.has(id)) {
-    // Ya estaba (por ejemplo, `suelo_arena` en el JSON o `observatory` en la
-    // lista fija): se queda el de origen más «fuerte» y se copia lo que falte
+    // Ya estaba en el JSON o en la lista fija: se queda el de origen más
+    // «fuerte» y se copia lo que falte
     // (la nota, y los píxeles que sólo conoce el motor).
     const previa = todas.find(x => x.clave === id);
     if (previa) {
@@ -200,9 +194,8 @@ for (const x of fijos()) { ordenManual += 1; anadir({ ...x, orden: ordenManual }
 const motor = await desdeMotor();
 for (const x of motor.claves) anadir(x);
 
-// Orden dentro de cada grupo: primero los que traen orden a mano (los suelos, para
-// que sigan leyéndose arena · tierra · arcilla · agua), luego los que genera el
-// motor (los más buscados: cultivos, esqueletos, tumbas) y luego alfabético.
+// Orden dentro de cada grupo: primero los que traen orden a mano, luego los que
+// genera el motor (cultivos, esqueletos, tumbas) y luego alfabético.
 todas.sort((a, b) => {
   const ga = ordenGrupos.indexOf(a.grupo), gb = ordenGrupos.indexOf(b.grupo);
   if (ga !== gb) return (ga < 0 ? 99 : ga) - (gb < 0 ? 99 : gb);

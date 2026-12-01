@@ -153,11 +153,18 @@ Ahora cada tipo puede traer **`phrasesPorEpoca`**:
 }
 ```
 
-Y el motor elige con `frasesDeNpc(tipo, época)` / `fraseAleatoriaDeNpc(tipo, época)`
-(expuestas en `window` porque `entities.js`, otro módulo, también hace hablar a los
-caminantes): si la época no tiene juego propio se usa `phrases`, así **ningún tipo
-se queda sin hablar**. Escriben por ahí: los bocadillos de los NPC que pasean, el
-auto-discurso, la frase al hablar de lejos y la conversación completa.
+Y el motor elige con `frasesDeNpc(tipo, época)` / `fraseAleatoriaDeNpc(tipo, época)`.
+Las frases se usan en las conversaciones iniciadas por el jugador y, como ambientación,
+cuando el personaje pasa andando junto a un NPC cercano. No hay saludos al amanecer o
+al anochecer ni frases periódicas de paseo o festival.
+
+La charla ambiental sólo se dispara al acercarse en movimiento (radio de 3,2
+casillas); cada NPC espera 2 minutos entre frases y hay un límite global de una
+cada 20 segundos. El bocadillo dura 1,5 segundos y se oculta al alejarse más de
+4 casillas. Los NPC de historia y los guardias quedan fuera de esta charla
+ambiental: la historia sigue siendo manual y el control de puerta sólo se activa
+al cruzar el vano. La frase ocasional de Kidu también requiere pasar cerca y
+respeta un intervalo de 2 minutos.
 
 Los 12 tipos (villager, farmer, shepherd, merchant, guard, elder, scribe,
 priestess, storyteller, survivor, oficial_estraperlo, fisher) tienen juego de

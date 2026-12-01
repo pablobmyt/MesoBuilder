@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "generatedBy": "MesoBuilder debug tools",
+  "savedAt": "2026-12-01T23:25:57.268Z",
+  "sprites": {},
+  "buildings": {
+    "granary": {
+      "scale": 1.99,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": null
+    },
+    "hut": {
+      "scale": 3,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": {
+        "x": -0.4293722416551816,
+        "y": -0.9610925116976773,
+        "w": 1.6875,
+        "h": 1.84375
+      }
+    },
+    "reed_hut": {
+      "scale": 2.2,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": {
+        "x": -0.3672259345617704,
+        "y": -0.15251836951069891,
+        "w": 1.7125,
+        "h": 1.21875
+      }
+    },
+    "house_small": {
+      "scale": 2.35,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": null
+    },
+    "market": {
+      "scale": 3,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": {
+        "x": -0.48211328453806046,
+        "y": -0.08987875860188253,
+        "w": 2,
+        "h": 0.9862209409908697
+      }
+    },
+    "farm": {
+      "scale": 2.99,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": {
+        "x": -1,
+        "y": 0,
+        "w": 2,
+        "h": 1.066298126677875
+      }
+    },
+    "mesopotamian_baths": {
+      "scale": 2.38,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": {
+        "x": -0.3036027385150377,
+        "y": -0.6811868939270892,
+        "w": 1.9083293435632824,
+        "h": 1.681186893927089
+      }
+    },
+    "house": {
+      "scale": 2.25,
+      "offsetX": 0,
+      "offsetY": 0
+    }
+  },
+  "entities": {}
+}

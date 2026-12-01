@@ -5,8 +5,8 @@
     _cellSize: 1.0, // in world tiles
     _builtForCount: -1,
     _lastRebuildAt: 0,
-    _rebuildCooldownMs: 160,
-    init(cellSize) { this._cellSize = Math.max(0.5, cellSize || 1.0); this._grid = Object.create(null); this._builtForCount = -1; this._lastRebuildAt = 0; },
+    _rebuildCooldownMs: 250,
+    init(cellSize) { this._cellSize = Math.max(0.5, cellSize || 1.0); this._grid = Object.create(null); this._builtForCount = -1; this._lastRebuildAt = 0; this._lastSampleHash = 0; },
     ensureInit(cellSize) { try { const cs = Math.max(0.5, cellSize || this._cellSize); if (Math.abs(cs - this._cellSize) > 0.0001) { this._cellSize = cs; this._grid = Object.create(null); this._builtForCount = -1; this._lastSampleHash = 0; } } catch (e) {} },
     _lastSampleHash: 0,
     _keyFor(col, row) { return col + ',' + row; },
@@ -30,10 +30,12 @@
           }
         }
         // rebuild if counts differ or sampled positions changed
-        const needsRebuild = (this._builtForCount !== len) || (this._lastSampleHash !== sampleHash) || opts.force;
+        const elapsed = now - this._lastRebuildAt;
+        const needsRebuild = (this._builtForCount !== len) || (this._lastSampleHash !== sampleHash) ||
+          opts.force || elapsed >= this._rebuildCooldownMs;
         if (!needsRebuild) return;
         // throttle rebuilds when entity count is fluctuating rapidly
-        if (!opts.force && (now - this._lastRebuildAt) < this._rebuildCooldownMs) return;
+        if (!opts.force && this._lastRebuildAt && elapsed < this._rebuildCooldownMs) return;
         this.rebuild(entities || []);
         this._lastRebuildAt = now;
         this._lastSampleHash = sampleHash;
@@ -54,6 +56,35 @@
         set.push(ent);
       }
       this._builtForCount = entities.length;
+    },
+    queryRect(minX, minY, maxX, maxY) {
+      try {
+        if (this._builtForCount < 0) return null;
+        const bounds = [minX, minY, maxX, maxY].map(Number);
+        if (!bounds.every(Number.isFinite)) return null;
+        const minCol = Math.min(bounds[0], bounds[2]), maxCol = Math.max(bounds[0], bounds[2]);
+        const minRow = Math.min(bounds[1], bounds[3]), maxRow = Math.max(bounds[1], bounds[3]);
+        const left = Math.floor(minCol / this._cellSize);
+        const right = Math.floor(maxCol / this._cellSize);
+        const top = Math.floor(minRow / this._cellSize);
+        const bottom = Math.floor(maxRow / this._cellSize);
+        const out = [];
+        for (let row = top; row <= bottom; row++) {
+          for (let col = left; col <= right; col++) {
+            const bucket = this._grid[this._keyFor(col, row)];
+            if (!bucket) continue;
+            for (let i = 0; i < bucket.length; i++) {
+              const ent = bucket[i];
+              if (!ent) continue;
+              const x = (typeof ent.x === 'number') ? ent.x : (typeof ent.col === 'number' ? ent.col : null);
+              const y = (typeof ent.y === 'number') ? ent.y : (typeof ent.row === 'number' ? ent.row : null);
+              if (x === null || y === null || x < minCol || x > maxCol || y < minRow || y > maxRow) continue;
+              out.push(ent);
+            }
+          }
+        }
+        return out;
+      } catch (e) { return null; }
     },
     _collectNeighborhood(col, row, radius) {
       const out = [];

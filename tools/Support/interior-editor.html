@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Editor de interiores · MesoBuilder</title>
+<style>
+  :root { --bg:#121417; --panel:#1b1e23; --line:rgba(255,255,255,.12); --gold:#e3c98c; --txt:#e8e8e8; --dim:#9aa0a6; --ok:#8ee08a; --bad:#ff8a6a; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; display:grid; grid-template-columns:260px 1fr 260px; grid-template-rows:44px 1fr; background:var(--bg); color:var(--txt); font:13px system-ui,sans-serif; }
+  header { grid-column:1/-1; display:flex; align-items:center; gap:10px; padding:0 12px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header b { color:var(--gold); }
+  aside,main { min-height:0; overflow:auto; padding:10px; background:var(--panel); }
+  aside.izquierda { border-right:1px solid var(--line); }
+  aside.derecha { border-left:1px solid var(--line); }
+  main { background:#0f1114; display:flex; flex-direction:column; align-items:center; }
+  h3 { margin:4px 0 8px; color:var(--gold); font-size:12px; text-transform:uppercase; }
+  label { display:block; margin:8px 0 3px; color:var(--dim); font-size:11px; text-transform:uppercase; }
+  select, input, button { width:100%; padding:7px 8px; margin-bottom:6px; background:#0d0f12; color:var(--txt); border:1px solid var(--line); border-radius:7px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover, button.act { border-color:var(--gold); color:var(--gold); background:rgba(227,201,140,.12); }
+  .objetos { display:grid; grid-template-columns:repeat(2,1fr); gap:5px; }
+  .objetos button { margin:0; font-size:11px; }
+  #canvasWrap { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; width:100%; }
+  canvas { image-rendering:pixelated; background:#1a1d21; border:1px solid var(--line); }
+  #estado { margin-left:auto; color:var(--dim); font-size:12px; }
+  .ayuda { color:var(--dim); font-size:11px; line-height:1.5; }
+  .marcador { position:absolute; pointer-events:none; }
+</style>
+</head>
+<body>
+<header><b>EDITOR DE INTERIORES</b><span class="ayuda">Cuadrícula, predefinidos y objetos</span><span id="estado">Buscando plantilla…</span></header>
+<aside class="izquierda">
+  <h3>Plantilla</h3>
+  <label for="plantilla">Interior predefinido</label>
+  <select id="plantilla"></select>
+  <button id="cargar">Cargar plantilla</button>
+  <label for="plantaActual">Planta</label>
+  <select id="plantaActual"></select>
+  <button id="guardar">Guardar interior</button>
+  <label for="nombreArchivo">Nombre/archivo</label>
+  <input id="nombreArchivo" value="casa-personalizada">
+  <p class="ayuda">Se guardará en <b>data/interiors/&lt;nombre&gt;.json</b>.</p>
+</aside>
+<main>
+  <div id="canvasWrap"><canvas id="interiorCanvas" width="640" height="480"></canvas></div>
+</main>
+<aside class="derecha">
+  <h3>Terreno</h3>
+  <div class="objetos" id="terreno">
+    <button data-tile="floor" class="act">Suelo</button>
+    <button data-tile="wall">Pared</button>
+    <button data-tile="door">Puerta</button>
+    <button data-tile="window">Ventana</button>
+    <button data-tile="rug">Alfombra</button>
+    <button data-tile="painting">Cuadro</button>
+    <button data-tile="torch">Antorcha</button>
+  </div>
+  <h3>Objetos</h3>
+  <div class="objetos" id="objetos">
+    <button data-furniture="bed">Cama</button>
+    <button data-furniture="table">Mesa</button>
+    <button data-furniture="chair">Silla</button>
+    <button data-furniture="chest">Cofre</button>
+    <button data-furniture="bookshelf">Estantería</button>
+    <button data-furniture="counter">Encimera</button>
+    <button data-furniture="pot">Jarrón</button>
+    <button data-furniture="plant">Planta</button>
+    <button data-furniture="firepit">Hogar</button>
+    <button data-furniture="rug">Alfombra</button>
+  </div>
+  <h3>Imagen base</h3>
+  <label for="baseImage">PNG/base del interior</label>
+  <select id="baseImage">
+    <option value="">Sin imagen base</option>
+  </select>
+  <button id="subirBase" type="button">Cargar imagen base desde el ordenador</button>
+  <input id="archivoBase" type="file" accept="image/png,image/jpeg,image/webp" style="display:none">
+  <label for="spriteElemento">Sprite del elemento seleccionado</label>
+  <select id="spriteElemento">
+    <option value="">Automático</option>
+  </select>
+  <button id="subirElemento" type="button">Cargar imagen para este elemento</button>
+  <input id="archivoElemento" type="file" accept="image/png,image/jpeg,image/webp" style="display:none">
+  <div id="imagenEstado" class="ayuda" style="margin-top:4px"></div>
+  <h3>Marcadores</h3>
+  <button id="marcarSalida" type="button">Poner salida</button>
+  <label for="accionNombre">Nombre de acción</label>
+  <input id="accionNombre" type="text" value="Interactuar">
+  <button id="marcarAccion" type="button">Poner acción</button>
+  <button id="quitarMarcador" type="button">Quitar marcador</button>
+  <h3>Colisiones</h3>
+  <button id="editarHitboxes" type="button">Editar hitboxes</button>
+  <p class="ayuda">Pinta o borra celdas rojas para definir por dónde no puede pasar el jugador.</p>
+  <h3>Herramientas</h3>
+  <button id="borrarObjeto">Borrar objeto</button>
+  <button id="nuevoTamano">Redimensionar 12×9</button>
+  <p class="ayuda">Pincel: arrastra sobre la cuadrícula.<br>Objeto: haz clic en una celda. Nueva plantilla: pulsa Cargar.</p>
+</aside>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let plantillaNombre = '';
+let modelo = { interiorId:'casa-personalizada', defaultFloor:0, entryCol:1, entryRow:7, floors:[{name:'Planta baja',width:12,height:9,entryCol:1,entryRow:7,wallPalette:{},tiles:[[]]}], chestItems:[] };
+let plantaActualIndex = 0;
+let entityPixels = null;
+let baseImage = null;
+
+function urlImagenProyecto(ruta) {
+  return new URL(ruta, location.origin + '/').href;
+}
+
+function plantaActiva() {
+  if (!modelo.floors || !modelo.floors.length) {
+    modelo.floors=[{name:'Planta baja',width:12,height:9,entryCol:5,entryRow:7,wallPalette:{floor:'#C8A87A',wall:'#9B7B5A'},tiles:[[]]}];
+  }
+  plantaActualIndex=Math.max(0,Math.min(modelo.floors.length-1,plantaActualIndex));
+  return modelo.floors[plantaActualIndex];
+}
+let tileSize = 40;
+let modoTile = 'floor';
+let modoFurniture = null;
+let modoHitbox = false;
+let valorPintadoHitbox = null;
+let borrando = false;
+let imagenPendienteElemento = null;
+let modoMarcador = null;
+
+function desactivarModoHitbox() {
+  modoHitbox = false;
+  $('editarHitboxes').classList.remove('act');
+}
+
+function actualizarModoBase() {
+  const tieneBase = !!(plantaActiva().baseImage);
+  const terreno=document.querySelector('#terreno');
+  if(terreno) terreno.style.display=tieneBase?'none':'grid';
+  const ayuda=document.querySelector('#imagenEstado');
+  if(ayuda) ayuda.textContent=tieneBase
+    ? 'Modo imagen activa: los tiles clásicos están ocultos.'
+    : 'Modo cuadrícula clásico.';
+}
+
+function colorTile(tipo) {
+  return { floor:'#c4ad82', wall:'#75624d', door:'#5a4028', window:'#87a6b5' }[tipo] || '#1a1d21';
+}
+
+function nuevoModelo(cols=12, rows=9) {
+  const tiles=[];
+  for(let r=0;r<rows;r++){
+    const row=[];
+    for(let c=0;c<cols;c++) row.push(r===0||r===rows-1||c===0||c===cols-1?'wall':'floor');
+    tiles.push(row);
+  }
+  const entryCol=Math.max(1,Math.floor(cols/2));
+  tiles[rows-1][entryCol]='door';
+  return { interiorId:'interior-personalizado',defaultFloor:0,entryCol,entryRow:rows-1,floors:[{
+    name:'Planta baja',width:cols,height:rows,entryCol,entryRow:rows-1,
+    wallPalette:{back:'#9B7B5A',backDark:'#8B6B4A',backLight:'#AB8B6A',floor:'#C8A87A',floorDark:'#BFA070',trim:'#5A3A1A',baseboard:'#4A2A0A',ceiling:'#3A2A1A'},
+    tiles,npcs:[]
+  }],chestItems:[] };
+}
+
+async function cargarSpritesBase() {
+  try {
+    const r=await fetch('../../data/entity-pixels.json?v='+Date.now(),{cache:'no-store'});
+    if(r.ok) entityPixels=(await r.json()).icons||{};
+    const select=$('spriteElemento');
+    if(select&&entityPixels){
+      const nombres=Object.keys(entityPixels).filter(n=>n.startsWith('interior_')).sort();
+      select.innerHTML='<option value="">Automático</option>'+nombres.map(n=>'<option value="'+n+'">'+n.replace('interior_','')+'</option>').join('');
+    }
+  } catch(e) { entityPixels={}; }
+}
+
+async function cargarHojasBase() {
+  try {
+    const r=await fetch('/api/hojas',{cache:'no-store'});
+    if(!r.ok)return;
+    const j=await r.json();
+    const select=$('baseImage');
+    if(!select||!Array.isArray(j.hojas))return;
+    const actual=select.value;
+    select.innerHTML='<option value="">Sin imagen base</option>'+j.hojas.map(p=>'<option value="'+p+'">'+p.split('/').pop()+'</option>').join('');
+    if(actual)select.value=actual;
+  } catch(e){}
+}
+
+async function subirImagenInterior(file, modo) {
+  if(!file)return null;
+  const dataUrl=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result||''));
+    reader.onerror=()=>reject(new Error('No se pudo leer la imagen'));
+    reader.readAsDataURL(file);
+  });
+  const r=await fetch('/api/interior-imagen',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({nombre:file.name,datosUrl:dataUrl})
+  });
+  const j=await r.json();
+  if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));
+  const floor=plantaActiva();
+  if(modo==='base'){
+    floor.baseImage=j.ruta;
+    baseImage=new Image();
+    baseImage.onload=pintar;
+    baseImage.onerror=()=>{baseImage=null;pintar();$('estado').textContent='La imagen base no se pudo abrir.';};
+    baseImage.src=urlImagenProyecto(j.ruta);
+    actualizarModoBase();
+  }else{
+    imagenPendienteElemento=j.ruta;
+    $('estado').textContent='Imagen cargada. Haz clic en una celda para colocarla.';
+    $('imagenEstado').textContent='Pendiente de colocar: '+j.ruta;
+  }
+  pintar();
+  await cargarHojasBase();
+  $('estado').textContent='Imagen guardada: '+j.ruta;
+  return j.ruta;
+}
+
+function spriteDef(nombre) {
+  if(!entityPixels)return null;
+  return entityPixels[nombre]||null;
+}
+
+function dibujarSprite(ctx,nombre,x,y,w,h) {
+  const def=spriteDef(nombre);
+  if(!def||!Array.isArray(def.pixels))return false;
+  const gw=def.gridW||def.grid||Math.max(...def.pixels.map(p=>p[0]+1));
+  const gh=def.gridH||def.grid||Math.max(...def.pixels.map(p=>p[1]+1));
+  const sx=w/gw, sy=h/gh, s=Math.min(sx,sy);
+  const ox=x+(w-gw*s)/2, oy=y+h-gh*s;
+  ctx.save();ctx.imageSmoothingEnabled=false;
+  def.pixels.forEach(p=>{
+    ctx.fillStyle=p[2]||'#000';
+    ctx.fillRect(Math.round(ox+p[0]*s),Math.round(oy+p[1]*s),Math.max(1,Math.ceil(s)),Math.max(1,Math.ceil(s)));
+  });
+  ctx.restore();
+  return true;
+}
+
+function pintar() {
+  const cv=$('interiorCanvas'), ctx=cv.getContext('2d');
+  const floor=plantaActiva();
+  const cols=floor.width||12, rows=floor.height||((floor.tiles&&floor.tiles.length)||9);
+  tileSize=Math.min(Math.floor((cv.width-20)/cols),Math.floor((cv.height-20)/rows));
+  const ox=Math.floor((cv.width-cols*tileSize)/2), oy=Math.floor((cv.height-rows*tileSize)/2);
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.fillStyle='#20242a'; ctx.fillRect(0,0,cv.width,cv.height);
+  if(baseImage&&baseImage.complete&&baseImage.naturalWidth>0){
+    ctx.save();
+    ctx.globalAlpha=1;
+    ctx.drawImage(baseImage,ox,oy,cols*tileSize,rows*tileSize);
+    ctx.restore();
+  }
+  const palette=floor.wallPalette||{};
+  const spriteMap={
+    bed:'interior_bed',table:'interior_table',chair:'interior_chair',chest:'interior_chest',
+    bookshelf:'interior_bookshelf',counter:'interior_counter',pot:'interior_pot',
+    plant:'interior_plant',firepit:'interior_firepit',rug:'interior_rug',
+    painting:'interior_painting_1',torch:'interior_torch',window:'interior_window'
+  };
+  if(!baseImage) for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) {
+    const tipo=(floor.tiles&&floor.tiles[r]&&floor.tiles[r][c])||'floor';
+    const x=ox+c*tileSize,y=oy+r*tileSize;
+    const wallish=tipo==='wall'||tipo==='painting'||tipo==='window'||tipo==='torch';
+    ctx.fillStyle=wallish?(palette.back||'#9B7B5A'):(palette.floor||'#C8A87A');
+    ctx.fillRect(x,y,tileSize,tileSize);
+    ctx.strokeStyle='rgba(255,255,255,.12)';
+    ctx.strokeRect(x+.5,y+.5,tileSize-1,tileSize-1);
+    const override=floor.cellSprites&&floor.cellSprites[r]&&floor.cellSprites[r][c];
+    const imagen= floor.cellImages&&floor.cellImages[r]&&floor.cellImages[r][c];
+    if(imagen){
+      const img=new Image();img.src=urlImagenProyecto(imagen);
+      if(img.complete)ctx.drawImage(img,x,y,tileSize,tileSize);
+      else img.onload=pintar;
+    }else if(override) dibujarSprite(ctx,override,x,y,tileSize,tileSize);
+    else if(spriteMap[tipo]) dibujarSprite(ctx,spriteMap[tipo],x,y,tileSize,tileSize);
+  }
+  for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+    const x=ox+c*tileSize,y=oy+r*tileSize;
+    const tipo=(floor.tiles&&floor.tiles[r]&&floor.tiles[r][c])||'floor';
+    if(floor.hitboxes&&floor.hitboxes[r]&&floor.hitboxes[r][c]){
+      ctx.fillStyle='rgba(255,60,60,.35)';
+      ctx.fillRect(x,y,tileSize,tileSize);
+    }
+    ctx.strokeStyle=baseImage?'rgba(255,255,255,.10)':'rgba(255,255,255,.12)';
+    ctx.strokeRect(x+.5,y+.5,tileSize-1,tileSize-1);
+    const imagen=floor.cellImages&&floor.cellImages[r]&&floor.cellImages[r][c];
+    const override=floor.cellSprites&&floor.cellSprites[r]&&floor.cellSprites[r][c];
+    if(imagen){
+      const img=new Image();img.src=urlImagenProyecto(imagen);
+      if(img.complete&&img.naturalWidth>0)ctx.drawImage(img,x,y,tileSize,tileSize);
+      else img.onload=pintar;
+    }else if(override){
+      dibujarSprite(ctx,override,x,y,tileSize,tileSize);
+    }else if(baseImage&&spriteMap[tipo]){
+      dibujarSprite(ctx,spriteMap[tipo],x,y,tileSize,tileSize);
+    }
+  }
+  (floor.npcs||[]).forEach(n=>{
+    const x=ox+n.col*tileSize,y=oy+n.row*tileSize;
+    ctx.fillStyle='#e6b44b';ctx.beginPath();ctx.arc(x+tileSize/2,y+tileSize*.55,Math.max(3,tileSize*.18),0,Math.PI*2);ctx.fill();
+  });
+  const exit=floor.exitMarker||null;
+  if(exit){
+    const x=ox+(exit.col||0)*tileSize,y=oy+(exit.row||0)*tileSize;
+    ctx.fillStyle='rgba(230,60,60,.72)';ctx.beginPath();ctx.arc(x+tileSize/2,y+tileSize/2,Math.max(6,tileSize*.26),0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fff';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.fillText('SALIDA',x+tileSize/2,y+tileSize/2+3);
+  }
+  (floor.actionMarkers||[]).forEach((a,i)=>{
+    const x=ox+(a.col||0)*tileSize,y=oy+(a.row||0)*tileSize;
+    ctx.fillStyle='rgba(50,170,220,.78)';ctx.beginPath();ctx.arc(x+tileSize/2,y+tileSize/2,Math.max(5,tileSize*.22),0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fff';ctx.font='bold 9px sans-serif';ctx.textAlign='center';ctx.fillText(a.label||('Acción '+(i+1)),x+tileSize/2,y+tileSize/2+3);
+  });
+}
+
+function punto(ev) {
+  const cv=$('interiorCanvas'), b=cv.getBoundingClientRect();
+  const floor=plantaActiva();
+  const cols=floor.width||12, rows=floor.height||((floor.tiles&&floor.tiles.length)||9);
+  const ox=(cv.width-cols*tileSize)/2, oy=(cv.height-rows*tileSize)/2;
+  const x=Math.floor(((ev.clientX-b.left)*(cv.width/b.width)-ox)/tileSize);
+  const y=Math.floor(((ev.clientY-b.top)*(cv.height/b.height)-oy)/tileSize);
+  return {x:Math.max(0,Math.min(cols-1,x)),y:Math.max(0,Math.min(rows-1,y))};
+}
+
+async function cargar(id) {
+  if (!id) return;
+  plantillaNombre=id;
+  try {
+    const r=await fetch('../../data/interiors/'+encodeURIComponent(id)+'.json?v='+Date.now(),{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    modelo=await r.json();
+    if(!Array.isArray(modelo.floors)||!modelo.floors.length){
+      const cols=modelo.width||modelo.cols||((modelo.tiles&&modelo.tiles[0])?modelo.tiles[0].length:12);
+      const rows=modelo.height||modelo.rows||(modelo.tiles?modelo.tiles.length:9);
+      modelo.floors=[{
+        name:'Planta baja',width:cols,height:rows,
+        entryCol:modelo.entryCol||Math.floor(cols/2),entryRow:modelo.entryRow||rows-1,
+        wallPalette:modelo.wallPalette||{},tiles:modelo.tiles||[[]],npcs:modelo.npcs||[]
+      }];
+    }
+    plantaActualIndex=Math.max(0,Math.min(modelo.floors.length-1,modelo.defaultFloor||0));
+    $('plantaActual').innerHTML=modelo.floors.map((f,i)=>'<option value="'+i+'">'+(f.name||('Planta '+(i+1)))+'</option>').join('');
+    $('plantaActual').value=String(plantaActualIndex);
+    const floor=plantaActiva();
+    $('baseImage').value=floor.baseImage||'';
+    baseImage=floor.baseImage?new Image():null;
+    if(baseImage){baseImage.onload=pintar;baseImage.onerror=()=>{baseImage=null;pintar();};baseImage.src=urlImagenProyecto(floor.baseImage);}
+    actualizarModoBase();
+    actualizarModoBase();
+    $('nombreArchivo').value=id;
+    $('estado').textContent='Cargado: '+id;
+    pintar();
+    actualizarModoBase();
+  } catch(e) {
+    $('estado').textContent='No se pudo cargar '+id;
+  }
+}
+
+async function cargarListadoInteriores() {
+  let nombres=['barracks','baths','granary','house','house-small','house_large','house_garden','house_player_home','market','residential_tower','temple','workshop'];
+  try {
+    const r=await fetch('/api/interiores',{cache:'no-store'});
+    if(r.ok){const j=await r.json();if(Array.isArray(j.interiores)&&j.interiores.length)nombres=j.interiores;}
+  } catch(e){}
+  $('plantilla').innerHTML=nombres.map(n=>'<option value="'+n+'">'+n+'</option>').join('');
+  const params=new URLSearchParams(location.search);
+  const inicial=params.get('id')||nombres.includes('house')?'house':nombres[0];
+  $('plantilla').value=inicial;
+  cargar(inicial);
+}
+$('cargar').addEventListener('click',()=>cargar($('plantilla').value));
+$('subirBase').addEventListener('click',()=>$('archivoBase').click());
+$('archivoBase').addEventListener('change',async(e)=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  try{await subirImagenInterior(file,'base');}catch(err){$('estado').textContent=err.message;}
+  e.target.value='';
+});
+$('subirElemento').addEventListener('click',()=>$('archivoElemento').click());
+$('archivoElemento').addEventListener('change',async(e)=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  try{await subirImagenInterior(file,'elemento');}catch(err){$('estado').textContent=err.message;}
+  e.target.value='';
+});
+$('plantaActual').addEventListener('change',(e)=>{
+  plantaActualIndex=Number(e.target.value)||0;
+  const floor=plantaActiva();
+  $('baseImage').value=floor.baseImage||'';
+  baseImage=floor.baseImage?new Image():null;
+  if(baseImage){baseImage.onload=pintar;baseImage.src=urlImagenProyecto(floor.baseImage);}
+  pintar();
+  actualizarModoBase();
+});
+$('baseImage').addEventListener('change',(e)=>{
+  const floor=plantaActiva();
+  if(e.target.value)floor.baseImage=e.target.value;else delete floor.baseImage;
+  baseImage=e.target.value?new Image():null;
+  if(baseImage){baseImage.onload=pintar;baseImage.onerror=()=>{baseImage=null;pintar();$('estado').textContent='La imagen base no existe en el proyecto.';};baseImage.src=urlImagenProyecto(e.target.value);}
+  pintar();
+  actualizarModoBase();
+});
+$('nuevoTamano').addEventListener('click',()=>{
+  modelo=nuevoModelo(12,9);
+  plantaActualIndex=0;
+  $('plantaActual').innerHTML='<option value="0">Planta baja</option>';
+  $('plantaActual').value='0';
+  pintar();
+});
+$('borrarObjeto').addEventListener('click',()=>{desactivarModoHitbox();modoMarcador=null;modoFurniture=null;borrando=true;document.querySelectorAll('#objetos button').forEach(b=>b.classList.remove('act'));});
+$('marcarSalida').addEventListener('click',()=>{desactivarModoHitbox();modoMarcador='salida';modoFurniture=null;borrando=false;$('estado').textContent='Haz clic en la imagen para colocar la salida.';});
+$('marcarAccion').addEventListener('click',()=>{desactivarModoHitbox();modoMarcador='accion';modoFurniture=null;borrando=false;$('estado').textContent='Haz clic para colocar la acción.';});
+$('quitarMarcador').addEventListener('click',()=>{desactivarModoHitbox();modoMarcador='quitar';modoFurniture=null;borrando=false;$('estado').textContent='Haz clic sobre salida o acción para quitarla.';});
+$('editarHitboxes').addEventListener('click',()=>{
+  modoHitbox=!modoHitbox;
+  modoFurniture=null;borrando=false;modoMarcador=null;
+  document.querySelectorAll('#terreno button,#objetos button').forEach(b=>b.classList.remove('act'));
+  if(modoHitbox){
+    $('editarHitboxes').classList.add('act');
+    $('estado').textContent='Haz clic o arrastra para pintar hitboxes; repite para borrarlas.';
+  }else{
+    $('editarHitboxes').classList.remove('act');
+    $('estado').textContent='Edición de hitboxes desactivada.';
+  }
+});
+document.querySelectorAll('#terreno button').forEach(b=>b.addEventListener('click',()=>{
+  desactivarModoHitbox();
+  modoTile=b.dataset.tile; modoFurniture=null;borrando=false;
+  document.querySelectorAll('#terreno button').forEach(x=>x.classList.remove('act')); b.classList.add('act');
+}));
+document.querySelectorAll('#objetos button').forEach(b=>b.addEventListener('click',()=>{
+  desactivarModoHitbox();
+  modoFurniture=b.dataset.furniture;borrando=false;
+  document.querySelectorAll('#objetos button').forEach(x=>x.classList.remove('act')); b.classList.add('act');
+}));
+
+let pintando=false;
+function aplicar(ev) {
+  const p=punto(ev);
+  const floor=plantaActiva();
+  if(modoHitbox){
+    floor.hitboxes=floor.hitboxes||[];
+    floor.hitboxes[p.y]=floor.hitboxes[p.y]||[];
+    floor.hitboxes[p.y][p.x]=valorPintadoHitbox===null?true:valorPintadoHitbox;
+    pintar();
+    $('estado').textContent=floor.hitboxes[p.y][p.x]?'Hitbox añadida en '+p.x+','+p.y:'Hitbox quitada en '+p.x+','+p.y;
+    return;
+  }
+  if(modoMarcador==='salida'){
+    floor.exitMarker={col:p.x,row:p.y,label:'Salir'};
+    modoMarcador=null;pintar();$('estado').textContent='Salida colocada en '+p.x+','+p.y;return;
+  }
+  if(modoMarcador==='accion'){
+    floor.actionMarkers=floor.actionMarkers||[];
+    floor.actionMarkers.push({col:p.x,row:p.y,label:$('accionNombre').value.trim()||'Interactuar'});
+    modoMarcador=null;pintar();$('estado').textContent='Acción colocada en '+p.x+','+p.y;return;
+  }
+  if(modoMarcador==='quitar'){
+    floor.exitMarker=null;floor.actionMarkers=(floor.actionMarkers||[]).filter(a=>a.col!==p.x||a.row!==p.y);
+    modoMarcador=null;pintar();return;
+  }
+  if(modoFurniture) {
+    floor.tiles[p.y][p.x]=modoFurniture;
+    if(imagenPendienteElemento){
+      floor.cellImages=floor.cellImages||[];
+      floor.cellImages[p.y]=floor.cellImages[p.y]||[];
+      floor.cellImages[p.y][p.x]=imagenPendienteElemento;
+      imagenPendienteElemento=null;
+      $('imagenEstado').textContent='Imagen colocada en la celda.';
+    }
+    const elegido=$('spriteElemento').value;
+    if(elegido){
+      floor.cellSprites=floor.cellSprites||[];
+      floor.cellSprites[p.y]=floor.cellSprites[p.y]||[];
+      floor.cellSprites[p.y][p.x]=elegido;
+    }
+  } else if(borrando) {
+    floor.tiles[p.y][p.x]='floor';
+    if(floor.cellImages&&floor.cellImages[p.y])delete floor.cellImages[p.y][p.x];
+    if(floor.cellSprites&&floor.cellSprites[p.y])delete floor.cellSprites[p.y][p.x];
+  } else {
+    floor.tiles[p.y][p.x]=modoTile;
+  }
+  pintar();
+}
+$('interiorCanvas').addEventListener('pointerdown',ev=>{
+  const p=punto(ev),floor=plantaActiva();
+  valorPintadoHitbox=modoHitbox?!(floor.hitboxes&&floor.hitboxes[p.y]&&floor.hitboxes[p.y][p.x]):null;
+  pintando=true;aplicar(ev);$('interiorCanvas').setPointerCapture(ev.pointerId);
+});
+$('interiorCanvas').addEventListener('pointermove',ev=>{if(pintando&&(modoHitbox||(!modoFurniture&&!borrando)))aplicar(ev)});
+$('interiorCanvas').addEventListener('pointerup',()=>{pintando=false;valorPintadoHitbox=null});
+$('interiorCanvas').addEventListener('pointercancel',()=>{pintando=false;valorPintadoHitbox=null});
+
+$('guardar').addEventListener('click',async()=>{
+  const nombre=$('nombreArchivo').value.trim().replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-|-$/g,'');
+  if(!nombre){$('estado').textContent='Pon un nombre válido';return;}
+  try {
+    const r=await fetch('/api/interiores',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({nombre,interior:modelo})
+    });
+    const j=await r.json();
+    if(!r.ok||j.ok===false) throw new Error(j.error||('HTTP '+r.status));
+    $('estado').textContent='Guardado: data/interiors/'+nombre+'.json';
+  } catch(e) { $('estado').textContent='No se pudo guardar: '+e.message; }
+});
+
+modelo=nuevoModelo();
+pintar();
+cargarSpritesBase().then(pintar);
+cargarHojasBase();
+cargarListadoInteriores();
+</script>
+</body>
+</html>
