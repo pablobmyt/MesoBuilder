@@ -1787,11 +1787,22 @@ $('btnCapturar').addEventListener('click', () => {
     if (!pieza) { aviso('Selecciona una subentidad', true); return; }
     if (!pieza.vistas) pieza.vistas = {};
     pieza.vistas[est.slot] = Object.assign({}, est.rect);
+    // Los muros se dibujan por la entidad principal (`wall_segment_h`,
+    // `wall_segment_v`, `wall_side`, `wall_tower`). Las subentidades sólo son
+    // piezas de composición en el editor y el motor no las consulta. Sin copiar
+    // el recorte a d.vistas el botón "Capturar" parecía guardarlo, pero el juego
+    // seguía mostrando el sprite anterior.
+    if (/wall|muralla/i.test(est.sel || '')) {
+      d.vistas[est.slot] = Object.assign({}, est.rect);
+    }
   } else {
     d.vistas[est.slot] = Object.assign({}, est.rect);
   }
   pintarLista(); pintarSlots(); dibujar();
-  aviso('«' + est.slot + '» de ' + est.sel + ': ' + est.rect.w + '×' + est.rect.h);
+  aviso('«' + est.slot + '» de ' + est.sel + ': ' + est.rect.w + '×' + est.rect.h + ' · guardando…');
+  // El recorte debe persistir al pulsar este botón. Antes solo cambiaba el estado
+  // de la página y podía perderse si no se pulsaba también "Guardar en el proyecto".
+  $('btnAplicar').click();
 });
 $('btnLimpiarSlot').addEventListener('click', () => {
   if (!est.sel) return;

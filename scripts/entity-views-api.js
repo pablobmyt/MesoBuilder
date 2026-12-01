@@ -67,6 +67,22 @@ function crearApiVistas(ROOT, opciones) {
     if (!datos || typeof datos !== 'object' || !datos.entidades || typeof datos.entidades !== 'object') {
       throw new Error('el JSON debe traer { hoja, entidades }');
     }
+    // Migración/compatibilidad de muros: el editor antiguo guardaba el recorte
+    // recto dentro de subentidades, pero el motor sólo dibuja d.vistas de la
+    // entidad principal. Mantener ambos sincronizados evita cambios que parecen
+    // guardados en el editor pero nunca aparecen en el juego.
+    Object.keys(datos.entidades).forEach((clave) => {
+      if (!/wall|muralla/i.test(clave)) return;
+      const entidad = datos.entidades[clave];
+      if (!entidad || typeof entidad !== 'object') return;
+      if (!entidad.vistas) entidad.vistas = {};
+      const piezas = Array.isArray(entidad.subentidades) ? entidad.subentidades : [];
+      const recto = piezas.find((p) => p && (p.id === 'muro_recto' || p.tipo === 'tramo')) || null;
+      if (!recto || !recto.vistas) return;
+      ['sup', 'iso'].forEach((vista) => {
+        if (recto.vistas[vista]) entidad.vistas[vista] = Object.assign({}, recto.vistas[vista]);
+      });
+    });
     fs.mkdirSync(path.dirname(FICHERO_VISTAS), { recursive: true });
     fs.writeFileSync(FICHERO_VISTAS, JSON.stringify(datos, null, 2) + '\n', 'utf-8');
     const claves = Object.keys(datos.entidades);

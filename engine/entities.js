@@ -204,14 +204,24 @@ export function randomizeNpcAppearance(npc) {
 }
 
 export function createGrave(deadEntity, col, row) {
+  // Las entidades que duermen o entran en una casa quedan temporalmente con
+  // col/row = -999. La tumba debe usar su ultima posicion exterior, no -999.
+  const colValida = Number.isFinite(Number(col)) && Number(col) >= 0 ? Math.floor(Number(col))
+    : Number.isFinite(Number(deadEntity && deadEntity._graveCol)) && Number(deadEntity._graveCol) >= 0
+      ? Math.floor(Number(deadEntity._graveCol))
+      : 0;
+  const rowValida = Number.isFinite(Number(row)) && Number(row) >= 0 ? Math.floor(Number(row))
+    : Number.isFinite(Number(deadEntity && deadEntity._graveRow)) && Number(deadEntity._graveRow) >= 0
+      ? Math.floor(Number(deadEntity._graveRow))
+      : 0;
   const epitaph = generateEpitaph(deadEntity);
   const grave = {
     id: 'grave-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
     kind: 'grave',
-    col,
-    row,
-    x: col + 0.5,
-    y: row + 0.5,
+    col: colValida,
+    row: rowValida,
+    x: colValida + 0.5,
+    y: rowValida + 0.5,
     name: deadEntity.name || 'Desconocido',
     epitaph: epitaph,
     deadEntityKind: deadEntity.kind || 'unknown',

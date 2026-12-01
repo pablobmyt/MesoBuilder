@@ -1,4 +1,37 @@
 {
+  "drunk": {
+    "mood": "borracho_sensible",
+    "phrases": [
+      "La luna está de pie… o soy yo el que cae.",
+      "Esta botella sabe a secreto municipal. Te la cuento si no te rías.",
+      "Ayer vi un pez en una rueda. La rueda iba sola.",
+      "No estoy borracho. Estoy investigando la gravedad desde varios ángulos.",
+      "Mira, cuando el perro empieza a hablar de impuestos, ya es tarde."
+    ],
+    "phrasesPorEpoca": {
+      "mesopotamia": [
+        "El río tiene demasiada arena hoy. Yo no miraría directo al río.",
+        "Vi una tablilla caminar. Tenía prisa o yo tenía sueño.",
+        "Enlil está arriba. Yo estoy abajo. Parece justicia equitativa.",
+        "Este vino es legal porque no sabe dónde vive.",
+        "Ayer dormí junto a una cabra que sabía economía mejor que el escriba."
+      ],
+      "medieval": [
+        "El vino sabe a catedral mojada.",
+        "Vi al abad discutir con su sombra. La sombra llevaba la razón.",
+        "Bajo la luna todo caballero parece un barril con espada.",
+        "Mi caballo conoce mis secretos. Eso es íntimo.",
+        "La taberna cerró antes que yo llegara. Mal diseño del mundo."
+      ],
+      "urss": [
+        "Este vodka tiene membrete estatal y cero sentido del humor.",
+        "Vi a la estatua guiñarme. No es invasión, es burocracia.",
+        "Camarada, el tractor canta de noche. Yo lo dejo terminar.",
+        "La cola del cuartel tiene cien metros y dos ideas.",
+        "Anoche discutí con el comité central. Perdió la discusión y ganó el acta."
+      ]
+    }
+  },
   "villager": {
     "phrases": [
       "Los suministros llegan cada martes si la carretera no se congela.",

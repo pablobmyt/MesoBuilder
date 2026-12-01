@@ -231,6 +231,7 @@ function evaluarObjetivosDeColonia(avisar) {
             act.desc + '\n' + (act.pasos || []).map(p => '· ' + p).join('\n'), 10000);
         } catch (e) {}
       }
+      if (ent.isDrunk) ctx.restore();
     }
     if (cumplidos > 0) { try { actualizarHudDeColonia(); } catch (e) {} }
     // Cumplir objetivo = cerrar el día. Sin botón: la producción llega sola.
@@ -3122,7 +3123,15 @@ function saveAppState() {
       structures: (() => { try { return structureSystem.listPlaced(); } catch (e) { return []; } })(),
       interiorDoors: (window.INTERIOR_DOORS && Array.isArray(window.INTERIOR_DOORS)) ? window.INTERIOR_DOORS.map(d => ({ ...d })) : [],
       storyChapter: window._storyChapter || 0,
-      storySceneFlags: { ...(window._storySceneFlags || {}) }
+      storySceneFlags: { ...(window._storySceneFlags || {}) },
+      social: {
+        reputation: typeof window._npcReputation === 'number' ? window._npcReputation : 0,
+        npcTrust: { ...(window._npcTrust || {}) },
+        talkCounts: { ...(window._npcTalkCounts || {}) },
+        interactions: { ...(window._npcInteractions || {}) }
+      },
+      missions: Array.isArray(window._missions) ? window._missions.map(m => ({ ...m })) : [],
+      sideMissionOffers: window._sideMissionOffers ? { ...window._sideMissionOffers } : {}
     };
     // Las partículas y los textos flotantes son efímeros: no se guardan (además
     // engordaban el guardado sin servir para nada al volver a entrar).
@@ -3365,6 +3374,16 @@ function loadAppState() {
     try {
       if (s.epoch) applyEpochProfile(s.epoch, false);
     } catch (e) { console.warn('epoch restore skipped', e); }
+    try {
+      const social = s.social && typeof s.social === 'object' ? s.social : {};
+      window._npcReputation = Math.max(-100, Math.min(100, Number(social.reputation) || 0));
+      window._npcTrust = social.npcTrust && typeof social.npcTrust === 'object' ? { ...social.npcTrust } : {};
+      window._npcTalkCounts = social.talkCounts && typeof social.talkCounts === 'object' ? { ...social.talkCounts } : {};
+      window._npcInteractions = social.interactions && typeof social.interactions === 'object' ? { ...social.interactions } : {};
+      if (Array.isArray(s.missions)) window._missions = s.missions.map(m => ({ ...m }));
+      if (s.sideMissionOffers && typeof s.sideMissionOffers === 'object') window._sideMissionOffers = { ...s.sideMissionOffers };
+      try { if (window.renderMissions) window.renderMissions(); } catch (e) {}
+    } catch (e) { console.warn('social restore skipped', e); }
     // El observatorio del mundo, en las partidas guardadas sin él: el mapa no se
     // vuelve a generar al cargar, así que se repasa aquí (con la ÉPOCA ya puesta:
     // en la URSS no se levanta). Es idempotente: si ya hay cúpula, no toca nada.
@@ -8406,6 +8425,23 @@ function esMuerteEnEstructura(ent) {
   } catch (e) { return false; }
 }
 
+function posicionDeTumba(ent) {
+  if (!ent) return { col: 0, row: 0 };
+  if (Number.isFinite(ent._graveCol) && ent._graveCol >= 0 &&
+      Number.isFinite(ent._graveRow) && ent._graveRow >= 0) {
+    return { col: Math.floor(ent._graveCol), row: Math.floor(ent._graveRow) };
+  }
+  if (Number.isFinite(ent._prevCol) && ent._prevCol >= 0 &&
+      Number.isFinite(ent._prevRow) && ent._prevRow >= 0) {
+    return { col: Math.floor(ent._prevCol), row: Math.floor(ent._prevRow) };
+  }
+  const col = typeof ent.col === 'number' && ent.col >= 0 ? Math.floor(ent.col)
+    : typeof ent.x === 'number' && ent.x >= 0 ? Math.floor(ent.x) : 0;
+  const row = typeof ent.row === 'number' && ent.row >= 0 ? Math.floor(ent.row)
+    : typeof ent.y === 'number' && ent.y >= 0 ? Math.floor(ent.y) : 0;
+  return { col, row };
+}
+
 // Convierte un cadáver ya descompuesto en un ESQUELETO fijo: una entidad inerte
 // (sin IA, sin colisión, sin botín) que se guarda con la partida y se queda ahí
 // para siempre. Es decorado del mundo, como una roca, así que no acumula coste.
@@ -8451,6 +8487,9 @@ function markEntityDowned(ent, opts = {}) {
     if (!ent || ent._deadUntil) return ent;
     const now = Date.now();
     const lingerMs = Math.max(600, opts.lingerMs || CORPSE_LINGER_MS);
+    const posicionExterior = posicionDeTumba(ent);
+    ent._graveCol = posicionExterior.col;
+    ent._graveRow = posicionExterior.row;
     ent.hp = 0;
     ent._deadAt = now;
     ent._deadUntil = now + lingerMs;
@@ -8480,6 +8519,9 @@ function markPlayerDowned(reasonText) {
     const now = Date.now();
     if (window._playerDownedUntil && now < window._playerDownedUntil) return;
     window._playerDownedUntil = now + PLAYER_DOWNED_LINGER_MS;
+    const posicionExterior = posicionDeTumba(player);
+    player._graveCol = posicionExterior.col;
+    player._graveRow = posicionExterior.row;
     char.hp = 0;
     player.hp = 0;
     player._downedAt = now;
@@ -9009,7 +9051,8 @@ function cleanupExpiredCorpses(now = Date.now()) {
         // un ESQUELETO que se queda en el sitio (antes se levantaba una tumba
         // SIEMPRE, también al raso).
         if (ent._murioEnInterior || esMuerteEnEstructura(ent)) {
-          createGrave(ent, ent.col || Math.floor(ent.x || 0), ent.row || Math.floor(ent.y || 0));
+          const pos = posicionDeTumba(ent);
+          createGrave(ent, pos.col, pos.row);
         } else {
           convertirEnEsqueleto(ent);
         }
@@ -9019,7 +9062,7 @@ function cleanupExpiredCorpses(now = Date.now()) {
     for (let i = rabbits.length - 1; i >= 0; i--) {
       const rab = rabbits[i];
       if (rab && rab._deadUntil && now >= rab._deadUntil) {
-        if (rab._murioEnInterior) createGrave(rab, rab.col || Math.floor(rab.x || 0), rab.row || Math.floor(rab.y || 0));
+        if (rab._murioEnInterior) { const pos = posicionDeTumba(rab); createGrave(rab, pos.col, pos.row); }
         else convertirEnEsqueleto(rab, 'animal', { bicho: true });
         rabbits.splice(i, 1);
       }
@@ -9027,7 +9070,7 @@ function cleanupExpiredCorpses(now = Date.now()) {
     for (let i = foxes.length - 1; i >= 0; i--) {
       const fox = foxes[i];
       if (fox && fox._deadUntil && now >= fox._deadUntil) {
-        if (fox._murioEnInterior) createGrave(fox, fox.col || Math.floor(fox.x || 0), fox.row || Math.floor(fox.y || 0));
+        if (fox._murioEnInterior) { const pos = posicionDeTumba(fox); createGrave(fox, pos.col, pos.row); }
         else convertirEnEsqueleto(fox, 'animal', { bicho: true });
         foxes.splice(i, 1);
       }
@@ -9035,7 +9078,7 @@ function cleanupExpiredCorpses(now = Date.now()) {
     for (let i = enemies.length - 1; i >= 0; i--) {
       const en = enemies[i];
       if (en && en._deadUntil && now >= en._deadUntil) {
-        if (en._murioEnInterior) createGrave(en, en.col || Math.floor(en.x || 0), en.row || Math.floor(en.y || 0));
+        if (en._murioEnInterior) { const pos = posicionDeTumba(en); createGrave(en, pos.col, pos.row); }
         else convertirEnEsqueleto(en);
         enemies.splice(i, 1);
       }
@@ -9046,7 +9089,8 @@ function cleanupExpiredCorpses(now = Date.now()) {
       // DENTRO de una estructura. Al raso no se deja nada suyo.
       if (esMuerteEnEstructura(player)) {
         try {
-          createGrave(player, player.col || Math.floor(player.x || 0), player.row || Math.floor(player.y || 0));
+          const pos = posicionDeTumba(player);
+          createGrave(player, pos.col, pos.row);
           addLog('Dejas una tumba tras de ti. Te reincorporas.');
         } catch (e) {}
       } else {
@@ -10750,6 +10794,12 @@ async function cargarVistasDeEntidades() {
     try { clearSpriteBitmaps(); } catch (e) {}
     try { mapCacheDirty = true; } catch (e) {}
     console.log('[vistas] ' + registradas + ' vistas de entidad registradas desde PNG');
+  }
+  // Ortogonal: H es el sprite unico para lienzos rectos. Si wall_segment_v
+  // tenia aun un recorte _sup antiguo, este alias lo ignora y muestra el H
+  // que se haya asignado en el editor. El recorte isometrico no se toca.
+  if (lib['wall_segment_h_sup']) {
+    lib['wall_segment_v_sup'] = lib['wall_segment_h_sup'];
   }
   return registradas;
 }
@@ -14496,6 +14546,22 @@ function spawnVillageInner(baseCol, baseRow, opts) {
 
     } else {
       // Common village: mix of farmers, shepherds, villagers, maybe one guard
+      if (Math.random() < 0.72) {
+        const tavernH = houses[Math.floor(Math.random() * houses.length)];
+        const drunk = spawnNPC(epochNow === 'urss' ? 'Basilio el Bebedor' : (epochNow === 'medieval' ? 'Gorm el Borracho' : 'Il-Sun el Borracho'), tavernH.c + 1, tavernH.r + 2);
+        if (drunk) {
+          drunk.npcType = 'drunk';
+          drunk.personality = 'drunk';
+          drunk.isDrunk = true;
+          drunk.bottleVisible = true;
+          drunk.palette = {
+            skin: '#C9956C',
+            hair: '#4A2816',
+            cloth: '#6B3A30',
+            trim: '#C7A15A'
+          };
+        }
+      }
       const npcBase = Math.max(2, Math.min(6, Math.floor(houses.length * (1.2 + Math.random()))));
       const rolesVillage = ['villager', 'villager', 'farmer', 'shepherd', 'guard'];
       for (let i = 0; i < Math.round(npcBase * npcDensity); i++) {
@@ -15958,20 +16024,15 @@ function drawBuilding(col, row, type, alpha) {
   if (type === 'wall_segment') {
     // Read stored orientation: 'h' = horizontal (N/S row), 'v' = vertical (E/W column)
     const _wallOrient = (grid[row] && grid[row][col] && grid[row][col].orient) ? grid[row][col].orient : 'h';
-    // El muro no tiene sprite propio (`wall_segment` no existe como arte): el arte
-    // se dibuja POR ORIENTACIÓN, que es lo que se recorta a mano en el editor de
-    // entidades. Y manda la VARIANTE DE LA VISTA (`_sup` / `_iso`): sin mirarla, el
-    // muro seguía con el sprite antiguo aunque tuvieras arte nuevo y se veía una
-    // mezcla de arte viejo y nuevo en la partida.
-    //
-    // El LATERAL (orientación 'v', o sea los muros que corren de norte a sur) tiene
-    // ENTIDAD PROPIA: `wall_side`. Son dibujos distintos (uno se ve de frente y el
-    // otro en profundidad) y así se puede recortar/ajustar el del lateral a mano sin
-    // tocar el del muro horizontal. Si `wall_side` no tiene arte (partidas o hojas
-    // antiguas), se sigue usando `wall_segment_v` como siempre.
-    const _wallVista = viewMode === 'iso' ? '_iso' : '_sup';
+    // En ortogonal todos los lienzos rectos usan el mismo sprite horizontal,
+    // incluido los segmentos que siguen una linea recta hacia arriba. La
+    // separacion lateral solo corresponde a la vista isometrica.
+    const _esIsometrica = viewMode === 'iso';
+    const _wallVista = _esIsometrica ? '_iso' : '_sup';
     let _wallKey = 'wall_segment_h';
-    if (_wallOrient === 'v') {
+    let _wallOrientRendered = 'h';
+    if (_esIsometrica && _wallOrient === 'v') {
+      _wallOrientRendered = 'v';
       const hayLateral = hasRegisteredSprite('wall_side' + _wallVista) || hasRegisteredSprite('wall_side');
       _wallKey = hayLateral ? 'wall_side' : 'wall_segment_v';
     }
@@ -15988,7 +16049,7 @@ function drawBuilding(col, row, type, alpha) {
     }
     const wc1 = '#C8B870', wc2 = '#A89850', wcd = '#7A6830';
 
-    if (_wallOrient === 'v') {
+    if (_wallOrientRendered === 'v') {
       // ── VERTICAL WALL SEGMENT (E/W sides) ─────────────────
       // Rendered as a narrow tall slab — only one face visible, running top-to-bottom.
       const slabW = W * 0.42; // thin slab centered
@@ -20021,6 +20082,8 @@ function render() {
           // armadura del guardia y la caña del pescador van con él, que se
           // dibujan encima del mismo sprite y en las mismas coordenadas.
           spriteSinFiltro(_entitySortKey(ent), () => {
+          if (ent.isDrunk) ctx.save();
+          if (ent.isDrunk) ctx.translate(Math.sin(now * 0.004 + (ent.id || '').length) * 1.5, 0);
           if (npcCustomSprite) {
             try { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(npcCustomSprite, px, py, spriteW, spriteH); ctx.restore(); } catch(e) {}
           } else {
@@ -20035,6 +20098,22 @@ function render() {
             // Pescador: la caña y el corcho van encima, apuntando al agua.
             if (ent.isFisher) {
               try { drawFisherKit(ctx, px, py, scale, { dir, now }); } catch (e) {}
+            }
+            if (ent.isDrunk && ent.bottleVisible) {
+              try {
+                const bottleScale = Math.max(1, Math.round(scale));
+                const bx = px + spriteW - bottleScale * 4;
+                const by = py + spriteH * 0.52;
+                ctx.save();
+                ctx.imageSmoothingEnabled = false;
+                ctx.fillStyle = '#6A2A18';
+                ctx.fillRect(bx, by, bottleScale * 3, bottleScale * 5);
+                ctx.fillStyle = '#B87932';
+                ctx.fillRect(bx + bottleScale, by - bottleScale * 3, bottleScale, bottleScale * 3);
+                ctx.fillStyle = '#DCA84C';
+                ctx.fillRect(bx + bottleScale, by + bottleScale, bottleScale, bottleScale);
+                ctx.restore();
+              } catch (e) {}
             }
           }
           });
@@ -21634,11 +21713,11 @@ function render() {
           };
         }
         else if (bestObs) _interactionScanCache = { kind: 'observatorio', ref: bestObs, actionText: 'Observar el cielo', showPrompt: true };
-        else if (bestNpc && bestNpc.isStoryNPC) _interactionScanCache = { kind: 'player', ref: bestNpc, actionText: `Hablar con ${bestNpc.name || 'NPC'}`, showPrompt: true };
+        else if (bestNpc && bestNpc.isStoryNPC) _interactionScanCache = { kind: 'player', ref: bestNpc, actionText: `Hablar con ${bestNpc.name || 'NPC'}`, showPrompt: false };
         else if (bestCadaver) _interactionScanCache = { kind: 'cadaver', ref: bestCadaver, actionText: textoDeAccionDeCadaver(bestCadaver), showPrompt: true };
         else if (bestGrave) _interactionScanCache = { kind: 'grave', ref: bestGrave, actionText: `Leer: ${bestGrave.name}`, showPrompt: true };
         else if (bestScene) _interactionScanCache = { kind: 'map-scene', ref: bestScene, actionText: bestScene.prompt || 'Examinar', showPrompt: true };
-        else if (bestNpc) _interactionScanCache = { kind: 'player', ref: bestNpc, actionText: 'Hablar', showPrompt: true };
+        else if (bestNpc) _interactionScanCache = { kind: 'player', ref: bestNpc, actionText: 'Hablar', showPrompt: false };
         // Al perro sólo se le ofrece recuperar la carga: acariciarlo no es una
         // acción con aviso de tecla, se hace desde su menú (K) o con clic en él.
         else if (bestPet && bestPet._stash && Object.keys(bestPet._stash).length) {
@@ -22949,6 +23028,15 @@ function completeSideMission(mission) {
       if (!n) return;
       inventory[item] = (inventory[item] || 0) + n;
     });
+    const giverId = mission.giverNpcId ? String(mission.giverNpcId) : '';
+    if (giverId) {
+      const giver = (typeof entities !== 'undefined' && Array.isArray(entities))
+        ? entities.find(e => e && String(e.id) === giverId)
+        : null;
+      cambiarReputacionNpc(giver, mission.isWild ? 12 : 8, 4);
+      window._npcInteractions[giverId] = window._npcInteractions[giverId] || { cordial: 0, joke: 0, aggressive: 0 };
+      window._npcInteractions[giverId].cordial++;
+    }
     addLog(`Misión secundaria completada: ${mission.title}`);
     notify(`Completada: ${mission.title}`);
     try { updateInventory(); } catch (e) {}
@@ -26207,7 +26295,8 @@ function _tipoDeEntidad(ent) {
   if (ent.kind === 'player') {
     const roles = {
       villager: 'Aldeano', farmer: 'Campesino', shepherd: 'Pastor', guard: 'Guardia',
-      merchant: 'Mercader', elder: 'Veterano', survivor: 'Superviviente'
+      merchant: 'Mercader', elder: 'Veterano', survivor: 'Superviviente',
+      drunk: 'Borracho del pueblo', child: 'Niño del pueblo'
     };
     return roles[ent.npcType] || (ent.npcType ? String(ent.npcType) : 'Personaje');
   }
@@ -26233,6 +26322,10 @@ function _datosDeEntidadParaFoco(ent) {
   } else if (ent.kind === 'player') {
     fila('Rol', _tipoDeEntidad(ent));
     fila('Vida', `${ent.hp || 0}/${ent.maxHp || 0}`);
+    if (ent.isDrunk) {
+      fila('Estado', 'Afectado por el vino');
+      fila('Accesorio', 'Botella de vino');
+    }
     if (ent.backstory) fila('Historia', ent.backstory);
   } else if (ent.kind === 'building') {
     const def = BUILDINGS[ent.type];
@@ -29639,6 +29732,30 @@ function rebuildMapSceneTriggers() {
 
 // ── NPC story/dialogue helpers ────────────────────────────────
 window._sideMissionOffers = window._sideMissionOffers || {};
+window._npcReputation = typeof window._npcReputation === 'number' ? window._npcReputation : 0;
+window._npcTrust = window._npcTrust || {};
+window._npcTalkCounts = window._npcTalkCounts || {};
+window._npcInteractions = window._npcInteractions || {};
+
+function reputacionTitulo() {
+  const value = Number(window._npcReputation) || 0;
+  if (value >= 25) return 'ÍDOLO LOCAL';
+  if (value >= 10) return 'BIEN QUERIDO';
+  if (value <= -25) return 'Peligroso';
+  if (value <= -10) return 'Mala fama';
+  return 'Desconocido';
+}
+
+function cambiarReputacionNpc(npc, delta, trustDelta = 0) {
+  try {
+    window._npcReputation = Math.max(-100, Math.min(100, (Number(window._npcReputation) || 0) + Number(delta || 0)));
+    if (npc && npc.id) {
+      const before = Number(window._npcTrust[npc.id]) || 0;
+      window._npcTrust[npc.id] = Math.max(-20, Math.min(20, before + Number(trustDelta || 0)));
+    }
+    try { saveAppStateDebounced(); } catch (e) {}
+  } catch (e) {}
+}
 
 function isSideMissionEligibleNpc(npc) {
   try {
@@ -29915,6 +30032,88 @@ function updateReachMissions() {
 function createSecondaryMissionForNpc(npc) {
   const epoch = window._currentEpoch || 'mesopotamia';
   const npcName = npc.name || 'Habitante';
+  if (npcIsOutsideSettlements(npc) && Math.random() < 0.22) {
+    const pick = pickWildSpot(
+      typeof npc.col === 'number' ? npc.col : player.col,
+      typeof npc.row === 'number' ? npc.row : player.row,
+      18,
+      42
+    );
+    const wildEvents = [
+      {
+        title: 'Traer a casa',
+        desc: 'Mi hijo salió hacia el este y no ha vuelto. Encuéntralo y tráelo montado en caballo.',
+        reward: { wheat: 5, brick: 3 }
+      },
+      {
+        title: 'La oveja filósofa',
+        desc: 'Una oveja ha subido a la colina y sigue haciéndole preguntas a una piedra. Tráela de vuelta antes de que ambas descubran la verdad.',
+        reward: { food: 4, wool: 2 }
+      },
+      {
+        title: 'El caballo que no sabía volver',
+        desc: 'Mi caballo se largó con la dirección de la carretera equivocada. Búscalo, cálmalo y llévalo a su establo.',
+        reward: { brick: 4, wheat: 3 }
+      },
+      {
+        title: 'La caja que habla',
+        desc: 'Encontré una caja que susurra tu nombre desde el sendero del norte. Puede ser un regalo o un problema. Sobre todo si no tiene caja.',
+        reward: { stone: 5, seed: 3 }
+      },
+      {
+        title: 'El pozo clandestino',
+        desc: 'Alguien cavó un pozo donde solo había sombra. Comprueba si usa agua, fantasmas o impuestos.',
+        reward: { water: 2, brick: 4 }
+      },
+      {
+        title: 'El caballo del juez',
+        desc: 'Un caballo robado duerme cerca del desvío. Encuéntralo y devuelve la silla antes del juicio.',
+        reward: { wheat: 6, coin: 5 }
+      },
+      {
+        title: 'La hija desaparecida',
+        desc: 'Mi hija fue a buscar flores al norte y volvió su sombrero vacío. Encuéntrala y trae pruebas de que está bien.',
+        reward: { food: 5, seed: 4 }
+      },
+      {
+        title: 'El barril que rodó',
+        desc: 'Un barril de provisiones se escapó cuesta abajo. Está lleno, borracho o ambas cosas.',
+        reward: { food: 6, wheat: 2 }
+      },
+      {
+        title: 'La sombra sin dueño',
+        desc: 'Una sombra apareció lejos del campamento sin persona visible. Comprueba si pertenece a alguien o si quiere trabajo.',
+        reward: { stone: 3, brick: 3 }
+      },
+      {
+        title: 'El hombre sin nombre',
+        desc: 'Ayer llegó un viajero sin nombre ni memoria. Está preguntando por el pueblo con mapas al revés. Encuéntralo y dile dónde está.',
+        reward: { food: 4, brick: 4 }
+      }
+    ];
+    const event = wildEvents[Math.floor(Math.random() * wildEvents.length)];
+    return {
+      id: `family_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: event.title,
+      desc: `«${event.desc}» — ${npcName}`,
+      target: 1,
+      progress: 0,
+      watch: 'reach',
+      targetCol: pick.c,
+      targetRow: pick.r,
+      radius: 4,
+      reward: event.reward,
+      isStory: false,
+      isSide: true,
+      isWild: true,
+      done: false,
+      giverNpcId: npc.id,
+      giverNpcName: npcName,
+      giverNpcType: String(npc.npcType || 'villager'),
+      approxDist: Math.round(Math.hypot(pick.c - player.col, pick.r - player.row)),
+      offeredAt: Date.now()
+    };
+  }
   // Fuera de los núcleos urbanos los encargos son de caminante: ir a mirar algo
   // concreto en mitad del mapa (y sólo a veces: el 55% sigue siendo rutina).
   try {
@@ -30025,6 +30224,7 @@ function renderSideMissionOffer(npc, mission) {
         window._missions.push(mission);
         delete window._sideMissionOffers[npc.id];
         npc._sideMissionRejectedUntil = 0;
+        cambiarReputacionNpc(npc, 5, 3);
         addLog(`Misión secundaria aceptada: ${mission.title}`);
         notify('Misión secundaria aceptada');
         try { if (window.renderMissions) window.renderMissions(); } catch (e) {}
@@ -30215,7 +30415,7 @@ function colarMisionEnDialogo(npc, dlg) {
       if (hasActiveSideMissionFromNpc(npc.id)) return false;
       if (npc._sideMissionRejectedUntil && Date.now() < npc._sideMissionRejectedUntil) return false;
       if (npc._missionPitchedAt && (Date.now() - npc._missionPitchedAt) < 8 * 60 * 1000) return false;
-      if (Math.random() > 0.65) return false;   // ~2 de cada 3 encuentros
+      if (Math.random() > 0.78) return false;   // ~3 de cada 4 encuentros aptos
       mission = window._sideMissionOffers[npc.id] || createSecondaryMissionForNpc(npc);
     }
     window._sideMissionOffers[npc.id] = mission;
@@ -30275,6 +30475,38 @@ const RESPUESTAS_POR_EPOCA = {
 };
 
 const RESPUESTAS_POR_TIPO = {
+  drunk: [
+    { texto: '¿Qué estás viendo últimamente?',
+      respuesta: 'Vi una oveja firmar un contrato con el viento. Yo firmé el reverso. Hoy tenemos responsabilidades.' },
+    { texto: 'Dame una explicación sensata.',
+      respuesta: 'La sensatez está en mantenimiento. A cambio, te doy una metáfora borracha y una botella medio optimista.' },
+    { texto: 'Te has bebido el vino del mercado.',
+      respuesta: 'Eso es una acusación de la gente sobria. Yo prefiero llamarlo transporte urgente de ánforas.' }
+  ],
+  child: [
+    { texto: '¿Qué estás haciendo por aquí?',
+      respuesta: 'Estoy siguiendo a una hormiga que conoce un atajo secreto. No le digas a nadie.' },
+    { texto: '¿Quieres que te cuente un secreto?',
+      respuesta: 'Sí, pero primero tienes que jurar que no crecerás. Crecer parece demasiado serio.' },
+    { texto: 'Deja de vagar solo.',
+      respuesta: 'No vago. Estoy inspeccionando el mundo a la altura de las rodillas.' }
+  ],
+  villager: [
+    { texto: '¿Todo tranquilo por el pueblo?',
+      respuesta: 'Más tranquilo que el gallo del horno. El gallo vive dentro y el horno está vacío. Hay cosas que no se explican.' },
+    { texto: '¿Qué rumor interesante hay hoy?',
+      respuesta: 'Dicen que el pozo se mudó tres metros sin avisar. Yo digo que el pozo tiene piernas.' },
+    { texto: 'No me molestes con rumores.',
+      respuesta: 'Ni yo contigo. Pero si un rumor te pisa el camino, no hace falta levantarlo.' }
+  ],
+  shepherd: [
+    { texto: '¿Las ovejas están tranquilas?',
+      respuesta: 'Dos están pensando en emigrar. La tercera sostiene que el cielo es un granero azul.' },
+    { texto: '¿Qué viste en las colinas?',
+      respuesta: 'Vi una nube perder su silueta. También vi al lobo mirar la nube. Los dos parecían avergonzados.' },
+    { texto: 'Hazme caso y vigila el rebaño.',
+      respuesta: 'Te haré caso cuando las ovejas me den un manual de instrucciones.' }
+  ],
   merchant: [
     { texto: '¿Qué tienes hoy a la venta?',
       respuesta: 'Lo de siempre, y a precio de siempre. La escasez ya llegará sola.' },
@@ -30308,6 +30540,23 @@ const RESPUESTAS_POR_TIPO = {
 // El jugador dice su línea y, al continuar, el NPC responde a lo que ha dicho.
 function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
   try {
+    const npcId = npc && npc.id ? String(npc.id) : 'npc';
+    window._npcTalkCounts[npcId] = (Number(window._npcTalkCounts[npcId]) || 0) + 1;
+    window._npcInteractions[npcId] = window._npcInteractions[npcId] || { cordial: 0, joke: 0, aggressive: 0 };
+    if (dlg._choiceTone === 'joke') {
+      window._npcInteractions[npcId].joke++;
+      cambiarReputacionNpc(npc, 2, 1);
+    } else if (dlg._choiceTone === 'aggressive') {
+      window._npcInteractions[npcId].aggressive++;
+      cambiarReputacionNpc(npc, -4, -2);
+    } else {
+      window._npcInteractions[npcId].cordial++;
+      cambiarReputacionNpc(npc, 3, 2);
+    }
+    try {
+      const titulo = window._npcReputation >= 25 ? 'ÍDOLO LOCAL' : (window._npcReputation >= 10 ? 'BIEN QUERIDO' : (window._npcReputation <= -10 ? 'MALA FAMA' : 'REPUTACIÓN'));
+      if (typeof notify === 'function') notify(`${titulo}: ${window._npcReputation >= 0 ? '+' : ''}${window._npcReputation}`);
+    } catch (e) {}
     dlg.options = null;
     dlg.choiceAt = undefined;
     dlg.npcName = nombreDelJugador();
@@ -30331,7 +30580,10 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
     dlg.choiceAt = Math.max(0, (dlg.lines || []).length - 1);
     dlg.options = set.slice(0, 3).map((r, i) => ({
       num: i + 1, text: r.texto,
-      action: () => { decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta); }
+      action: () => {
+        dlg._choiceTone = i === 1 ? 'joke' : (i === 2 ? 'aggressive' : 'cordial');
+        decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta);
+      }
     }));
   } catch (e) {}
 }
@@ -30693,7 +30945,7 @@ function drawDialoguePanel(ctx, W, H) {
   // que quepa todo junto con las opciones y, si aun así no cabe, se reduce el
   // cuerpo de letra y (sólo como último recurso) se recorta con puntos suspensivos.
   const cabeceraH = 46;   // nombre + filete
-  const pieH = 26;        // línea de «[E] continuar»
+  const pieH = 26;
   const altoMax = Math.max(140, H - 20);
   let fuenteTexto = 15, lineH = 22, filasTexto = [];
   for (let i = 0; i < 4; i++) {
@@ -30765,6 +31017,12 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(dlg.npcName, px + 25, py + 24);
+  try {
+    ctx.fillStyle = theme.footer;
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${reputacionTitulo()} · ${window._npcReputation >= 0 ? '+' : ''}${window._npcReputation}`, px + panW - 14, py + 24);
+  } catch (e) {}
   // Thin gold divider
   ctx.strokeStyle = theme.divider;
   ctx.lineWidth = 1;
@@ -30834,7 +31092,7 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.textAlign = 'right';
   const footerText = hasOptions
     ? 'Elige con el ratón o pulsa el número'
-    : `[${dlg.idx + 1}/${dlg.lines.length}]  [Clic / E] ${isLast ? 'Cerrar' : 'Continuar'}`;
+    : `[${dlg.idx + 1}/${dlg.lines.length}]  Clic ${isLast ? 'Cerrar' : 'Continuar'}`;
   ctx.fillText(footerText, px + panW - 12, py + panH - 10);
   ctx.restore();
 }
@@ -31158,49 +31416,74 @@ function drawMiniMap(ctx, W, H) {
   ctx.restore();
 }
 
+const CLOUD_SHEET_CACHE = {
+  loaded: false,
+  loading: false,
+  a: null,
+  b: null
+};
+
+function cloudAssetUrl(path) {
+  return window.__mesoPreload && window.__mesoPreload.isElectron
+    ? 'meso-local://' + path
+    : path;
+}
+
+function ensureCloudSheets() {
+  if (CLOUD_SHEET_CACHE.loaded || CLOUD_SHEET_CACHE.loading) return;
+  CLOUD_SHEET_CACHE.loading = true;
+  const paths = [
+    cloudAssetUrl('data/misc/nubes1.png'),
+    cloudAssetUrl('data/misc/nubes2.webp')
+  ];
+  let pending = paths.length;
+  const finish = () => {
+    pending--;
+    if (pending === 0) {
+      CLOUD_SHEET_CACHE.loaded = !!(CLOUD_SHEET_CACHE.a && CLOUD_SHEET_CACHE.b);
+      CLOUD_SHEET_CACHE.loading = false;
+    }
+  };
+  for (let i = 0; i < paths.length; i++) {
+    const img = new Image();
+    img.onload = () => { CLOUD_SHEET_CACHE[i ? 'b' : 'a'] = img; finish(); };
+    img.onerror = finish;
+    img.src = paths[i];
+  }
+}
+
 function drawCloudOverlay(drawCtx, W, H, now) {
   if (zoom >= 0.72 || window.currentInterior || worldMapOverlayVisible) return;
+  ensureCloudSheets();
   const strength = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
   if (strength <= 0) return;
+  if (!CLOUD_SHEET_CACHE.loaded) return;
+
+  const t = Number(now) || Date.now();
+  const zoomFar = 1 - zoom / 0.72;
+  const a = CLOUD_SHEET_CACHE.a;
+  const b = CLOUD_SHEET_CACHE.b;
+  const coverScale = Math.max(W / (a.naturalWidth || a.width), H / (a.naturalHeight || a.height));
+  const displayScale = 1.18 + zoomFar * 0.48;
+  const drawW = (a.naturalWidth || a.width) * coverScale * displayScale;
+  const drawH = (a.naturalHeight || a.height) * coverScale * displayScale;
+  const phase = (t * 0.000018) % (Math.PI * 2);
+  const blendA = 0.50 + 0.50 * Math.sin(phase);
+  const blendB = 1 - blendA;
+  const panA = Math.sin(t * 0.000035) * drawW * 0.035;
+  const panB = Math.sin(t * 0.000026 + 1.7) * drawW * 0.032;
+  const yDrift = Math.sin(t * 0.00011) * H * 0.012;
+
   drawCtx.save();
   drawCtx.globalCompositeOperation = 'source-over';
-  const t = Number(now) || Date.now();
-  const bands = [
-    { y: 0.17, speed: 0.004 / 1000, size: 0.20, alpha: 0.20, seed: 11 },
-    { y: 0.40, speed: -0.0028 / 1000, size: 0.25, alpha: 0.15, seed: 31 },
-    { y: 0.68, speed: 0.002 / 1000, size: 0.31, alpha: 0.11, seed: 57 }
-  ];
-  for (let b = 0; b < bands.length; b++) {
-    const band = bands[b];
-    const cloudW = Math.max(150, W * band.size);
-    const cloudH = Math.max(42, H * 0.09);
-    const spacing = cloudW * 1.45;
-    const drift = (t * band.speed) % spacing;
-    for (let i = -1; i < Math.ceil(W / spacing) + 2; i++) {
-      const cx = i * spacing + drift + ((i * 83 + band.seed) % 47);
-      const cy = H * band.y + Math.sin(i * 2.17 + band.seed) * cloudH * 0.28;
-      const alpha = band.alpha * strength;
-      const grad = drawCtx.createRadialGradient(cx, cy, 0, cx, cy, cloudW * 0.58);
-      grad.addColorStop(0, `rgba(246,249,242,${alpha * 0.9})`);
-      grad.addColorStop(0.44, `rgba(238,244,241,${alpha * 0.72})`);
-      grad.addColorStop(1, 'rgba(220,232,232,0)');
-      drawCtx.fillStyle = grad;
-      drawCtx.beginPath();
-      drawCtx.ellipse(cx, cy, cloudW * 0.58, cloudH, 0, 0, Math.PI * 2);
-      drawCtx.fill();
-      drawCtx.fillStyle = `rgba(255,255,250,${alpha * 0.22})`;
-      drawCtx.beginPath();
-      drawCtx.ellipse(cx - cloudW * 0.18, cy - cloudH * 0.35, cloudW * 0.33, cloudH * 0.72, 0, 0, Math.PI * 2);
-      drawCtx.ellipse(cx + cloudW * 0.16, cy - cloudH * 0.22, cloudW * 0.30, cloudH * 0.65, 0, 0, Math.PI * 2);
-      drawCtx.fill();
-    }
-  }
-  const haze = drawCtx.createLinearGradient(0, 0, 0, H);
-  haze.addColorStop(0, `rgba(215,232,235,${0.10 * strength})`);
-  haze.addColorStop(0.5, 'rgba(215,232,235,0)');
-  haze.addColorStop(1, `rgba(232,221,190,${0.08 * strength})`);
-  drawCtx.fillStyle = haze;
-  drawCtx.fillRect(0, 0, W, H);
+  drawCtx.imageSmoothingEnabled = true;
+
+  drawCtx.globalAlpha = strength * (0.34 + blendA * 0.16);
+  drawCtx.drawImage(a, (W - drawW) * 0.5 + panA, (H - drawH) * 0.5 + yDrift, drawW, drawH);
+
+  drawCtx.globalAlpha = strength * (0.30 + blendB * 0.18);
+  drawCtx.drawImage(b, (W - drawW) * 0.5 + panB, (H - drawH) * 0.5 - yDrift * 0.55, drawW, drawH);
+
   drawCtx.restore();
 }
 
@@ -32383,6 +32666,21 @@ canvas.addEventListener('click', e => {
     // El clic que cierra el foco de entidad no debe disparar nada más.
     if (_focoEntidad || performance.now() < _focoTragarClicHasta) return;
     if (clicConsumidoPorDialogo()) return;
+    const ptr = getCanvasPointerPosition(e);
+    const world = screenToWorldFloat(ptr.x, ptr.y);
+    const clicked = findEntityAtWorld(world.x, world.y);
+    if (clicked && clicked.kind === 'player' && clicked.id && String(clicked.id).startsWith('npc-') && !isDownedEntity(clicked)) {
+      _focoEntidad = clicked;
+      _focoPrevCam = { zoom: zoom, camX, camY, followPlayer: !!followPlayer };
+      followPlayer = false;
+      targetZoom = FOCO_ZOOM;
+      _focoAnim = { t0: Date.now(), dur: 950, zoom0: zoom, zoom1: FOCO_ZOOM };
+      try { _mostrarPanelDeFoco(clicked); } catch (err) {}
+      try { iniciarConversacionDesdeFoco(clicked); } catch (err) { openNpcDialogue(clicked); }
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (player && player.equipped === 'makarov_pm' && window._gameStarted && !startLocked) {
       const ptr = getCanvasPointerPosition(e);
       fireMakarov(ptr.x, ptr.y);
@@ -33249,9 +33547,8 @@ document.addEventListener('keydown', e => {
   }
 
   // ── DIALOGUE FIRST (before interior checks) ──
-  // If dialogue panel is open, E-key advances it and does nothing else
+  // El diálogo abierto se avanza con clic; E solo conserva otras interacciones.
   if (window._activeDialogue) {
-    try { advanceDialogue(); } catch (_) {}
     e.preventDefault();
     return;
   }
