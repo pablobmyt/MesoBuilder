@@ -17,6 +17,20 @@ Lo que guarda es **mínimo**: la ruta del PNG, un rectángulo por vista, la reji
 (sólo números) y las animaciones. El juego extrae los píxeles al arrancar. No se
 copia ninguna imagen.
 
+### Variantes y recortes
+
+Al crear una variante se copian inicialmente los recortes de la base. Selecciona
+la base o una variante para ver sus propios recuadros y previsualizaciones en la
+hoja correspondiente. «Capturar recorte aquí» guarda el recorte de la selección
+activa; para conservar una variante recién creada sin capturar, pulsa «Guardar en
+el proyecto». Los recortes que apuntan a otra hoja no se dibujan sobre la actual.
+
+La maleza (`weed`) reparte la base y las variantes con recortes válidos entre las
+plantas según su posición en el mundo. La elección es estable al cambiar de vista
+y al guardar o cargar la partida. Se usa el recorte superior o isométrico de la
+opción elegida; si falta esa vista, se usa la otra y, si no hay recortes, el sprite
+clásico.
+
 ## Abrirlo
 
 ```

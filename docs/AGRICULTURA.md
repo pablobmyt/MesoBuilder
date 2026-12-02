@@ -22,6 +22,26 @@
 Cuando hay trigo maduro, el juego avisa una sola vez
 (`Trigo maduro en N parcela(s): pisa la parcela para cosechar`).
 
+### Explotaciones generadas con los asentamientos
+
+Al generar una capital o una aldea, el motor busca fuera del recinto una zona
+rural despejada para una granja y un campo contiguo de **7×6 parcelas**. La
+explotación completa queda al menos a seis celdas del recinto, sobre terreno
+apto y sin ocupar agua, caminos, edificios ni otros asentamientos. Las hileras
+alternan las cuatro especies y usan el mismo estado de crecimiento y guardado
+que los cultivos del jugador. En la URSS se coloca una granja colectiva.
+
+Si no cabe la explotación completa, se omite y se registra un aviso en consola;
+no se coloca una granja urbana con un huerto diminuto. Esto afecta a mundos
+nuevos, no reorganiza partidas ya guardadas. Los puestos comerciales y las
+bases militares no reciben una granja rural automáticamente.
+
+El planificador limita los servicios especializados por asentamiento: por
+ejemplo, un mercado, una alfarería y unos baños como máximo en Mesopotamia.
+La capital reserva automáticamente un solar para cada uno; las viviendas siguen
+dominando los barrios. Las plantillas personalizadas de zonas se respetan.
+La comprobación automatizada se ejecuta con `node tools/test-settlements.mjs`.
+
 ## 2. El arte (`engine/plant-art.js`)
 
 Mismo espíritu que los árboles y los animales: el arte se **genera** con código en

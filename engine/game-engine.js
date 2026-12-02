@@ -41,7 +41,7 @@ import { createStructureSystem } from './game-engine-structures.js';
 // El observatorio: la vista del cielo y las constelaciones. Todo el sistema
 // (cielo, apuntado con la mira, tablilla que se escribe sola) vive en su módulo.
 import { createObservatory, registerObservatorySprite } from './observatory.js';
-import { createSettlementPlanner } from './game-engine-settlement-utils.js';
+import { createSettlementPlanner, findRuralFarmSite, SPECIAL_LIMITS } from './game-engine-settlement-utils.js';
 import { createFx } from './game-engine-fx-utils.js';
 import { createTextures } from './game-engine-textures.js';
 import { createStealthSystem } from './stealth.js';
@@ -1663,11 +1663,56 @@ function ensureSheepfoldLivestock(info) {
         _fold: { c: info.baseCol, r: info.baseRow, w: size.w, h: size.h },
         _released: released,
         x, y, col: Math.floor(x), row: Math.floor(y),
-        size: kind === 'cow' ? 1.65 : 1.35,
+        size: kind === 'cow' ? 1.5 : 0.75,
         speed: kind === 'cow' ? 0.34 : 0.46
       });
     }
   } catch (e) {}
+}
+
+function livestockDirection(ent) {
+  const target = ent.moveTarget;
+  if (!target) return ent._livestockDirection || 'right';
+  const dx = target.x - ent.x;
+  const dy = target.y - ent.y;
+  ent._livestockDirection = Math.abs(dx) > Math.abs(dy)
+    ? (dx < 0 ? 'left' : 'right')
+    : (dy < 0 ? 'back' : 'front');
+  return ent._livestockDirection;
+}
+
+function updateLivestockState(ent, now) {
+  const current = ent._livestockState || 'idle';
+  if (ent.moveTarget) {
+    const remaining = Math.hypot(ent.moveTarget.x - ent.x, ent.moveTarget.y - ent.y);
+    return ent._released && remaining > 2.4 ? 'run' : 'walk';
+  }
+  if (!ent._livestockState) {
+    ent._livestockState = 'idle';
+    ent._livestockStateStartedAt = now;
+    ent._livestockStateUntil = now + 1800 + Math.random() * 3000;
+    return 'idle';
+  }
+  if (now < (ent._livestockStateUntil || 0)) return current;
+
+  let next = 'idle';
+  if (current === 'sleep') {
+    next = 'wake';
+  } else {
+    const roll = Math.random();
+    if (roll < 0.28) next = 'eat';
+    else if (roll < 0.46) next = 'sniff';
+    else if (roll < 0.57) next = 'wallow';
+    else if (roll < 0.67) next = 'sleep';
+    else next = 'idle';
+  }
+
+  ent._livestockState = next;
+  ent._livestockStateStartedAt = now;
+  const durations = { idle: 4500, eat: 7200, sniff: 4300, wallow: 800, sleep: 8500, wake: 1000 };
+  const duration = durations[next] || 3000;
+  ent._livestockStateUntil = now + duration * (0.8 + Math.random() * 0.4);
+  return next;
 }
 
 function releaseSheepfoldAnimals(info) {
@@ -1845,12 +1890,20 @@ function visibleTerrainCellRect(pad) {
 // Pinta las celdas que falten de un rectángulo (con el registro de pintadas).
 function paintTerrainRectInCache(g, c0, r0, c1, r1, opts) {
   let n = 0;
+  const started = performance.now();
+  const maxCells = _renderSubpixel ? 96 : 192;
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
       if (terrainCellPainted(c, r)) continue;
       paintTerrainCellInCache(g, c, r, opts);
       terrainMarkPainted(c, r);
       n++;
+      // Esta ruta se ejecuta DENTRO del fotograma de render. Limitarla evita que
+      // entrar deprisa en una zona aún no pintada convierta un movimiento fluido
+      // en un bloqueo síncrono; la construcción asíncrona remata el resto.
+      if (n >= maxCells || ((n & 15) === 0 && performance.now() - started >= 3.5)) {
+        return n;
+      }
     }
   }
   return n;
@@ -3024,7 +3077,12 @@ function saveAppState() {
       grid,
       // Semilla y ríos del generador coherente: sin esto, el mundo que crezca tras
       // cargar la partida no continuaría el mismo terreno.
-      terrain: { seed: window._TERRAIN_SEED || null, rivers: window._RIVERS || null },
+      terrain: {
+        seed: window._TERRAIN_SEED || null,
+        rivers: window._RIVERS || null,
+        originShiftC: _worldOriginShiftC,
+        originShiftR: _worldOriginShiftR
+      },
       bridges: serializeBridgeMap(),
       entities: (window._savedExterior && Array.isArray(window._savedExterior.entities))
         ? window._savedExterior.entities.map(e => stripTransientDebugFields(e))
@@ -3096,9 +3154,13 @@ function loadAppState() {
       const sRows = Array.isArray(s.tileBiome) ? s.tileBiome.length : 0;
       const sCols = (sRows && Array.isArray(s.tileBiome[0])) ? s.tileBiome[0].length : 0;
       if (sRows > 0 && sCols > 0) resizeWorldTo(sCols, sRows);
+      _worldOriginShiftC = 0;
+      _worldOriginShiftR = 0;
       if (s.terrain && typeof s.terrain === 'object') {
         if (typeof s.terrain.seed === 'number') window._TERRAIN_SEED = s.terrain.seed | 0;
         if (Array.isArray(s.terrain.rivers) && s.terrain.rivers.length) window._RIVERS = s.terrain.rivers.map(r => ({ base: Number(r && r.base) || 0 }));
+        _worldOriginShiftC = Math.max(0, Math.min(WORLD_MAX, Math.round(Number(s.terrain.originShiftC) || 0)));
+        _worldOriginShiftR = Math.max(0, Math.min(WORLD_MAX, Math.round(Number(s.terrain.originShiftR) || 0)));
       }
       // Partidas antiguas: no guardaban `terrain.seed`. Sin semilla, el mundo no
       // puede crecer por los bordes ni elegir familia de cultivo de forma estable,
@@ -4715,51 +4777,13 @@ function applySettlementPlan(plan) {
     const sz = getBuildingSize(type);
     if (!isFree(c, r, sz.w, sz.h)) return false;
     try {
-      if (orient) setBuildingCells(c, r, type, orient); else setBuildingCells(c, r, type);
+      const result = orient ? setBuildingCells(c, r, type, orient) : setBuildingCells(c, r, type);
+      if (result === false) return false;
       mark(c, r, sz.w, sz.h);
       pieces.push({ c, r, variant: type });
       return true;
     } catch (e) { return false; }
   };
-  const plantCropsBesideFarm = (b) => {
-    const candidates = [
-      { c: b.c + b.w + 1, r: b.r },
-      { c: b.c - 3, r: b.r },
-      { c: b.c, r: b.r + b.h + 1 },
-      { c: b.c, r: b.r - 3 }
-    ];
-    let patch = null;
-    for (const candidate of candidates) {
-      if (candidate.c < 1 || candidate.r < 1 ||
-          candidate.c + 2 > COLS - 1 || candidate.r + 2 > ROWS - 1) continue;
-      if (isFree(candidate.c, candidate.r, 2, 2)) { patch = candidate; break; }
-    }
-    if (!patch) return 0;
-    const types = ['wheat', 'maize', 'carrot', 'potato'];
-    let placed = 0;
-    for (let i = 0; i < types.length; i++) {
-      const c = patch.c + (i % 2);
-      const r = patch.r + Math.floor(i / 2);
-      if (!isFree(c, r, 1, 1)) continue;
-      try {
-        setBuildingCells(c, r, 'farm_plot');
-        mark(c, r, 1, 1);
-        pieces.push({ c, r, variant: 'farm_plot' });
-        if (_crops && typeof cropKeyOf === 'function') {
-          _crops.set(cropKeyOf(c, r), {
-            stage: 2,
-            sec: 0,
-            type: types[i],
-            nextAt: dayCount + 2,
-            moist: isNearRiver(c, r) ? 1 : 0
-          });
-        }
-        placed++;
-      } catch (e) {}
-    }
-    return placed;
-  };
-
   // 1. Aplanar el terreno del recinto (fuera agua/bosque) y limpiar vegetación
   const ext = plan.extent;
   for (let r = ext.minR; r <= ext.maxR; r++) {
@@ -4820,10 +4844,8 @@ function applySettlementPlan(plan) {
   // 4. Edificios de las manzanas. El ganado no se mete dentro del recinto urbano:
   // su edificio se guarda y se coloca inmediatamente después de la muralla.
   const plannedSheepfolds = [];
-  const plannedFarms = [];
   plan.buildings.forEach(b => {
     if (b.type === 'sheepfold') plannedSheepfolds.push(b);
-    else if (b.type === 'farm' || b.type === 'collective_farm') plannedFarms.push(b);
     else putBuilding(b.c, b.r, b.type);
   });
 
@@ -4908,33 +4930,47 @@ function applySettlementPlan(plan) {
     }
   }
 
-  // Las granjas son instalaciones rurales: nunca se colocan dentro del recinto
-  // amurallado. Se sitúan en el anillo exterior y a cada una le acompaña una
-  // parcela visible de 2×2 con las cuatro especies.
-  if (plannedFarms.length) {
-    const outsideSlots = [];
-    const maxFarms = Math.min(plannedFarms.length, 3);
-    for (let i = 0; i < maxFarms; i++) {
-      const farm = plannedFarms[i];
-      const size = getBuildingSize(farm.type);
-      outsideSlots.push(
-        { x: ext.maxC + 5 + i * 7, y: plan.cy - Math.floor(size.h / 2) },
-        { x: ext.minC - size.w - 5 - i * 7, y: plan.cy - Math.floor(size.h / 2) },
-        { x: plan.cx - Math.floor(size.w / 2), y: ext.maxR + 5 + i * 6 },
-        { x: plan.cx - Math.floor(size.w / 2), y: ext.minR - size.h - 5 - i * 6 }
-      );
-    }
-    const placedFarms = [];
-    for (let i = 0; i < plannedFarms.length && placedFarms.length < 3; i++) {
-      const farm = plannedFarms[i];
-      for (const slot of outsideSlots) {
-        if (putBuilding(slot.x, slot.y, farm.type)) {
-          placedFarms.push({ c: slot.x, r: slot.y, w: getBuildingSize(farm.type).w, h: getBuildingSize(farm.type).h });
-          break;
+  // La explotación se coloca sólo si caben juntos el edificio y 42 parcelas
+  // sobre suelo rural, lejos del recinto y sin ocupar caminos ni otros pueblos.
+  if (plan.type === 'capital' || plan.type === 'village') {
+    const farmType = plan.epoch === 'urss' ? 'collective_farm' : 'farm';
+    const site = findRuralFarmSite(ext, getBuildingSize(farmType), COLS, ROWS, (c, r, w, h) => {
+      if (!isFree(c, r, w, h)) return false;
+      if ((window._VILLAGES || []).some(v =>
+        c <= v.maxC + 3 && c + w - 1 >= v.minC - 3 &&
+        r <= v.maxR + 3 && r + h - 1 >= v.minR - 3)) return false;
+      for (let rr = r; rr < r + h; rr++) {
+        for (let cc = c; cc < c + w; cc++) {
+          if (!['alluvial', 'grass', 'steppe', 'riparian'].includes(tileBiome[rr][cc])) return false;
         }
       }
+      return true;
+    });
+    if (site && putBuilding(site.farm.c, site.farm.r, farmType)) {
+      const { field, bounds } = site;
+      for (let i = entities.length - 1; i >= 0; i--) {
+        const ent = entities[i];
+        if (!ent || (ent.kind !== 'tree' && ent.kind !== 'resource')) continue;
+        const c = typeof ent.col === 'number' ? ent.col : Math.floor(Number(ent.x));
+        const r = typeof ent.row === 'number' ? ent.row : Math.floor(Number(ent.y));
+        if (c >= bounds.c && c < bounds.c + bounds.w && r >= bounds.r && r < bounds.r + bounds.h) entities.splice(i, 1);
+      }
+      const types = ['wheat', 'maize', 'carrot', 'potato'];
+      for (let r = field.r; r < field.r + field.h; r++) {
+        for (let c = field.c; c < field.c + field.w; c++) {
+          if (setBuildingCells(c, r, 'farm_plot') === false) {
+            throw new Error('[asentamiento] no se pudo colocar la parcela rural en ' + c + ',' + r);
+          }
+          mark(c, r, 1, 1);
+          _crops.set(cropKeyOf(c, r), {
+            stage: 2, sec: 0, type: types[(r - field.r) % types.length],
+            nextAt: dayCount + 2, moist: isNearRiver(c, r) ? 1 : 0
+          });
+        }
+      }
+    } else {
+      console.warn('[asentamiento] sin terreno rural suficiente para la granja de ' + plan.type);
     }
-    placedFarms.forEach(farm => plantCropsBesideFarm(farm));
   }
 
   // 6. Mobiliario urbano
@@ -5619,15 +5655,32 @@ const WORLD_BAND = 2;            // bandas mínimas; se generan antes de que el 
 // generación nueva no aparece de golpe ni obliga a copiar una región enorme.
 // La niebla de borde fija puede preparar terreno nuevo con antelación.
 // El margen indica cuándo cargar una banda nueva; no controla el radio visual.
-const WORLD_EDGE_MARGIN = 64;
+const WORLD_EDGE_MARGIN = 10;
 // Una banda corta queda preparada mientras el jugador recorre el margen.
 // El enfriamiento evita encadenar copias de caché en la misma ventana.
-const WORLD_GROW_COOLDOWN_MS = 8000;
+const WORLD_GROW_COOLDOWN_MS = 20000;
 const WORLD_MAX = 1024;          // tope de seguridad (cachés de terreno)
 let _worldGrowBusy = false;
 let _worldGrowCooldown = 0;
+// Al ampliar al oeste/norte las celdas existentes se desplazan en las rejillas.
+// Este desfase permite conservar sus coordenadas lógicas originales para el
+// ruido procedural: el terreno y los sprites no cambian por un simple unshift.
+let _worldOriginShiftC = 0;
+let _worldOriginShiftR = 0;
 
 window._WORLD_SHIFT_HOOKS = window._WORLD_SHIFT_HOOKS || [];
+
+function worldStableCol(col) {
+  return (Number(col) || 0) - _worldOriginShiftC;
+}
+
+function worldStableRow(row) {
+  return (Number(row) || 0) - _worldOriginShiftR;
+}
+
+function worldTileNoise(col, row, subx, suby) {
+  return tileNoise(worldStableCol(col), worldStableRow(row), subx, suby);
+}
 
 // Configuración de terreno del mundo actual (semilla + ríos + época).
 function worldTerrainCfg() {
@@ -5843,23 +5896,30 @@ function worldGenerateBand(dir, amount, oldCols, oldRows) {
   const cols = (isWest || isEast) ? amount : COLS;
   const rows = (isNorth || dir === 'south') ? amount : ROWS;
   // 1. Biomas + agua
-  terrainGen.fillRegion((col, row, biome) => {
-    if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return;
-    tileBiome[row][col] = biome;
-    if (biome === 'water') {
-      const m = window._RIVER_FULL_MAP;
-      if (m && m[row]) m[row][col] = 1;
+  for (let r = r0; r < r0 + rows; r++) {
+    if (r < 0 || r >= ROWS) continue;
+    for (let c = c0; c < c0 + cols; c++) {
+      if (c < 0 || c >= COLS) continue;
+      const stableC = worldStableCol(c);
+      const stableR = worldStableRow(r);
+      const biome = terrainGen.biomeAt(stableC, stableR, cfg);
+      tileBiome[r][c] = biome;
+      if (biome === 'water') {
+        const m = window._RIVER_FULL_MAP;
+        if (m && m[r]) m[r][c] = 1;
+      }
     }
-  }, { c0, r0, cols, rows, seed: cfg.seed, epoch: cfg.epoch, rivers: cfg.rivers });
+  }
   // 2. Canales y corredores logísticos que atraviesan la banda
   const canalMap = window._CANAL_MAP;
   terrainGen.canalRows.forEach(cr => {
-    for (const r of [cr, cr + 1]) {
+    for (const stableR of [cr, cr + 1]) {
+      const r = stableR + _worldOriginShiftR;
       if (r < r0 || r >= r0 + rows || r < 0 || r >= ROWS) continue;
-      const spans = terrainGen.spansAt(r, cfg);
+      const spans = terrainGen.spansAt(stableR, cfg);
       if (spans.length < 2) continue;
-      const sC = Math.ceil(spans[0].center + spans[0].half + 1);
-      const eC = Math.floor(spans[1].center - spans[1].half - 1);
+      const sC = Math.ceil(spans[0].center + spans[0].half + 1 + _worldOriginShiftC);
+      const eC = Math.floor(spans[1].center - spans[1].half - 1 + _worldOriginShiftC);
       for (let c = Math.max(c0, sC); c < Math.min(c0 + cols, eC + 1); c++) {
         if (c < 0 || c >= COLS) continue;
         if (tileBiome[r][c] === 'water') continue;
@@ -5871,7 +5931,8 @@ function worldGenerateBand(dir, amount, oldCols, oldRows) {
   // Corredores industriales soviéticos (filas fijas del mapa inicial).
   if (cfg.epoch === 'urss') {
     [0.22, 0.50, 0.76].forEach(f => {
-      const r = Math.floor(INITIAL_ROWS * f);
+      const stableR = Math.floor(INITIAL_ROWS * f);
+      const r = stableR + _worldOriginShiftR;
       if (r < r0 || r >= r0 + rows || r < 0 || r >= ROWS) return;
       for (let c = c0; c < c0 + cols; c++) {
         if (c < 0 || c >= COLS) return;
@@ -5886,7 +5947,10 @@ function worldGenerateBand(dir, amount, oldCols, oldRows) {
     if (r < 0 || r >= ROWS) continue;
     for (let c = c0; c < c0 + cols; c++) {
       if (c < 0 || c >= COLS) continue;
-      heightMap[r][c] = terrainGen.heightAt(c, r, { seed: cfg.seed, biome: tileBiome[r][c] });
+      heightMap[r][c] = terrainGen.heightAt(worldStableCol(c), worldStableRow(r), {
+        seed: cfg.seed,
+        biome: tileBiome[r][c]
+      });
     }
   }
   // 4. Vegetación y recursos (mismas reglas que el mapa inicial)
@@ -5970,15 +6034,16 @@ function spawnFishermenInBand(r0, r1, c0, c1) {
     const desdeC = Math.max(2, Math.floor(Math.min(c0, c1)));
     const hastaC = Math.min(COLS - 2, Math.ceil(Math.max(c0, c1)));
     for (let r = desde; r < hasta; r++) {
-      if (fisherRoll(r, 0) > 0.08) continue;      // baja frecuencia
+      const stableR = worldStableRow(r);
+      if (fisherRoll(stableR, 0) > 0.08) continue;      // baja frecuencia
       let spans = null;
-      try { spans = terrainGen.spansAt(r, cfg); } catch (e) { continue; }
+      try { spans = terrainGen.spansAt(stableR, cfg); } catch (e) { continue; }
       if (!spans || !spans.length) continue;
       for (let i = 0; i < spans.length; i++) {
-        if (spans.length > 1 && fisherRoll(r, i + 1) > 0.5) continue;  // rara vez en los dos cauces
+        if (spans.length > 1 && fisherRoll(stableR, i + 1) > 0.5) continue;  // rara vez en los dos cauces
         const s = spans[i];
-        const signo = (fisherRoll(r, i + 7) < 0.5) ? -1 : 1;
-        const col = Math.round(s.center + signo * (s.half + 2));
+        const signo = (fisherRoll(stableR, i + 7) < 0.5) ? -1 : 1;
+        const col = Math.round(s.center + signo * (s.half + 2) + _worldOriginShiftC);
         if (col < desdeC || col >= hastaC) continue;
         if (isWaterPaintCell(col, r)) continue;      // tiene que ser orilla, no agua
         if (grid[r][col]) continue;
@@ -6031,6 +6096,8 @@ function expandWorld(dir, band) {
     worldResizeTypedMap(window._RIVER_FULL_MAP, dc, dr, oldCols, newCols, newRows);
     worldResizeTypedMap(window._CANAL_MAP, dc, dr, oldCols, newCols, newRows);
     worldResizeTypedMap(window._BRIDGE_MAP, dc, dr, oldCols, newCols, newRows);
+    _worldOriginShiftC += dc;
+    _worldOriginShiftR += dr;
     // Los nuevos límites se publican ANTES de generar la banda.
     COLS = newCols;
     ROWS = newRows;
@@ -6046,9 +6113,9 @@ function expandWorld(dir, band) {
       const cfg = worldTerrainCfg();
       const mA = [], mB = [];
       for (let r = 0; r < ROWS; r++) {
-        const sp = terrainGen.spansAt(r, cfg);
-        mA.push({ center: Math.round(sp[0].center), width: sp[0].width });
-        mB.push({ center: Math.round(sp[1].center), width: sp[1].width });
+        const sp = terrainGen.spansAt(worldStableRow(r), cfg);
+        mA.push({ center: Math.round(sp[0].center + _worldOriginShiftC), width: sp[0].width });
+        mB.push({ center: Math.round(sp[1].center + _worldOriginShiftC), width: sp[1].width });
       }
       window._MEANDER_A = mA; window._MEANDER_B = mB;
     } catch (e) {}
@@ -6874,8 +6941,12 @@ const debugTools = createDebugTools({
         prologo: window._homePrologue ? { active: !!window._homePrologue.active, slept: !!window._homePrologue.slept } : null,
         jugandoMin: _gameStartedAt ? +(((Date.now() - _gameStartedAt) / 60000).toFixed(1)) : 0
       }),
-      biomeAt: (c, r) => terrainGen.biomeAt(c, r, worldTerrainCfg()),
-      heightAt: (c, r) => terrainGen.heightAt(c, r, { seed: worldTerrainCfg().seed, biome: terrainGen.biomeAt(c, r, worldTerrainCfg()) }),
+      biomeAt: (c, r) => terrainGen.biomeAt(worldStableCol(c), worldStableRow(r), worldTerrainCfg()),
+      heightAt: (c, r) => {
+        const stableC = worldStableCol(c), stableR = worldStableRow(r);
+        const biome = terrainGen.biomeAt(stableC, stableR, worldTerrainCfg());
+        return terrainGen.heightAt(stableC, stableR, { seed: worldTerrainCfg().seed, biome });
+      },
       // Diagnóstico del render del terreno: una sola llamada para saber qué pasa
       // cuando «no se ve el terreno» (Electron, ventana rara, caché a medias…).
       diag: () => {
@@ -7556,14 +7627,12 @@ function drawCropsVisible(minC, minR, maxC, maxR) {
       if (!(c >= minC && c <= maxC && r >= minR && r <= maxR)) return;
       const { x, y } = worldToScreen(c, r);
       const stage = Math.max(0, Math.min(3, crop.stage));
-      const spriteKey = cropSpriteKeysFor(crop.type, stage);
-      if (!spriteKey) return;   // forEach: no hay `continue`
-      // La fase 0 es la parcela sembrada (terrón + semillas): ocupa casi toda la
-      // casilla para que se vea el "trozo de hierba con semillas".
-      const escala = stage === 0 ? 0.92 : 0.62 + stage * 0.13;          // la planta crece con la fase
-      const sz = Math.max(6, tileSize * escala);
-      drawEntitySpriteAt(spriteKey, x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, {
-        noShadow: true, sway: 1.4, phase: treeSwayPhase(c, r), plantTint: true
+      const baseKey = cropSpriteKeysFor(crop.type, stage);
+      if (!baseKey) return;   // forEach: no hay `continue`
+      const spriteKey = baseKey + (viewMode === 'iso' ? '_iso' : '_sup');
+      const useKey = hasRegisteredSprite(spriteKey) ? spriteKey : baseKey;
+      drawEntitySpriteAt(useKey, x + tileSize * 0.5, y + tileSize * 0.98, tileSize, tileSize, {
+        noShadow: true, plantTint: true
       });
     });
   } catch (e) {}
@@ -7773,7 +7842,7 @@ function cederHilo() {
 // Right-button drag/zoom state
 let rightDown = false, rightDownX = 0, rightDownY = 0, rightMoved = false;
 // Day-night cycle
-const DAY_SECONDS = 120; // one in-game day = 120 real seconds
+const DAY_SECONDS = 15 * 60; // un día del juego dura 15 minutos reales
 let dayHour = 8.0; // 0-24
 let prevDayHour = dayHour;
 let dayCount = 1;
@@ -9347,8 +9416,8 @@ const SPRITE_BITMAP_MAX_ENTRIES = 260;
 function snapSpriteSize(v) {
   const n = Math.max(1, Math.round(v));
   if (n <= 12) return n;
-  if (n <= 40) return Math.round(n / 2) * 2;
-  return Math.round(n / 4) * 4;
+  const step = _renderSubpixel ? (n <= 40 ? 4 : 8) : (n <= 40 ? 2 : 4);
+  return Math.round(n / step) * step;
 }
 
 // Tamaño EXACTO al que hay que pintar un bitmap cacheado. La caché rasteriza los
@@ -9875,6 +9944,18 @@ function claveDeArteDeArbol(clave) {
   return null;
 }
 
+function arteDeMalezaPara(ent) {
+  let clave = 'weed';
+  if (_variantesMaleza.length && ent) {
+    const col = Number.isFinite(ent.col) ? ent.col : ent.x;
+    const row = Number.isFinite(ent.row) ? ent.row : ent.y;
+    const azar = worldTileNoise(col || 0, row || 0, 37, 43);
+    const indice = Math.min(_variantesMaleza.length, Math.floor(azar * (_variantesMaleza.length + 1)));
+    if (indice > 0) clave += '__' + _variantesMaleza[indice - 1];
+  }
+  return claveDeArteDeArbol(clave) || claveDeArteDeArbol('weed') || 'weed';
+}
+
 // Sube cada vez que `cargarVistasDeEntidades()` (des)registra variantes: invalida
 // la lista de claves de árbol con arte nuevo.
 let _versionArteEntidades = 0;
@@ -9901,7 +9982,7 @@ function arteDeArbolPara(clave, c, r) {
   if (propia) return propia;
   const lista = clavesDeArteDeArbol();
   if (!lista.length) return null;
-  const seed = tileNoise(c || 0, r || 0, 33, 34);
+  const seed = worldTileNoise(c || 0, r || 0, 33, 34);
   return lista[Math.max(0, Math.min(lista.length - 1, Math.floor(seed * lista.length)))];
 }
 
@@ -10043,7 +10124,7 @@ function resolveTreeSpriteVariant(variant, col, row) {
     const preferred = isUrss ? ['tree0', 'tree1', 'tree2', 'tree3'] : ['tree0', 'tree1', 'tree2', 'tree3', 'tree4'];
     const available = preferred.filter(k => hasRegisteredSprite(k));
     if (!available.length) return variant;
-    const seed = tileNoise(c, r, 33, 34);
+    const seed = worldTileNoise(c, r, 33, 34);
     const idx = Math.max(0, Math.min(available.length - 1, Math.floor(seed * available.length)));
     return available[idx] || variant;
   } catch (e) {
@@ -10349,6 +10430,7 @@ function pickSovietBlockVariant(col, row) {
 //     variante y el juego dibuja los sprites originales.
 //   · En caliente: `MesoEntityViews.estilo('clasico')` / `'nuevo'`.
 const _vistasRegistradas = [];
+let _variantesMaleza = [];
 
 // ── ANIMACIONES DE ENTIDAD (editor: «5 · Animaciones») ──────────────────────
 // Igual que en un motor: cada animación tiene NOMBRE («andar», «parado»,
@@ -10512,6 +10594,7 @@ window._mesoAnimEntidades = _animEntidades;
 async function cargarVistasDeEntidades() {
   const lib = window.ENTITY_PIXEL_LIBRARY;
   _animEntidades.limpiar();
+  _variantesMaleza = [];
   // Se retiran las variantes de la pasada anterior (por si se cambia de estilo o
   // se recarga el fichero en caliente): así "clasico" devuelve el juego al arte
   // original sin reiniciar.
@@ -10687,6 +10770,14 @@ async function cargarVistasDeEntidades() {
     for (const k of Object.keys(vs)) if (vs[k] && vs[k].hoja) return vs[k].hoja;
     return null;
   };
+  const hojasDe = (e) => {
+    const rutas = new Set();
+    if (e && e.hoja) rutas.add(e.hoja);
+    for (const vista of Object.values((e && e.vistas) || {})) {
+      if (vista && vista.hoja) rutas.add(vista.hoja);
+    }
+    return rutas;
+  };
   // PRECARGA EN PARALELO: antes cada entidad esperaba su hoja en serie, así que
   // abrir el juego encadenaba 17 PNG de 1,2-3,7 MB uno detrás de otro (varios
   // segundos de «Cargando…» sin que se viera avanzar nada). Ahora se piden todas
@@ -10696,8 +10787,12 @@ async function cargarVistasDeEntidades() {
     for (const clave of claves) {
       const e = mapa[clave] || {};
       if (e.sistema !== 'nuevo' || !e.vistas) continue;
-      const r = hojaDe(e);
-      if (r) rutasHojas.add(r);
+      for (const r of hojasDe(e)) rutasHojas.add(r);
+      for (const variante of (Array.isArray(e.variantes) ? e.variantes : [])) {
+        const rutasVariante = hojasDe(variante);
+        if (!rutasVariante.size && e.hoja) rutasVariante.add(e.hoja);
+        for (const r of rutasVariante) rutasHojas.add(r);
+      }
     }
     if (rutasHojas.size) {
       const t0 = performance.now();
@@ -10714,19 +10809,28 @@ async function cargarVistasDeEntidades() {
     if (e.sistema !== 'nuevo' || !e.vistas) continue;
     const esPersonaje = /^character$/i.test(clave) || /^(PERSONAJE|NPC|PERRO|CABALLO|LOBO|CONEJO|ZORRO)$/.test(clave);
     const hoja = hojaDe(e);
-    if (!hoja) {
+    const vistaRutas = Object.fromEntries(Object.entries(e.vistas || {}).map(([vista, r]) =>
+      [vista, (r && r.hoja) || e.hoja || hoja]));
+    if (Object.values(vistaRutas).some(Boolean) === false) {
       console.warn('[vistas] «' + clave + '» no dice de qué PNG salen sus recortes (falta "hoja")');
       continue;
     }
     // De dónde salen las animaciones de esta entidad (misma hoja que sus vistas).
     _animEntidades.indexar(clave, { hoja: e.hoja || hoja, animaciones: e.animaciones });
-    if (!porHoja.has(hoja)) porHoja.set(hoja, []);
-    porHoja.get(hoja).push({ clave, e, esPersonaje });
+    for (const [vista, rutaVista] of Object.entries(vistaRutas)) {
+      if (!rutaVista) continue;
+      if (!porHoja.has(rutaVista)) porHoja.set(rutaVista, []);
+      porHoja.get(rutaVista).push({ clave, e, esPersonaje, vista, rect: e.vistas[vista] });
+    }
     for (const variante of (Array.isArray(e.variantes) ? e.variantes : [])) {
       if (!variante || typeof variante !== 'object' || !variante.id) continue;
-      const rutaVariante = variante.hoja || hoja;
-      if (!porHoja.has(rutaVariante)) porHoja.set(rutaVariante, []);
-      porHoja.get(rutaVariante).push({ clave, e: variante, esPersonaje: false, varianteId: variante.id });
+      const varianteHoja = hojaDe(variante) || hoja;
+      for (const [vista, r] of Object.entries(variante.vistas || {})) {
+        const rutaVariante = (r && r.hoja) || variante.hoja || varianteHoja || hoja;
+        if (!rutaVariante) continue;
+        if (!porHoja.has(rutaVariante)) porHoja.set(rutaVariante, []);
+        porHoja.get(rutaVariante).push({ clave, e: variante, esPersonaje: false, varianteId: variante.id, vista, rect: r });
+      }
     }
   }
   const _tRecorte = performance.now();
@@ -10741,29 +10845,34 @@ async function cargarVistasDeEntidades() {
     } catch (e) { datosHoja = null; }   // lienzo sucio: se recorta vista a vista
     for (const item of lista) {
       const e = item.e;
-      for (const vista of Object.keys(e.vistas)) {
-        const r = e.vistas[vista];
-        if (!r || !(r.w > 0) || !(r.h > 0)) continue;
-        const margen = (e.ajusteHuella !== false && vista === 'sup') ? 0.125 : 0;
-        const def = recortar(hoja, r, margen, datosHoja, anchoHoja);
-        if (!def) continue;
-        if (item.esPersonaje) {
-          const dir = { sur: 'down', norte: 'up', este: 'right', oeste: 'left' }[vista] || vista;
-          lib['character_' + vista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
-          lib['character_' + dir] = lib['character_' + vista];
-          _vistasRegistradas.push('character_' + vista, 'character_' + dir);
-        } else {
-          const sufijo = vista === 'sup' ? '_sup' : '_iso';
-          const claveVista = item.varianteId
-            ? item.clave + '__' + item.varianteId + sufijo
-            : item.clave + sufijo;
-          lib[claveVista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
-          _vistasRegistradas.push(claveVista);
-        }
-        registradas++;
-        if ((++vistasHechas % 4) === 0) { try { await cederHilo(); } catch (e) {} }
+      const vista = item.vista;
+      const r = item.rect;
+      if (!r || !(r.w > 0) || !(r.h > 0)) continue;
+      const margen = (e.ajusteHuella !== false && vista === 'sup') ? 0.125 : 0;
+      const def = recortar(hoja, r, margen, datosHoja, anchoHoja);
+      if (!def) continue;
+      if (item.esPersonaje) {
+        const dir = { sur: 'down', norte: 'up', este: 'right', oeste: 'left' }[vista] || vista;
+        lib['character_' + vista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
+        lib['character_' + dir] = lib['character_' + vista];
+        _vistasRegistradas.push('character_' + vista, 'character_' + dir);
+      } else {
+        const sufijo = vista === 'sup' ? '_sup' : '_iso';
+        const claveVista = item.varianteId
+          ? item.clave + '__' + item.varianteId + sufijo
+          : item.clave + sufijo;
+        lib[claveVista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
+        _vistasRegistradas.push(claveVista);
       }
+      registradas++;
+      if ((++vistasHechas % 4) === 0) { try { await cederHilo(); } catch (e) {} }
     }
+  }
+  const maleza = mapa.weed;
+  if (maleza && maleza.sistema === 'nuevo' && Array.isArray(maleza.variantes)) {
+    _variantesMaleza = maleza.variantes
+      .filter(v => v && v.id && (lib['weed__' + v.id + '_sup'] || lib['weed__' + v.id + '_iso']))
+      .map(v => v.id);
   }
   if (registradas) console.log('[vistas] recorte de ' + registradas + ' vistas en ' + Math.round(performance.now() - _tRecorte) + ' ms');
   if (registradas) {
@@ -13349,6 +13458,14 @@ function spawnVillageInner(baseCol, baseRow, opts) {
   }
 
   const houses = [];
+  const canAddSettlementBuilding = (type) => {
+    const effectiveType = resolveEpochBuildingType(type, epochNow);
+    const limit = SPECIAL_LIMITS[effectiveType];
+    return !limit || houses.filter(h => h && resolveEpochBuildingType(h.variant, epochNow) === effectiveType).length < limit;
+  };
+  const limitSettlementBuilding = (type) => {
+    return canAddSettlementBuilding(type) ? type : 'house_small';
+  };
   const startC = Math.max(2, Math.min(COLS-6, bc - Math.floor((layoutCols-1)/2) * spacing));
   const startR = Math.max(2, Math.min(ROWS-6, br - Math.floor((layoutRows-1)/2) * spacing));
 
@@ -13445,20 +13562,20 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       ? {
           core: ['party_hq', 'state_clinic', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b'],
           civic: ['state_clinic', 'party_hq', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'checkpoint_gate', 'fountain', 'well'],
-          industrial: ['state_warehouse', 'factory', 'collective_farm', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'soviet_superblock'],
+          industrial: ['state_warehouse', 'factory', 'soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'soviet_superblock'],
           residential: ['soviet_block', 'soviet_superblock', 'soviet_superblock_b', 'house_small', 'house_garden', 'house', 'house_isolated']
         }
       : {
           core: ['mesopotamian_villa_detailed', 'temple', 'mesopotamian_house'],
           civic: ['temple', 'mesopotamian_baths', 'mesopotamian_villa_detailed', 'mesopotamian_arch', 'fountain', 'well'],
-          industrial: ['market', 'granary', 'farm', 'house_small', 'house_small', 'pottery'],
+          industrial: ['market', 'granary', 'house_small', 'house_small', 'pottery'],
           residential: ['mesopotamian_house', 'house', 'house_garden', 'house_small', 'stone_house', 'longhouse', 'house_large', 'reed_hut']
         };
     const pickDistrictBuilding = (tx, ty, fallback) => {
       const district = districtAt(tx, ty);
       const pool = districtPools[district] || districtPools.residential;
       if (!pool || !pool.length) return fallback;
-      const candidate = pool[Math.floor(Math.random() * pool.length)];
+      const candidate = limitSettlementBuilding(pool[Math.floor(Math.random() * pool.length)]);
       return candidate || fallback;
     };
 
@@ -13499,6 +13616,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
 
     // helper to try placing a building at a position
     const tryPlace = (col, row, btype) => {
+      if (!canAddSettlementBuilding(btype)) return false;
       const c = Math.max(2, Math.min(COLS - 6, col));
       const r = Math.max(2, Math.min(ROWS - 6, row));
       if (c < 1 || r < 1 || c >= COLS-3 || r >= ROWS-3) return false;
@@ -14099,8 +14217,9 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       if (biome === 'forest' || biome === 'water') return;
       if (Math.random() < 0.25) return;
       const r = Math.random();
-      const v = r < 0.10 ? 'hut' : r < 0.25 ? 'reed_hut' : r < 0.40 ? 'house_small' : r < 0.55 ? 'house' :
+      const candidate = r < 0.10 ? 'hut' : r < 0.25 ? 'reed_hut' : r < 0.40 ? 'house_small' : r < 0.55 ? 'house' :
                r < 0.65 ? 'longhouse' : r < 0.74 ? 'stone_house' : r < 0.82 ? 'pottery' : 'granary';
+      const v = limitSettlementBuilding(candidate);
       try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
     });
     // Dock at riverside
@@ -14120,9 +14239,10 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       const biome = tileBiome[hr]?.[hc];
       if (biome === 'forest' || biome === 'water') continue;
       const r = Math.random();
-      const v = r < 0.10 ? 'hut' : r < 0.22 ? 'reed_hut' : r < 0.37 ? 'house_small' : r < 0.52 ? 'house' :
+      const candidate = r < 0.10 ? 'hut' : r < 0.22 ? 'reed_hut' : r < 0.37 ? 'house_small' : r < 0.52 ? 'house' :
                r < 0.62 ? 'mesopotamian_house' : r < 0.72 ? 'longhouse' : r < 0.80 ? 'stone_house' :
                r < 0.87 ? 'house_garden' : r < 0.93 ? 'pottery' : 'granary';
+      const v = limitSettlementBuilding(candidate);
       try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
     }
     // Well at center
@@ -14141,9 +14261,10 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       if (biome === 'forest' || biome === 'water') continue;
       if (Math.random() < 0.20) continue;
       const r = Math.random();
-      const v = r < 0.10 ? 'hut' : r < 0.22 ? 'reed_hut' : r < 0.37 ? 'house_small' : r < 0.52 ? 'house' :
+      const candidate = r < 0.10 ? 'hut' : r < 0.22 ? 'reed_hut' : r < 0.37 ? 'house_small' : r < 0.52 ? 'house' :
                r < 0.62 ? 'mesopotamian_house' : r < 0.72 ? 'longhouse' : r < 0.80 ? 'stone_house' :
                r < 0.87 ? 'house_garden' : r < 0.93 ? 'pottery' : 'granary';
+      const v = limitSettlementBuilding(candidate);
       try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
     }
     // Central well or fountain
@@ -14163,9 +14284,10 @@ function spawnVillageInner(baseCol, baseRow, opts) {
         if (biome === 'forest' || biome === 'water') continue;
         if (Math.random() < 0.25) continue;
         const r = Math.random();
-        const v = r < 0.10 ? 'hut' : r < 0.22 ? 'reed_hut' : r < 0.37 ? 'house_small' : r < 0.52 ? 'house' :
+        const candidate = r < 0.10 ? 'hut' : r < 0.22 ? 'reed_hut' : r < 0.37 ? 'house_small' : r < 0.52 ? 'house' :
                  r < 0.62 ? 'mesopotamian_house' : r < 0.72 ? 'longhouse' : r < 0.80 ? 'stone_house' :
                  r < 0.87 ? 'house_garden' : r < 0.93 ? 'pottery' : 'granary';
+        const v = limitSettlementBuilding(candidate);
         try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
       }
     }
@@ -14174,25 +14296,6 @@ function spawnVillageInner(baseCol, baseRow, opts) {
   }
 
   } // end else (non-capital)
-
-  // Small farm/granary near non-origin, non-capital villages
-  if (villageType !== 'origin' && villageType !== 'capital') {
-    try {
-      const fc = Math.min(COLS - 3, bc + layoutCols + 1);
-      const fr = Math.min(ROWS - 3, br + 1);
-      // Comprobar la huella completa (antes sólo la celda superior izquierda,
-      // y el campo se solapaba con lo que hubiera al lado).
-      const fsize = getBuildingSize('farm');
-      let blocked = false;
-      for (let dr = 0; dr < fsize.h && !blocked; dr++) {
-        for (let dc = 0; dc < fsize.w; dc++) {
-          if (grid[fr + dr] && grid[fr + dr][fc + dc]) { blocked = true; break; }
-        }
-      }
-      if (!blocked && Math.random() < 0.35 && tileBiome[fr] && tileBiome[fr][fc] !== 'forest' && tileBiome[fr][fc] !== 'water' && !isRiver(fc))
-        setBuildingCells(fc, fr, 'farm');
-    } catch (e) {}
-  }
 
   if (houses.length === 0) return;
 
@@ -14256,7 +14359,8 @@ function spawnVillageInner(baseCol, baseRow, opts) {
         for (let cc = -3; cc <= 4; cc++) {
           const tc = h.c + cc, tr = h.r + rr;
           if (tc < 0 || tr < 0 || tc >= COLS || tr >= ROWS) continue;
-          try { tileBiome[tr][tc] = 'alluvial'; } catch (e) {}
+          const biome = tileBiome[tr][tc];
+          if (biome === 'forest' || biome === 'hills' || biome === 'saline') tileBiome[tr][tc] = 'alluvial';
         }
       }
     }
@@ -15169,6 +15273,8 @@ function generateMap(mapType, opts) {
 function generateMapInner(mapType, opts) {
   // Partida NUEVA ⇒ mundo nuevo desde cero. Nunca sobre la rejilla anterior.
   if (opts && opts.freshSeed) {
+    _worldOriginShiftC = 0;
+    _worldOriginShiftR = 0;
     try { limpiarMundoParaGenerar(); } catch (e) { console.warn('mundo: limpieza previa falló', e); }
   }
   // ── 1. Ríos (Río Don A/oeste, Río Ob Nord B/este) ────────────────────────
@@ -18468,14 +18574,17 @@ function render() {
   if (followPlayer && !isPanning && !window.currentInterior) {
     targetCam = cameraTargetForPlayer();
   }
-  if (Math.abs(camVX) > 0.01 || Math.abs(camVY) > 0.01) {
-    camX += camVX;
-    camY += camVY;
-    camVX *= 0.93; camVY *= 0.93;
+  if (!isPanning && (Math.abs(camVX) > 0.01 || Math.abs(camVY) > 0.01)) {
+    const inertiaFrames = realDt * 60;
+    camX += camVX * inertiaFrames;
+    camY += camVY * inertiaFrames;
+    const inertiaDrag = Math.pow(0.93, inertiaFrames);
+    camVX *= inertiaDrag; camVY *= inertiaDrag;
     if (!followPlayer) clampCamera();
   }
   if (targetCam && !window.currentInterior) {
-    const k = (followPlayer && zoomAnimating) ? 1 : 0.12;
+    const baseK = (followPlayer && zoomAnimating) ? 1 : 0.12;
+    const k = 1 - Math.pow(1 - baseK, realDt * 60);
     camX = lerp(camX, targetCam.x, k);
     camY = lerp(camY, targetCam.y, k);
     if (!followPlayer) clampCamera();
@@ -19202,7 +19311,10 @@ function render() {
         sMinR = Math.min(sMinR, p.y);
         sMaxR = Math.max(sMaxR, p.y);
       }
-      const pad = veryLowDetail ? 7 : (cameraBusy ? 14 : 10);
+      // El margen extra durante cámara activa multiplicaba el trabajo justo
+      // cuando zoom/pan ya consumían más rasterizado. Diez celdas bastan para
+      // alojar las copas y edificios altos sin ampliar el barrido.
+      const pad = veryLowDetail ? 7 : 10;
       minC = Math.max(0, Math.floor(sMinC - pad));
       maxC = Math.min(COLS - 1, Math.ceil(sMaxC + pad));
       minR = Math.max(0, Math.floor(sMinR - pad));
@@ -19431,7 +19543,8 @@ function render() {
           // celdas en pantalla y el fotograma se caía.
           try {
             if (!lowDetail && h >= 10) {
-              const dSeed = ((c * 73856093) ^ (r * 19349663)) >>> 0;
+              const stableC = worldStableCol(c), stableR = worldStableRow(r);
+              const dSeed = ((stableC * 73856093) ^ (stableR * 19349663)) >>> 0;
               textures.drawDetailTile(ctx, x, y, w, h, biome, dSeed, { iso: true });
             }
           } catch (e) {}
@@ -19489,7 +19602,7 @@ function render() {
               for (let sx = 0; sx < subdiv; sx++) {
                 const nx = x + sx * sw;
                 const ny = y + sy * sw;
-                const v = tileNoise(c, r, sx, sy);
+                const v = worldTileNoise(c, r, sx, sy);
                 if (biome === 'road' || biome === 'concrete_road') {
                   // El firme ya no se pica en subcuadros planos: una sola textura
                   // de empedrado por celda (se dibuja en el primer subcuadro).
@@ -19623,7 +19736,8 @@ function render() {
             // Misma regla que en iso: el detalle no se redibuja al alejar.
             try {
               if (!lowDetail && tileSize >= 10) {
-                const dSeed = ((c * 73856093) ^ (r * 19349663)) >>> 0;
+                const stableC = worldStableCol(c), stableR = worldStableRow(r);
+                const dSeed = ((stableC * 73856093) ^ (stableR * 19349663)) >>> 0;
                 textures.drawDetailTile(ctx, x, y, tileSize, tileSize, biome, dSeed);
               }
             } catch (e) {}
@@ -19929,19 +20043,21 @@ function render() {
         } else if (subtype === 'weed') {
           const { w: ww, h: wh } = getIsoTileSize();
           const sz = Math.max(5, Math.round(ww * 0.95 * 1.38 * VEGETATION_SIZE_SCALE));
-          // Always draw fallback tuft first (visible if sprite render fails, e.g. Electron GPU)
-          ctx.fillStyle = '#4A8A3A';
-          ctx.beginPath();
-          ctx.ellipse(x + ww * 0.5, y + wh * 0.85, sz * 0.3, sz * 0.15, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#5AAA4A';
-          for (let ti = 0; ti < 4; ti++) {
-            const tx = x + ww * 0.5 + Math.sin(ti * 1.5) * sz * 0.2;
-            const ty = y + wh * 0.8 - Math.abs(Math.cos(ti * 1.5)) * sz * 0.25;
-            ctx.fillRect(tx - 1, ty - 3, 2, 5);
+          const arte = arteDeMalezaPara(ent);
+          if (hasRegisteredSprite(arte)) {
+            drawEntitySpriteAt(arte, x + ww * 0.5, y + wh * 0.95, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
+          } else {
+            ctx.fillStyle = '#4A8A3A';
+            ctx.beginPath();
+            ctx.ellipse(x + ww * 0.5, y + wh * 0.85, sz * 0.3, sz * 0.15, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#5AAA4A';
+            for (let ti = 0; ti < 4; ti++) {
+              const tx = x + ww * 0.5 + Math.sin(ti * 1.5) * sz * 0.2;
+              const ty = y + wh * 0.8 - Math.abs(Math.cos(ti * 1.5)) * sz * 0.25;
+              ctx.fillRect(tx - 1, ty - 3, 2, 5);
+            }
           }
-          // Draw pixel-art sprite on top (uses hard fillRect fallback if drawImage fails)
-          drawEntitySpriteAt('weed', x + ww * 0.5, y + wh * 0.95, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
         } else if (subtype === 'stone') {
           const rw = Math.max(10, Math.floor(w * 0.7 * pulse));
           const rh = Math.max(10, Math.floor(h * 0.7 * pulse));
@@ -20041,19 +20157,21 @@ function render() {
           ctx.fillRect(cx - sz * 0.38, cy + sz * 0.18, sz * 0.76, Math.max(1, sz * 0.08));
         } else if (subtype === 'weed') {
           const wSz = Math.max(5, Math.round(tileSize * 0.95 * 1.38 * VEGETATION_SIZE_SCALE));
-          // Always draw fallback tuft first (visible if sprite render fails, e.g. Electron GPU)
-          ctx.fillStyle = '#4A8A3A';
-          ctx.beginPath();
-          ctx.ellipse(x + tileSize * 0.5, y + tileSize * 0.88, wSz * 0.3, wSz * 0.15, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#5AAA4A';
-          for (let ti = 0; ti < 4; ti++) {
-            const tx = x + tileSize * 0.5 + Math.sin(ti * 1.5) * wSz * 0.2;
-            const ty = y + tileSize * 0.83 - Math.abs(Math.cos(ti * 1.5)) * wSz * 0.25;
-            ctx.fillRect(tx - 1, ty - 3, 2, 5);
+          const arte = arteDeMalezaPara(ent);
+          if (hasRegisteredSprite(arte)) {
+            drawEntitySpriteAt(arte, x + tileSize * 0.5, y + tileSize * 0.98, wSz, wSz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
+          } else {
+            ctx.fillStyle = '#4A8A3A';
+            ctx.beginPath();
+            ctx.ellipse(x + tileSize * 0.5, y + tileSize * 0.88, wSz * 0.3, wSz * 0.15, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#5AAA4A';
+            for (let ti = 0; ti < 4; ti++) {
+              const tx = x + tileSize * 0.5 + Math.sin(ti * 1.5) * wSz * 0.2;
+              const ty = y + tileSize * 0.83 - Math.abs(Math.cos(ti * 1.5)) * wSz * 0.25;
+              ctx.fillRect(tx - 1, ty - 3, 2, 5);
+            }
           }
-          // Draw pixel-art sprite on top (uses hard fillRect fallback if drawImage fails)
-          drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, wSz, wSz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
         } else if (subtype === 'stone') {
           const stoneSprite = (window._ENTITY_BITMAPS && window._ENTITY_BITMAPS['stone']) || (window._SPRITE_IMAGES && window._SPRITE_IMAGES['stone']);
           if (stoneSprite) {
@@ -20330,12 +20448,13 @@ function render() {
         ent.col = Math.floor(ent.x);
         ent.row = Math.floor(ent.y);
       }
-      if (ent._released && !ent.moveTarget && (ent._outsideTurnAt || 0) < now) {
+      const restingState = !!ent._livestockState && ent._livestockState !== 'idle';
+      if (ent._released && !ent.moveTarget && !restingState && (ent._outsideTurnAt || 0) < now) {
         const a = Math.random() * Math.PI * 2;
         const radius = 1.1 + Math.random() * 2.2;
         ent.moveTarget = { x: ent.x + Math.cos(a) * radius, y: ent.y + Math.sin(a) * radius };
         ent._outsideTurnAt = now + 2200 + Math.random() * 2800;
-      } else if (!ent._released && !ent.moveTarget && Math.random() < 0.012) {
+      } else if (!ent._released && !ent.moveTarget && (ent._livestockState === 'idle') && Math.random() < 0.003) {
         const fold = ent._fold;
         ent.moveTarget = {
           x: fold.c + 0.55 + Math.random() * Math.max(0.3, fold.w - 1.1),
@@ -20345,14 +20464,21 @@ function render() {
       const px = x + tile * 0.5;
       const py = y + tile * 0.82;
       const idleBob = Math.sin(now * 0.002 + (String(ent.id).length % 7)) * tile * 0.025;
-      const sw = tile * (ent.size || 0.62);
-      const direction = ent.moveTarget && ent.moveTarget.x < ent.x ? 'left' : 'right';
+      const livestockSize = ent.animalType === 'cow' ? 1.5
+        : ent.animalType === 'pig' ? 0.75
+        : (ent.size || 0.62);
+      const sw = tile * livestockSize;
+      const direction = livestockDirection(ent);
+      const livestockState = updateLivestockState(ent, now);
       spriteSinFiltro(_entitySortKey(ent), () => {
         if (ent.animalType === 'cow' || ent.animalType === 'pig') {
           const drawn = drawLivestockFrame(ctx, ent.animalType, px, py, sw, {
             now,
             dir: direction,
-            state: ent.moveTarget ? 'walk' : 'idle',
+            direction,
+            moving: !!ent.moveTarget,
+            state: livestockState,
+            startedAt: ent._livestockStateStartedAt,
             phase: swayPhaseOf(ent) * 0.13
           });
           if (drawn) return;
@@ -20641,9 +20767,10 @@ function render() {
       if (variant === 'tallgrass' || variant === 'weed') {
         if ((window._currentEpoch || 'mesopotamia') === 'urss' && variant === 'tallgrass') return;
         // weed: prefer sprite path (legacy tree-kind weed saved in old games)
-        if (variant === 'weed' && hasRegisteredSprite('weed')) {
+        const arteMaleza = variant === 'weed' ? arteDeMalezaPara(ent) : null;
+        if (arteMaleza && hasRegisteredSprite(arteMaleza)) {
           const sz = Math.max(5, Math.round(tileSize * (ent.size || 0.95) * 1.38 * VEGETATION_SIZE_SCALE));
-          drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
+          drawEntitySpriteAt(arteMaleza, x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
           return;
         }
         const tpl = GLOBAL_TREE_TEMPLATES[6];
@@ -20671,7 +20798,7 @@ function render() {
           const spriteH = alturaArteArbol(plantillaArbolPara(variant, ent.col || 0, ent.row || 0), baseEscala, lodFactor, ent.size || 1);
           const aspect = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(renderVariant)));
           const spriteW = Math.max(tileSize * 0.46, Math.round(spriteH * aspect));
-          const jitterX = Math.floor((tileNoise(ent.col||0, ent.row||0, 7, 8) - 0.5) * tileSize * 0.18);
+          const jitterX = Math.floor((worldTileNoise(ent.col||0, ent.row||0, 7, 8) - 0.5) * tileSize * 0.18);
           drawEntitySpriteAt(renderVariant, x + tileSize * 0.5 + jitterX, y + tileSize, spriteW, spriteH, { noShadow: true, ent, sway: 0.9, phase: swayPhaseOf(ent), plantTint: true });
         } else {
         // NOTA: aquí estaba el camino del ATLAS, que dibujaba el árbol con
@@ -20690,7 +20817,7 @@ function render() {
         if ((window._currentEpoch || 'mesopotamia') === 'urss') baseScale = Math.max(1, Math.floor(baseScale / 3));
         if (ent.variant === 'tall' || ent.variant === 'tallslim') baseScale = Math.floor(baseScale * 1.2);
         const scale = Math.max(1, Math.floor(baseScale * (ent.size || 1)));
-        const jitterX = Math.floor((tileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
+        const jitterX = Math.floor((worldTileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
         const cx = Math.floor(x + tileSize * 0.5 + jitterX);
         const cy = Math.floor(y + tileSize - 2);
         const bend = Math.sin(nowEnt * 0.0016 + swayPhaseOf(ent)) * scale * 0.5 * windStrength();
@@ -21669,6 +21796,8 @@ function render() {
     const _nSprites = dibujarColaSpritesSinFiltro();
     if (_nSprites) redibujarTapasDelJugador();
   } catch (e) {}
+  try { drawLocustSwarm(now); } catch (e) {}
+  try { drawRaidersLooting(now); } catch (e) {}
   _mark('sprites');
   try { dibujarColaTextoMundo(); } catch (e) {}
   try { dibujarTextosFlotantes(W, H, tileSize, now, cinematicActive); } catch (e) {}
@@ -21955,7 +22084,7 @@ function render() {
       : (epoca === 'medieval') ? ['RÍO REAL', 'RÍO DEL MOLINO']
       : ['ÉUFRATES', 'TIGRIS'];
     for (let i = 0; i < caucesCfg.length && i < 2; i++) {
-      const base = Number(caucesCfg[i] && caucesCfg[i].base);
+      const base = Number(caucesCfg[i] && caucesCfg[i].base) + _worldOriginShiftC;
       if (!Number.isFinite(base)) continue;
       const ancla = riverLabelAnchor(base, minC, maxC, minR, maxR);
       if (!ancla) continue;
@@ -25271,6 +25400,46 @@ function createMenuBar() {
   devMenu.appendChild(devViewHdr); devMenu.appendChild(devViewRow);
   devViewOrthoBtn.addEventListener('click', () => { setViewMode('ortho'); });
   devViewIsoBtn.addEventListener('click', () => { setViewMode('iso'); });
+
+  const devEventsHdr = document.createElement('div');
+  devEventsHdr.textContent = 'Eventos aleatorios';
+  devEventsHdr.style.cssText = 'margin-top:10px;margin-bottom:6px;font-weight:700';
+  const devEventsRow = document.createElement('div');
+  devEventsRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px';
+  const devEvents = [
+    { id: 'drought', label: 'Sequía' },
+    { id: 'locusts', label: 'Langostas' },
+    { id: 'raiders', label: 'Saqueadores' },
+    { id: 'festival', label: 'Festival' }
+  ];
+  devEvents.forEach(eventDef => {
+    const button = document.createElement('button');
+    button.id = `btn-dev-event-${eventDef.id}`;
+    button.textContent = eventDef.label;
+    button.className = 'tool-btn';
+    button.title = `Disparar el evento aleatorio: ${eventDef.label}`;
+    button.addEventListener('click', () => {
+      try {
+        if (!window._gameStarted) {
+          notify('Inicia una partida para probar eventos.');
+          return;
+        }
+        if (!window.EventManager || typeof window.EventManager.triggerEvent !== 'function') {
+          notify('EventManager no está disponible.');
+          return;
+        }
+        window.EventManager.triggerEvent(eventDef.id);
+        devMenu.style.display = 'none';
+      } catch (e) {
+        console.warn('No se pudo disparar el evento de prueba', eventDef.id, e);
+        notify('No se pudo disparar el evento.');
+      }
+    });
+    devEventsRow.appendChild(button);
+  });
+  devMenu.appendChild(devEventsHdr);
+  devMenu.appendChild(devEventsRow);
+
   // Dialogue loader for conversations the player starts.
   try {
     window.loadNpcDialoguesFromData = function() {
@@ -27090,7 +27259,7 @@ let GLOBAL_TREE_TEMPLATES = BUILTIN_TREE_TEMPLATES.slice();
 
 function pickForestTreeTemplateIndex(variant, col, row) {
   const v = String(variant || '').toLowerCase();
-  const seed = tileNoise(col || 0, row || 0, 11, 12);
+  const seed = worldTileNoise(col || 0, row || 0, 11, 12);
   const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
   if (isUrss) {
     if (v === 'tallgrass' || v === 'weed' || v === 'hedge') return -1;
@@ -27220,13 +27389,16 @@ function drawTreesVisible() {
   // quedaban SIEMPRE detrás del personaje.
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
+  const sampleStep = zoom < 0.22 ? 3 : (zoom < 0.42 ? 2 : 1);
+  const sampleCutoff = sampleStep === 3 ? 0.50 : (sampleStep === 2 ? 0.80 : GRAPHICS_CONFIG.treeSkip.far);
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
+      if (sampleStep > 1 && (c % sampleStep !== 0 || r % sampleStep !== 0)) continue;
       if (tileBiome[r][c] !== 'forest') continue;
-      const rnd = tileNoise(c, r, 0, 0);
+      const rnd = worldTileNoise(c, r, 0, 0);
       // adapt tree density based on zoom and configured skip thresholds
       if (zoom < 0.7) {
-        if (rnd < GRAPHICS_CONFIG.treeSkip.far) continue; // much sparser
+        if (rnd < sampleCutoff) continue; // much sparser
       } else if (zoom < 0.9) {
         if (rnd < GRAPHICS_CONFIG.treeSkip.mid) continue; // medium density
       } else {
@@ -27240,7 +27412,7 @@ function drawTreesVisible() {
       // distinto de tamaño (0,88-1,18) para que el bosque no parezca calcado
       const iso = getIsoTileSize();
       const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.75;
-      const sizeJitter = 0.88 + tileNoise(c, r, 31, 32) * 0.3;
+      const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
       let scale = viewMode === 'iso'
         ? Math.max(0.08, (iso.w / 4.8) * lodFactor * sizeJitter)
         : Math.max(0.08, (tileSize / 4.8) * lodFactor * sizeJitter);
@@ -27250,7 +27422,7 @@ function drawTreesVisible() {
       if (tplIndex === 6) scale = Math.max(1, Math.floor(scale * 0.6));  // grass tuft much smaller
       // Posición del tronco: la base del árbol apoya cerca del borde de abajo de
       // la celda (vale para iso y para ortogonal).
-      const jitterX = Math.floor((tileNoise(c, r, 5, 6) - 0.5) * (viewMode === 'iso' ? iso.w : tileSize) * 0.18);
+      const jitterX = Math.floor((worldTileNoise(c, r, 5, 6) - 0.5) * (viewMode === 'iso' ? iso.w : tileSize) * 0.18);
       const cx = Math.floor(x + (viewMode === 'iso' ? 0 : tileSize * 0.5) + jitterX);
       const cy = Math.floor(y + (viewMode === 'iso' ? iso.h : tileSize) - 2);
       // ── ARTE NUEVO (editor de entidades) ─────────────────────────────────
@@ -27404,9 +27576,10 @@ function drawTreeOcclusionOverlay(ent) {
     const variant = ent.variant || 'oak';
     if (variant === 'tallgrass' || variant === 'weed') {
       if (variant === 'tallgrass' && (window._currentEpoch || 'mesopotamia') === 'urss') return null;
-      if (variant === 'weed' && hasRegisteredSprite('weed')) {
+      const arteMaleza = variant === 'weed' ? arteDeMalezaPara(ent) : null;
+      if (arteMaleza && hasRegisteredSprite(arteMaleza)) {
         const sz = Math.max(tileSize * 0.46, Math.round(tileSize * (ent.size || 0.95) * 1.38));
-        drawEntitySpriteAt('weed', x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
+        drawEntitySpriteAt(arteMaleza, x + tileSize * 0.5, y + tileSize * 0.98, sz, sz * 1.05, { ent, sway: 2.2, phase: swayPhaseOf(ent), plantTint: true });
         return { x: x + tileSize * 0.5, y: y + tileSize * 0.98 - sz, dist: Math.hypot(ex - player.x, ey - player.y) };
       }
       const tpl = GLOBAL_TREE_TEMPLATES[6];
@@ -27436,7 +27609,7 @@ function drawTreeOcclusionOverlay(ent) {
       const spriteH = alturaArteArbol(plantillaArbolPara(variant, ent.col || 0, ent.row || 0), baseEscala, lodFactor, ent.size || 1);
       const aspect = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(renderVariant)));
       const spriteW = Math.max(tileSize * 0.46, Math.round(spriteH * aspect));
-      const jitterX = Math.floor((tileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
+      const jitterX = Math.floor((worldTileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
       drawEntitySpriteAt(renderVariant, x + tileSize * 0.5 + jitterX, y + tileSize, spriteW, spriteH, { noShadow: true, ent, sway: 1.3, phase: swayPhaseOf(ent), plantTint: true });
       return { x: x + tileSize * 0.5 + jitterX, y: y - spriteH * 0.35, dist: Math.hypot(ex - player.x, ey - player.y) };
     }
@@ -27450,7 +27623,7 @@ function drawTreeOcclusionOverlay(ent) {
     if ((window._currentEpoch || 'mesopotamia') === 'urss') baseScale = Math.max(1, Math.floor(baseScale / 3));
     if (variant === 'tall' || variant === 'tallslim') baseScale = Math.floor(baseScale * 1.2);
     const scale = Math.max(1, Math.floor(baseScale * (ent.size || 1)));
-    const jitterX = Math.floor((tileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
+    const jitterX = Math.floor((worldTileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
     const cx = Math.floor(x + tileSize * 0.5 + jitterX);
     const cy = Math.floor(y + tileSize - 2);
     const bend = Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.5 * windStrength();
@@ -32435,6 +32608,11 @@ canvas.addEventListener('mousemove', e => {
     markCameraInput();
     const delta = zoomStartY - e.clientY;
     zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomStart * (1 + delta * 0.005)));
+    // El bucle de render suaviza `targetZoom`; si no se sincroniza aquí, cada
+    // movimiento del botón derecho era peleado por un objetivo anterior de la
+    // rueda y el zoom alternaba entre dos valores.
+    targetZoom = zoom;
+    zoomAnimating = false;
     clampCamera();
     return;
   }
@@ -34849,6 +35027,207 @@ function _focoParaEvento(id) {
   return null;
 }
 
+let _plagaLangostas = null;
+
+function iniciarPlagaLangostas(focus, duration) {
+  try {
+    const col = Number(focus && focus.col);
+    const row = Number(focus && focus.row);
+    if (!Number.isFinite(col) || !Number.isFinite(row)) return null;
+    const now = Date.now();
+    const count = 20;
+    _plagaLangostas = {
+      col,
+      row,
+      startedAt: now,
+      duration: Math.max(12000, Number(duration) * 1000 || 28000),
+      insects: Array.from({ length: count }, (_, i) => ({
+        phase: Math.random() * Math.PI * 2,
+        radius: 0.8 + Math.random() * 2.6,
+        speed: (0.45 + Math.random() * 0.4) * (i % 2 ? 1 : -1),
+        altitude: 0.25 + Math.random() * 0.65,
+        size: 0.22 + Math.random() * 0.08,
+        drift: Math.random() * Math.PI * 2
+      }))
+    };
+    return _plagaLangostas;
+  } catch (e) {
+    _plagaLangostas = null;
+    return null;
+  }
+}
+
+function drawLocustSwarm(now) {
+  const swarm = _plagaLangostas;
+  if (!swarm || window.currentInterior || worldMapOverlayVisible) return;
+  const elapsed = now - swarm.startedAt;
+  if (elapsed >= swarm.duration) {
+    _plagaLangostas = null;
+    return;
+  }
+  const remaining = swarm.duration - elapsed;
+  const alpha = Math.min(1, elapsed / 1200, remaining / 3500);
+  const seconds = elapsed / 1000;
+  const tile = getTileSize();
+  const visible = [];
+  for (const insect of swarm.insects) {
+    const angle = insect.phase + seconds * insect.speed;
+    const wobble = Math.sin(seconds * 1.8 + insect.drift);
+    const x = swarm.col + Math.cos(angle) * insect.radius;
+    const y = swarm.row + Math.sin(angle) * insect.radius * 0.58;
+    const screen = worldToScreen(x, y);
+    if (screen.x < -tile || screen.x > anchoVista() + tile ||
+        screen.y < -tile * 2 || screen.y > altoVista() + tile) continue;
+    visible.push({ insect, x, y, screen, wobble, moving: Math.cos(angle) * insect.speed });
+  }
+  visible.sort((a, b) => a.y - b.y);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, alpha);
+  for (const item of visible) {
+    const lift = (item.insect.altitude + item.wobble * 0.08) * tile;
+    const width = tile * item.insect.size;
+    const baseY = item.screen.y - lift;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha) * 0.18;
+    ctx.fillStyle = '#241A0B';
+    ctx.beginPath();
+    ctx.ellipse(item.screen.x, item.screen.y + tile * 0.08, width * 0.34, width * 0.11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawLivestockFrame(ctx, 'locust', item.screen.x, baseY, width, {
+      now,
+      dir: item.moving < 0 ? 'left' : 'right',
+      direction: item.moving < 0 ? 'left' : 'right',
+      moving: true,
+      state: 'fly',
+      phase: item.insect.phase * 0.7
+    });
+  }
+  ctx.restore();
+}
+
+let _saqueoActivo = null;
+
+function iniciarSaqueo(focus) {
+  try {
+    const col = Number(focus && focus.col);
+    const row = Number(focus && focus.row);
+    if (!Number.isFinite(col) || !Number.isFinite(row)) return null;
+    const angle = Math.random() * Math.PI * 2;
+    const directionX = Math.cos(angle);
+    const directionY = Math.sin(angle);
+    _saqueoActivo = {
+      col,
+      row,
+      directionX,
+      directionY,
+      startedAt: Date.now(),
+      duration: 18000,
+      raiders: Array.from({ length: 3 }, (_, i) => ({
+        phase: i * 1.7,
+        offsetX: (i - 1) * 0.48 * -directionY,
+        offsetY: (i - 1) * 0.48 * directionX,
+        palette: {
+          skin: ['#B9825A', '#9F6A47', '#C08A61'][i],
+          hair: ['#21170F', '#382218', '#18120E'][i],
+          cloth: ['#71342D', '#4C332A', '#6A4930'][i],
+          trim: '#C69A4A'
+        }
+      }))
+    };
+    return _saqueoActivo;
+  } catch (e) {
+    _saqueoActivo = null;
+    return null;
+  }
+}
+
+function drawRaidersLooting(now) {
+  const raid = _saqueoActivo;
+  if (!raid || window.currentInterior || worldMapOverlayVisible) return;
+  const elapsed = now - raid.startedAt;
+  if (elapsed >= raid.duration) {
+    _saqueoActivo = null;
+    return;
+  }
+  const approachEnd = 5500;
+  const lootEnd = 8200;
+  const retreatEnd = 15000;
+  let travel;
+  let carrying = false;
+  if (elapsed < approachEnd) {
+    travel = elapsed / approachEnd;
+  } else if (elapsed < lootEnd) {
+    travel = 1;
+  } else if (elapsed < retreatEnd) {
+    travel = 1 - (elapsed - lootEnd) / (retreatEnd - lootEnd);
+    carrying = true;
+  } else {
+    travel = 0;
+    carrying = true;
+  }
+  const ease = travel * travel * (3 - 2 * travel);
+  const alpha = Math.min(1, elapsed / 500, (raid.duration - elapsed) / 1800);
+  const tile = getTileSize();
+  const visible = [];
+  for (const raider of raid.raiders) {
+    const distance = 5.4 * (1 - ease);
+    const worldX = raid.col + raid.directionX * distance + raider.offsetX;
+    const worldY = raid.row + raid.directionY * distance + raider.offsetY;
+    const screen = worldToScreen(worldX, worldY);
+    if (screen.x < -tile || screen.x > anchoVista() + tile ||
+        screen.y < -tile * 2 || screen.y > altoVista() + tile) continue;
+    visible.push({ raider, worldX, worldY, screen, moving: elapsed < approachEnd || elapsed >= lootEnd });
+  }
+  visible.sort((a, b) => a.worldY - b.worldY);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, alpha);
+  for (const item of visible) {
+    const scale = Math.max(0.05, tile / 20);
+    const gridSize = getHumanoidSpriteGridSize();
+    const spriteW = gridSize * scale;
+    const spriteH = gridSize * scale;
+    const bob = item.moving ? Math.sin(now * 0.012 + item.raider.phase) * Math.max(1, tile * 0.025) : 0;
+    const px = Math.floor(item.screen.x - spriteW * 0.5);
+    const py = Math.floor(item.screen.y - spriteH + bob);
+    const movingAway = elapsed >= lootEnd;
+    const dir = Math.abs(raid.directionX) > Math.abs(raid.directionY)
+      ? (movingAway === (raid.directionX > 0) ? 'right' : 'left')
+      : (movingAway === (raid.directionY > 0) ? 'down' : 'up');
+    const frame = item.moving ? Math.floor(now / 180 + item.raider.phase) % 4 : 0;
+    ctx.save();
+    ctx.globalAlpha *= 0.24;
+    ctx.fillStyle = '#160D08';
+    ctx.beginPath();
+    ctx.ellipse(item.screen.x, item.screen.y + tile * 0.04, spriteW * 0.34, spriteH * 0.09, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawCharacterPixels(ctx, item.raider.palette, px, py, scale, { dir, frame });
+    if (carrying) {
+      const sackX = px + (dir === 'left' ? -spriteW * 0.06 : spriteW * 0.65);
+      const sackY = py + spriteH * 0.48;
+      const sackW = Math.max(4, spriteW * 0.34);
+      const sackH = Math.max(5, spriteH * 0.42);
+      ctx.save();
+      ctx.fillStyle = '#73502C';
+      ctx.strokeStyle = '#2B1B0F';
+      ctx.lineWidth = Math.max(1, tile * 0.025);
+      ctx.beginPath();
+      ctx.ellipse(sackX, sackY + sackH * 0.45, sackW * 0.5, sackH * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#B95D3B';
+      ctx.fillRect(sackX - sackW * 0.18, sackY + sackH * 0.18, sackW * 0.18, sackH * 0.26);
+      ctx.fillStyle = '#D08954';
+      ctx.fillRect(sackX + sackW * 0.04, sackY + sackH * 0.3, sackW * 0.18, sackH * 0.22);
+      ctx.fillStyle = '#D8B56A';
+      ctx.fillRect(sackX - sackW * 0.12, sackY - sackH * 0.05, sackW * 0.24, sackH * 0.13);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
 // Lleva la cámara a un destino y deja un anillo dorado unos segundos.
 function focusWorldTarget(target) {
   try {
@@ -34933,6 +35312,8 @@ try {
   window.MESO_CLIMA = {
     sequia: (horas) => { const r = iniciarSequia(horas); return { ...r, nivel: nivelSequiaActual() }; },
     festival: () => iniciarFestival({ impact: { duration: 60 } }),
+    langostas: (duracion) => iniciarPlagaLangostas(_focoParaEvento('locusts'), duracion || 28),
+    saqueadores: () => iniciarSaqueo(_focoParaEvento('raiders')),
     terminarFestival,
     nivel: () => nivelSequiaActual(),
     estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso }),
@@ -34971,8 +35352,10 @@ try {
         } catch (e) {}
       } else if (id === 'locusts') {
         focus = _focoParaEvento('locusts');
+        iniciarPlagaLangostas(focus, d.impact && d.impact.duration);
       } else if (id === 'raiders') {
         focus = _focoParaEvento('raiders');
+        iniciarSaqueo(focus);
       }
 
       // Log, aviso del HUD (clicable si hay destino) y toast de la esquina.

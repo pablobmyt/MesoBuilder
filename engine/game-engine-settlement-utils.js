@@ -64,23 +64,58 @@ const DISTRICTS = {
     residential: ['house_small', 'house_small', 'house_small', 'house_small', 'hut', 'reed_hut', 'house', 'house_garden', 'well', 'granary'],
     civic: ['mesopotamian_villa_detailed', 'mesopotamian_house', 'temple', 'mesopotamian_baths', 'granary'],
     industrial: ['granary', 'pottery', 'market', 'house_small'],
-    agricultural: ['farm', 'granary', 'granary', 'farm_plot', 'farm_plot', 'pottery'],
+    agricultural: ['house_small', 'hut', 'granary'],
     military: ['longhouse', 'longhouse', 'granary', 'tower'],
     command: ['temple'],
     stores: ['granary', 'market', 'pottery'],
-    stables: ['farm', 'hut', 'granary']
+    stables: ['hut', 'granary']
   },
   urss: {
     residential: ['soviet_block', 'soviet_block', 'soviet_block', 'soviet_superblock', 'soviet_superblock'],
     civic: ['party_hq', 'state_clinic', 'soviet_block'],
     industrial: ['state_warehouse', 'factory', 'state_warehouse', 'soviet_block'],
-    agricultural: ['collective_farm', 'state_warehouse', 'state_warehouse', 'state_warehouse'],
+    agricultural: ['soviet_block', 'state_warehouse'],
     military: ['soviet_block', 'soviet_block', 'state_warehouse', 'state_clinic'],
     command: ['party_hq'],
     stores: ['state_warehouse', 'state_warehouse', 'state_clinic'],
-    stables: ['collective_farm', 'state_warehouse', 'state_warehouse']
+    stables: ['soviet_block', 'state_warehouse']
   }
 };
+
+// Los servicios no son material de relleno: el límite es por asentamiento.
+export const SPECIAL_LIMITS = {
+  mesopotamian_baths: 1, pottery: 1, market: 1, temple: 1,
+  mesopotamian_villa_detailed: 2, granary: 3,
+  party_hq: 1, state_clinic: 1, factory: 1, state_warehouse: 3
+};
+
+// Busca una explotación completa, no una casa para la que quizá sobre suelo.
+// La franja libre separa la granja del recinto y permite acceder al cultivo.
+export function findRuralFarmSite(extent, size, cols, rows, isAvailable) {
+  const fieldW = 7, fieldH = 6, gap = 1, separation = 6;
+  const w = size.w + gap + fieldW;
+  const h = Math.max(size.h, fieldH);
+  const candidates = [];
+  for (let r = 1; r + h <= rows - 1; r++) {
+    for (let c = 1; c + w <= cols - 1; c++) {
+      const dc = Math.max(extent.minC - (c + w - 1), c - extent.maxC, 0);
+      const dr = Math.max(extent.minR - (r + h - 1), r - extent.maxR, 0);
+      if (Math.max(dc, dr) < separation || Math.min(dc, dr) > 18 || Math.max(dc, dr) > 24) continue;
+      candidates.push({ c, r, distance: dc + dr });
+    }
+  }
+  candidates.sort((a, b) => a.distance - b.distance || a.r - b.r || a.c - b.c);
+  for (const site of candidates) {
+    if (isAvailable(site.c, site.r, w, h)) {
+      return {
+        bounds: { c: site.c, r: site.r, w, h },
+        farm: { c: site.c, r: site.r, w: size.w, h: size.h },
+        field: { c: site.c + size.w + gap, r: site.r, w: fieldW, h: fieldH }
+      };
+    }
+  }
+  return null;
+}
 
 // ── Plantillas geométricas ──────────────────────────────────────────────────
 // block ......... tamaño de una celda de manzana (ancho × alto) en celdas
@@ -292,6 +327,8 @@ export function createSettlementPlanner(deps) {
     };
     if (usable.w < 1 || usable.h < 1) return out;
     const sizes = pool.map(t => ({ t, s: getSize(t) }));
+    const canPlace = opts.canPlace;
+    const record = opts.record;
 
     // Bandas: se separan también en VERTICAL con el mismo callejón que en
     // horizontal (antes se apilaban pegadas y dos casas de bandas contiguas
@@ -334,7 +371,7 @@ export function createSettlementPlanner(deps) {
     // «cabía casi exacto» y en las manzanas de 7 no entraba ningún monumento, así
     // que la capital se quedaba sin templos ni villas.
     const monuments = sizes
-      .filter(x => x.s.w <= usable.w && x.s.h <= usable.h &&
+      .filter(x => canPlace(x.t) && x.s.w <= usable.w && x.s.h <= usable.h &&
         ((x.s.h > tallestBand && x.s.h >= 4) || (x.s.w >= usable.w - 1 && x.s.h >= usable.h - 1)))
       .sort((a, b) => (b.s.w * b.s.h) - (a.s.w * a.s.h));
     if (monuments.length && rng() < 0.35) {
@@ -344,6 +381,7 @@ export function createSettlementPlanner(deps) {
         r: usable.r + Math.floor((usable.h - m.s.h) / 2),
         w: m.s.w, h: m.s.h, type: m.t, district
       });
+      record(m.t);
       // OJO: aquí hay que CORTAR. Antes seguía el relleno por bandas y levantaba
       // casas ENCIMA del monumento (el granero y la casa compartían celda, y el
       // pueblo parecía un apilamiento de sprites: era el «están muy
@@ -352,7 +390,10 @@ export function createSettlementPlanner(deps) {
     }
 
     // Manzana cívica: un edificio representativo y el resto libre
-    const civicPool = (opts && opts.civicPool) || [];
+    const civicPool = ((opts && opts.civicPool) || []).filter(t => {
+      const s = getSize(t);
+      return canPlace(t) && s.w <= usable.w && s.h <= usable.h;
+    });
     if (district === 'residential' && civicPool.length && rng() < 0.25) {
       const pick = civicPool[Math.floor(rng() * civicPool.length)];
       const sz = getSize(pick);
@@ -361,6 +402,7 @@ export function createSettlementPlanner(deps) {
         r: usable.r + Math.max(0, Math.floor((usable.h - sz.h) / 2)),
         w: sz.w, h: sz.h, type: pick, district: 'civic'
       });
+      record(pick);
       return out;
     }
 
@@ -376,7 +418,7 @@ export function createSettlementPlanner(deps) {
       let guard = 0;
       while (c + 1 <= usable.c + usable.w && out.length < maxB && guard++ < 12) {
         const free = usable.c + usable.w - c;
-        const candidates = sizes.filter(x => x.s.h <= hBand && x.s.w <= free);
+        const candidates = sizes.filter(x => canPlace(x.t) && x.s.h <= hBand && x.s.w <= free);
         if (!candidates.length) break;
         // Preferir un edificio con fachada antes que un pozo o una parcela de
         // 1 celda: si no, los huecos se rellenaban con brocales en mitad de la
@@ -391,6 +433,7 @@ export function createSettlementPlanner(deps) {
           c, r: r + (hBand - choice.s.h),
           w: choice.s.w, h: choice.s.h, type: choice.t, district
         });
+        record(choice.t);
         c += choice.s.w + gap;
       }
       // Si la banda era demasiado baja para el catálogo del distrito no se
@@ -715,43 +758,51 @@ export function createSettlementPlanner(deps) {
     const cy = Math.round(Number(opts.cy) || 0);
     const pools = DISTRICTS[epoch];
 
-    // Manzanas con distrito y relleno
+    // Reservar servicios principales antes del relleno evita que la casualidad
+    // produzca muchos iguales o que los solares terminen sin esos servicios.
     const buildings = [];
-    geo.blocks.forEach(b => {
-      b.district = districtFor(b, geo);
-      const pool = pools[b.district] || pools.residential;
-      const pieces = fillBlock(b, b.district, pool, rng, { maxBuildings: cfg.maxBuildingsPerBlock, civicPool: pools.civic, gap: cfg.blockGap, setback: cfg.setback });
-      pieces.forEach(p => buildings.push(p));
-    });
-
-    // Núcleo: piezas sueltas (pozo / mercado) o plantilla de estructura aparte
-    if (geo.core && cfg.coreBuildings && cfg.coreBuildings.length) {
-      cfg.coreBuildings.forEach(t => {
+    const counts = {};
+    const canPlace = t => !SPECIAL_LIMITS[t] || (counts[t] || 0) < SPECIAL_LIMITS[t];
+    const record = t => { counts[t] = (counts[t] || 0) + 1; };
+    geo.blocks.forEach(b => { b.district = districtFor(b, geo); });
+    if (geo.core && cfg.coreBuildings) {
+      cfg.coreBuildings.forEach(coreType => {
+        const t = epoch === 'urss' && coreType === 'market' ? 'state_warehouse' : coreType;
         const s = getSize(t);
         buildings.push({
           c: geo.core.c + Math.floor((geo.core.w - s.w) / 2),
           r: geo.core.r + Math.floor((geo.core.h - s.h) / 2),
           w: s.w, h: s.h, type: t, district: 'core', block: null
         });
+        record(t);
       });
     }
-
-    // Las granjas se dejan como puntos agrícolas claros, no como cadena repetida
-    // dentro de cada manzana. Se conserva una como máximo cada 10 celdas.
-    const farmTypes = epoch === 'urss'
-      ? new Set(['collective_farm'])
-      : new Set(['farm']);
-    const retainedFarms = [];
-    const spacedBuildings = buildings.filter(b => {
-      if (!farmTypes.has(b.type)) return true;
-      const bc = b.c + b.w * 0.5;
-      const br = b.r + b.h * 0.5;
-      const tooClose = retainedFarms.some(f => Math.hypot((f.c + f.w * 0.5) - bc, (f.r + f.h * 0.5) - br) < 10);
-      if (tooClose) return false;
-      retainedFarms.push(b);
-      return true;
+    const reservedBlocks = new Set();
+    const services = type === 'capital'
+      ? (epoch === 'urss'
+        ? [['state_clinic', 'civic'], ['factory', 'industrial']]
+        : [['mesopotamian_baths', 'civic'], ['pottery', 'industrial'], ['market', 'industrial']])
+      : [];
+    services.forEach(([service, district]) => {
+      const s = getSize(service);
+      const block = geo.blocks.find(b => b.district === district && !reservedBlocks.has(b) && s.w <= b.w && s.h <= b.h);
+      if (!block) return;
+      reservedBlocks.add(block);
+      buildings.push({
+        c: block.c + Math.floor((block.w - s.w) / 2),
+        r: block.r + Math.floor((block.h - s.h) / 2),
+        w: s.w, h: s.h, type: service, district
+      });
+      record(service);
     });
-    buildings.splice(0, buildings.length, ...spacedBuildings);
+
+    // Manzanas con distrito y relleno
+    geo.blocks.forEach(b => {
+      if (reservedBlocks.has(b)) return;
+      const pool = pools[b.district] || pools.residential;
+      const pieces = fillBlock(b, b.district, pool, rng, { maxBuildings: cfg.maxBuildingsPerBlock, civicPool: pools.civic, gap: cfg.blockGap, setback: cfg.setback, canPlace, record });
+      pieces.forEach(p => buildings.push(p));
+    });
 
     const streets = buildStreets(geo, epoch === 'urss' ? STREET_CONCRETE : STREET_ROAD);
     // Las puertas se colocan sobre las AVENIDAS reales: así la calle siempre

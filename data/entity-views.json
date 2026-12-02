@@ -538,7 +538,9 @@
       },
       "ajusteHuella": true,
       "animaciones": {},
-      "hoja": "data/sheets/Casas_2_.png"
+      "hoja": "data/sheets/Casas_2_.png",
+      "subentidades": [],
+      "variantes": []
     },
     "mesopotamian_baths": {
       "sistema": "nuevo",
@@ -574,12 +576,30 @@
     "longhouse": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
     },
     "farm_plot": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 48,
+          "y": 39,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 70,
+          "y": 40,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
     },
     "farm": {
       "sistema": "nuevo",
@@ -846,14 +866,16 @@
       "vistas": {},
       "ajusteHuella": true,
       "animaciones": {},
-      "subentidades": []
+      "subentidades": [],
+      "variantes": []
     },
     "mesopotamian_house": {
       "sistema": "antiguo",
       "vistas": {},
       "ajusteHuella": true,
       "animaciones": {},
-      "subentidades": []
+      "subentidades": [],
+      "variantes": []
     },
     "mesopotamian_gate_v": {
       "sistema": "antiguo",
@@ -924,16 +946,324 @@
       "animaciones": {}
     },
     "wheat0": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true,
-      "animaciones": {}
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 146,
+          "y": 39,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 149,
+          "y": 40,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
     },
     "wheat1": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true,
-      "animaciones": {}
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 244,
+          "y": 39,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 228,
+          "y": 40,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "wheat2": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 342,
+          "y": 39,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 307,
+          "y": 40,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "wheat3": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 538,
+          "y": 39,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 465,
+          "y": 40,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "maize0": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 146,
+          "y": 134,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 149,
+          "y": 123,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "maize1": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 244,
+          "y": 134,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 228,
+          "y": 123,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "maize2": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 342,
+          "y": 134,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 307,
+          "y": 123,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "maize3": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 538,
+          "y": 134,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 465,
+          "y": 123,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "carrot0": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 146,
+          "y": 229,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 149,
+          "y": 206,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "carrot1": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 244,
+          "y": 229,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 228,
+          "y": 206,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "carrot2": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 342,
+          "y": 229,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 307,
+          "y": 206,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "carrot3": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 538,
+          "y": 229,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 465,
+          "y": 206,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "potato0": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 146,
+          "y": 324,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 149,
+          "y": 289,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "potato1": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 244,
+          "y": 324,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 228,
+          "y": 289,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "potato2": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 342,
+          "y": 324,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 307,
+          "y": 289,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
+    },
+    "potato3": {
+      "sistema": "nuevo",
+      "ajusteHuella": false,
+      "vistas": {
+        "iso": {
+          "x": 538,
+          "y": 324,
+          "w": 98,
+          "h": 94,
+          "hoja": "data/sheets/Cultivos_iso.png"
+        },
+        "sup": {
+          "x": 465,
+          "y": 289,
+          "w": 79,
+          "h": 82,
+          "hoja": "data/sheets/Cultivos_ortogonal.png"
+        }
+      }
     },
     "suelo_agua": {
       "sistema": "antiguo",
@@ -1000,7 +1330,32 @@
       "animaciones": {},
       "hoja": "data/sheets/Casas_2_.png",
       "subentidades": [],
-      "variantes": [],
+      "variantes": [
+        {
+          "id": "variante-1-mx642hl0",
+          "nombre": "Variante 1",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/Casas_2_.png",
+          "vistas": {
+            "sup": {
+              "x": 659,
+              "y": 1066,
+              "w": 261,
+              "h": 161
+            },
+            "iso": {
+              "x": 628,
+              "y": 434,
+              "w": 311,
+              "h": 298
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": "house"
+        }
+      ],
       "interiorId": "house"
     },
     "house_large": {
@@ -1008,7 +1363,8 @@
       "vistas": {},
       "ajusteHuella": true,
       "animaciones": {},
-      "subentidades": []
+      "subentidades": [],
+      "variantes": []
     },
     "ziggurat": {
       "sistema": "nuevo",

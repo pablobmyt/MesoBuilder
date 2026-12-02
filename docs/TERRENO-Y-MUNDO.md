@@ -55,13 +55,16 @@ pegada al agua. Los umbrales son los del editor (`mesopotamia`, `urss`,
 El mapa (180×120) es sólo **el trozo generado hasta ahora**:
 
 * `COLS` y `ROWS` son `let` (antes `const`).
-* Cuando el jugador entra en `WORLD_EDGE_MARGIN` (**40** celdas) de un borde, se
-  añade una banda de `WORLD_BAND` (24) celdas con el mismo generador
+* Cuando el jugador entra en `WORLD_EDGE_MARGIN` (**10** celdas) de un borde, se
+  añade una banda corta de `WORLD_BAND` (**2**) celdas con el mismo generador
   (`expandWorld`). Tope de seguridad: `WORLD_MAX` 1024.
-* **PRECARGA**: antes se crecía a 12 celdas del borde —justo delante del
-  jugador, en plena caminata— y el tirón se notaba. Ahora se genera 40 celdas
-  antes (≈9 s de caminata) y **no se avisa con ningún mensaje**: el terreno ya
-  está listo cuando el jugador llega.
+* **PRECARGA**: el mundo añade el terreno a 10 celdas del borde en franjas
+  pequeñas, con 20 s de enfriamiento entre ampliaciones. Así la banda está lista
+  antes de que el jugador alcance el límite sin repetir copias del mapa.
+* **Coordenadas estables**: al crecer por oeste/norte se desplazan las rejillas,
+  pero `originShiftC/R` conserva la coordenada lógica original. El generador,
+  ríos, texturas, densidad y variante visual de árboles siguen usando esas
+  coordenadas y no cambian por una ampliación.
 * **Guardas**: no se crece durante la carga (el jugador aún está en su posición
   inicial 14,12 pegada al borde), ni dentro de una casa, ni hasta que el jugador
   ha caminado (`player._walkTime > 0`) o antes de 3 s desde `_worldReadyAt`.
@@ -449,6 +452,5 @@ Coste medido de una expansión (sincrónico): **19–36 ms** (antes 62–144 ms)
 y con `mapCacheDirty: false` y `cacheTerrenoLista: true` al terminar.
 Comprobado también que **no** se dispara solo: con el prólogo activo y el
 jugador a 45 celdas del borde, `testDraw.world.grow()` devuelve `null`.
-
 
 

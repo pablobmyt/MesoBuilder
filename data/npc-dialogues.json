@@ -2,327 +2,375 @@
   "drunk": {
     "mood": "borracho_sensible",
     "phrases": [
-      "La luna está de pie… o soy yo el que cae.",
-      "Esta botella sabe a secreto municipal. Te la cuento si no te rías.",
-      "Ayer vi un pez en una rueda. La rueda iba sola.",
-      "No estoy borracho. Estoy investigando la gravedad desde varios ángulos.",
-      "Mira, cuando el perro empieza a hablar de impuestos, ya es tarde."
+      "La luna está de pie… o soy yo el que cae. Qué más da, ninguno de los dos paga alquiler.",
+      "Esta botella sabe a secreto municipal. Te la cuento si prometes no juzgarme con esa cara de acelga.",
+      "Ayer vi un pez montado en una rueda. Iba con más prisa y más dignidad que tú.",
+      "No estoy borracho, pedazo de alcornoque. Estoy calibrando la gravedad del suelo con la cara.",
+      "Cuando el perro empieza a explicarte la plusvalía, es señal de pedir otra ronda.",
+      "He hablado con una piedra durante dos horas. Muy educada, no como otros que van por ahí interrumpiendo.",
+      "Si ves dos como yo, dale una hostia al de la izquierda, que me debe dinero.",
+      "Bebo para olvidar. Lo malo es que se me olvida qué quería olvidar y me pongo a llorar por cualquier cosa.",
+      "A veces me tumbo boca abajo en la cuneta solo para comprobar si la tierra sigue respirando o ya se ha muerto del asco."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "El río tiene demasiada arena hoy. Yo no miraría directo al río.",
-        "Vi una tablilla caminar. Tenía prisa o yo tenía sueño.",
-        "Enlil está arriba. Yo estoy abajo. Parece justicia equitativa.",
-        "Este vino es legal porque no sabe dónde vive.",
-        "Ayer dormí junto a una cabra que sabía economía mejor que el escriba."
+        "El río tiene demasiada arena hoy. No lo mires fijo, que tiene muy mala leche y nos ahoga a todos.",
+        "Vi una tablilla de barro salir corriendo. Tenía prisa o yo tenía sueño, pero escribía mejor que el escriba tuerto.",
+        "Enlil está arriba. Yo estoy tirado en el barro. Equilibrio cósmico perfecto, oiga.",
+        "Esta cerveza de cebada es legal porque ni los guardias tienen narices de analizar qué flota dentro.",
+        "Ayer dormí abrazado a una cabra que sabía más de impuestos que el sumo sacerdote. Y olía mejor.",
+        "Si Gilgamesh buscaba la inmortalidad, es porque no probó el garrafón de este barrio, el muy pringado.",
+        "El agua del pozo sabe a hierro dulce desde que echaron allí a los que no quisieron pagar el tributo."
       ],
       "medieval": [
-        "El vino sabe a catedral mojada.",
-        "Vi al abad discutir con su sombra. La sombra llevaba la razón.",
-        "Bajo la luna todo caballero parece un barril con espada.",
-        "Mi caballo conoce mis secretos. Eso es íntimo.",
-        "La taberna cerró antes que yo llegara. Mal diseño del mundo."
+        "El vino sabe a catedral mojada y a pecados que todavía no me ha dado tiempo a cometer.",
+        "Vi al abad discutir con su sombra. La sombra tenía razón, pero el abad tenía el crucifijo gordo.",
+        "Bajo la luna, cualquier caballero parece un barril de manteca con complejo de héroe.",
+        "Mi caballo conoce mis secretos. Eso es íntimo. Lástima que sea un cabrón y me los eche en cara.",
+        "La taberna cerró antes de que yo llegara. Qué clase de basura de diseño divino es este mundo.",
+        "Me confesé con un espantapájaros y me absolvió a cambio de un nabo. Un santo varón.",
+        "Cuando el verdugo se emborracha en la misma mesa que tú, la conversación se vuelve muy corta y muy húmeda."
       ],
       "urss": [
-        "Este vodka tiene membrete estatal y cero sentido del humor.",
-        "Vi a la estatua guiñarme. No es invasión, es burocracia.",
-        "Camarada, el tractor canta de noche. Yo lo dejo terminar.",
-        "La cola del cuartel tiene cien metros y dos ideas.",
-        "Anoche discutí con el comité central. Perdió la discusión y ganó el acta."
+        "Este vodka tiene sello estatal y cero sentido del humor. Entra como decreto y sale como purga.",
+        "Vi a la estatua del fundador guiñarme un ojo. No es alucinación, es fatiga del bronce soviético.",
+        "Camarada, el tractor canta ópera de noche. Desafina, pero yo lo dejo terminar por respeto al sindicato.",
+        "La cola del cuartel tiene cien metros y media neurona entre todos.",
+        "Anoche discutí con el comité central en mi cabeza. Perdí el debate y me abrieron expediente.",
+        "Brindo por el Plan Quinquenal, aunque a este paso no llego ni al martes, pedazo de burocratilla.",
+        "En el sótano de la comisaría el vodka no emborracha; solo sirve para limpiar la sangre antes de que se seque."
       ]
     }
   },
   "villager": {
     "phrases": [
-      "Los suministros llegan cada martes si la carretera no se congela.",
-      "Mi familia ha vivido en este distrito desde 1952. Hemos visto de todo.",
-      "¿Has visto pasar los camiones de abastecimiento por la ruta norte?",
-      "Este invierno promete ser más severo que el anterior.",
-      "Dicen que en el comité central acumulan reservas para diez años completos.",
-      "Cuidado con los merodeadores del bosque; la noche pasada rondaron el perímetro.",
-      "Los niños juegan cerca del río... les advierto que el hielo aún no es seguro."
+      "¿Qué miras, pasmarote? ¿Nunca has visto a alguien sobrevivir a base de pura cabezonería y mala leche?",
+      "Mi familia lleva en este agujero desde que el mundo era plano. Y seguimos igual de tiesos.",
+      "Si buscas algo interesante, date la vuelta. Aquí lo más emocionante que pasa es cuando se cae un cubo.",
+      "Dicen que los de arriba acumulan comida para diez años. Yo ayer me comí una suela y ni tan mal.",
+      "Cuidado al salir de noche: los bandidos roban hasta los calcetines puestos sin quitarte las botas.",
+      "Los niños juegan donde no deben, los viejos se quejan y tú tienes pinta de venir a dar por saco.",
+      "Tengo tres problemas hoy y dos de ellos eres tú plantado ahí delante.",
+      "Aquí todos fingimos que nos caemos bien hasta que hace falta repartir lo poco que queda."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "El barro del río da casas y da cebada. Lo demás lo trae el tiempo.",
-        "En mi familia llevamos sembrando esta orilla desde antes del rey.",
-        "¿Has visto a los hombres del norte? Andan contando las barcas del río.",
-        "Dicen que el templo guarda tablillas con todos los diluvios que ha habido.",
-        "Los niños juegan en el canal… y el canal este año baja raro."
+        "Barro en las paredes, barro en el pan y barro en las sandalias. Maldito el día que inventaron los ríos.",
+        "¿Has visto a los inspectores del templo? Van contando ladrillos como si fueran lingotes de oro, los muy cretinos.",
+        "Dicen que el templo guarda tablillas con todos los diluvios. Podrían guardar también un par de remos, no te jode.",
+        "Mi vecino le rezó a Ishtar para tener hijos y le salieron trillizos. Ahora reza para quedarse sordo.",
+        "Aquí el que no hace ladrillos acaba siendo parte del muro. Tú verás qué haces con tu vida.",
+        "La última vez que hubo hambre de verdad, nadie preguntó de dónde venía la carne del caldero."
       ],
       "medieval": [
-        "Los caminos están revueltos: bandidos y soldados que no se distinguen.",
-        "Mi familia lleva aquí desde antes del rey actual. Hemos visto de todo.",
-        "¿Has visto pasar jinetes hacia el norte? Yo no quiero ni mirarlos.",
-        "Este invierno pinta peor que el anterior. Ya escasea la leña.",
-        "Los niños juegan junto al vado… no me fío de esa corriente."
+        "Los caminos están llenos de bandidos y soldados. La única diferencia es que los soldados llevan escudo y cobran más.",
+        "Este invierno hace tanto frío que ayer se congeló el humo de la chimenea y tuvimos que partirlo a hachazos.",
+        "El señor feudal dice que somos como sus hijos. Debe ser verdad, porque nos tiene muertos de hambre y trabajando.",
+        "Si ves a un tipo con túnica hablando de la peste, dale una patada antes de que te eche el mal de ojo.",
+        "Aquí morirse es gratis, pero el cura te cobra por el agujero. Así no hay quien ahorre.",
+        "A los enfermos no los enterramos en el camposanto; los tapamos con cal viva donde caen para no perder tiempo."
       ]
     }
   },
   "farmer": {
     "phrases": [
-      "La tierra negra de Novozarya es bendición del suelo. Rica y profunda.",
-      "Sembramos el lino cuando las primeras flores aparecen en primavera.",
-      "El drenaje del colectivo está casi bloqueado. Necesita limpieza urgente.",
-      "Una buena cosecha requiere paciencia, trabajo organizado y coordinación con el camarada delegado.",
-      "Ayer vi heladas inusuales en los cultivos del norte... mal presagio para la temporada.",
-      "Las herramientas de hierro se desgastan. Necesitamos refuerzo de la fábrica estatal."
+      "Llevo desde el alba doblando el lomo para que vengas tú con esas manos de princesa a darme conversación.",
+      "Esta tierra es tan dura que el año pasado planté patatas y salieron adoquines.",
+      "Si pisas ese surco, te juro por mis muertos que te entierro ahí mismo para hacer abono.",
+      "Una buena cosecha requiere agua, paciencia y que los idiotas de la ciudad dejen de inventar impuestos.",
+      "Los topos de este campo tienen sindicato propio. Ayer me dejaron una nota pidiendo mejores zanahorias.",
+      "¿Ves esta azada? Tiene más horas de trabajo que todo tu linaje junto, espabilado.",
+      "No hay nada que haga crecer mejor el trigo que el miedo a morirse de hambre en enero."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "La tierra de la ribera es blanda y agradecida: da dos cosechas si la riegas bien.",
-        "Sembramos la cebada cuando el río se retira y deja el limo.",
-        "El canal viejo está cegado. Habría que limpiarlo entre todos.",
-        "Una buena cosecha quiere paciencia, agua y gente que trabaje a la vez.",
-        "Este año el grano ha salido corto. Mal asunto."
+        "Limpia el canal, decían. Será bueno para la cebada, decían. Tengo barro hasta en las ideas.",
+        "El río crece cuando quiere y se seca cuando le da la gana. Tiene el mismo carácter que mi suegra.",
+        "Le di una ofrenda al dios de la lluvia y cayó granizo. Como lo pille por banda le arranco los cuernos.",
+        "Dos cosechas al año, sí: una para los impuestos del rey y otra para los malditos saltamontes.",
+        "Si buscas cebada, ponte a escarbar. Aquí nadie regala ni el sudor.",
+        "Cuando se seca la acequia, el campo huele a carroña y a familias rompiéndose la cara por un cubo de agua."
       ],
       "medieval": [
-        "La tierra buena está junto al río; lo demás es pedregal.",
-        "Sembramos el lino cuando florecen los frutales.",
-        "El molino lleva tres días parado. Falta agua o falta maña.",
-        "Una buena cosecha quiere paciencia y trabajo ordenado.",
-        "Las heladas han llegado tarde. Mal asunto para el grano."
+        "La tierra buena se la quedó el monasterio; a mí me dejaron este pedregal donde no crece ni la tiña.",
+        "El molino lleva tres días parado porque el molinero dice que el agua viene 'demasiado húmeda'. Menudo vago.",
+        "Un jabalí se comió mi huerto y encima me miró con cara de asco. Qué humillación.",
+        "Sembramos lino, recogemos piedras y pagamos diezmos. Un negocio redondo, oiga.",
+        "Quita de en medio, que me tapas el poco sol que no me ha cobrado todavía el conde.",
+        "El año que hubo hambruna, la tierra se tragó a mis dos hermanos pequeños y ni siquiera dejó rastro."
       ]
     }
   },
   "shepherd": {
     "phrases": [
-      "Mis cabras conocen el camino a los pastos mejor que cualquier mapa.",
-      "Esta mañana vi lobos en las colinas del este, cerca de las turberas. Atención.",
-      "La lana de este año será de buena calidad. El rebaño está fuerte.",
-      "El río ha estado más congelado que de costumbre. Preocupante para el próximo ciclo.",
-      "En la estepa, no hay muchos lugares donde esconderse de la ventisca: solo el trabajo organizado nos salva."
+      "Mis cabras tienen más sentido común que la mitad de los que mandan aquí. Y huelen parecido.",
+      "Esta mañana vi lobos merodeando. Me miraron, vieron mi cara de pocos amigos y se fueron a buscar algo más blando.",
+      "A veces hablo con las ovejas y ellas me miran como si el imbécil fuera yo. Y probablemente tengan razón.",
+      "La lana de este año rasca tanto que sirve de armadura y de castigo divino a la vez.",
+      "Una cabra me robó el almuerzo y se lo comió mirándome a los ojos. No hay respeto en el campo.",
+      "Si te acercas al rebaño sin avisar, mi perro te arranca un cacho y luego pregunta quién eres.",
+      "Cuando se hace de noche en el páramo, te das cuenta de lo poco que importa si eres un hombre o un cordero."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "Las cabras suben a las colinas cuando el aire cambia.",
-        "Vendo lana y leche. Y si me apuras, alguna cabra.",
-        "Al este hay hierba buena, pero el camino lo cortan los ladrones.",
-        "Mi perro avisa antes que el pastor más viejo del poblado."
+        "Las cabras suben al monte cuando huele a tormenta. Yo subo cuando huele a recaudador de impuestos.",
+        "Vendo lana, leche y queso. Si vienes a regatear, te vendo una patada en la espinilla gratis.",
+        "Por el este hay pastos buenos, pero también bandidos con muy poca gracia.",
+        "Mi perro avisó de un ladrón mordiéndole el culo. Eficacia pura sin necesidad de leyes escritas.",
+        "En los barrancos secos a veces encuentras huesos de viajeros que pensaron que el desierto tenía piedad."
       ],
       "medieval": [
-        "Las ovejas suben solas cuando huele a tormenta.",
-        "Vendo lana y queso. Tú dirás.",
-        "Al norte hay pasto, pero también lobos y peor gente.",
-        "Mi perro es mejor guardián que la mitad de la guardia."
+        "Las ovejas me siguen a mí, yo sigo al perro y el perro sigue a cualquier cosa que huela a tocino.",
+        "Vendo lana sin lavar. Si quieres perfume, te vas a la corte a oler pedos de duque.",
+        "Hay lobos en el norte, pero me dan más miedo los frailes pidiendo limosna.",
+        "Una vez una oveja baló en latín. La vendí rápido antes de que me excomulgaran.",
+        "Si un cordero nace deforme, lo ahogamos en silencio antes de que el pueblo empiece a hablar de demonios."
       ]
     }
   },
   "merchant": {
     "phrases": [
-      "¡Lino fino de Kiev, ámbar del Báltico, acero de los talleres de Magnitogorsk!",
-      "El precio del cobre ha bajado desde que el comité controla toda la comercialización.",
-      "Comercio justo, trato honesto. Así construimos la confianza colectiva.",
-      "He recorrido las rutas desde Moscú hasta los Polares, conociendo todos los puestos estatales.",
-      "Los comisarios de Leningrado pagan bien por herramientas de calidad y equipos industriales.",
-      "Un mercader sin contactos en el comité es como un barco sin timón.",
-      "¿Tienes algo para intercambiar? Las pieles de marta cibeles están de moda en los comités."
+      "¡Acércate, alma de cántaro! Tengo cosas que no necesitas a precios que no te puedes permitir.",
+      "Comercio justo, trato honesto... jajaja, qué buena broma. Saca la bolsa y deja de hacerme perder el tiempo.",
+      "Si no vas a comprar nada, apártate del puesto, que me espantas a los clientes con esa pinta de tieso.",
+      "Vendo calidad garantizada. Si se rompe al doblar la esquina, es culpa tuya por caminar demasiado rápido.",
+      "He cruzado desiertos, montañas y aduanas para acabar regateando contigo. Qué bajo he caído.",
+      "Un mercader sin escrúpulos llega lejos; uno con escrúpulos acaba pidiendo en la puerta del templo.",
+      "¿Trueque? ¿Por qué voy a querer tus trastos viejos? Tráeme algo que brille o lárgate.",
+      "Todo tiene precio en este mundo: el pan, el silencio de un testigo y la última mirada de un deudor."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "Traigo cobre de Nínagara y sal del salino. ¿Qué necesitas?",
-        "El precio del grano sube con cada barca que no llega.",
-        "Un buen trato es igual de rápido de cerrar en cualquier orilla.",
-        "Los escribas anotan las deudas mejor que la memoria.",
-        "Si el río crece como dicen, más vale tener grano guardado."
+        "¡Cobre puro de las minas del norte y sal del mar! Más limpio que la conciencia de un escriba.",
+        "El precio del grano sube cada vez que un barco se hunde. Hoy ha sido un día estupendo para los negocios.",
+        "Los escribas anotan tus deudas en barro; yo te las cobro a palos si te retrasas. Tú eliges.",
+        "Tengo amuletos contra el mal de ojo, contra las crecidas y contra los cuñados pesados. Llévate dos.",
+        "Si el rey cambia el peso oficial otra vez, me hago pirata de río y a tomar viento.",
+        "Cuando hay peste en la ciudad de al lado, el sudario se vende más caro que la seda."
       ],
       "medieval": [
-        "Traigo paño de la ciudad y sal del valle. ¿Qué te hace falta?",
-        "El precio sube con cada camino cortado.",
-        "Trato rápido, que la feria cierra al anochecer.",
-        "El prior compra mucho; con él no regateas, obedeces."
+        "¡Paño fino de Flandes y especias de Oriente! Bueno, el paño es de aquí al lado, pero el precio sí es de Flandes.",
+        "El prior compra mucho y paga poco, porque dice que el resto me lo abona en indulgencias. Menudo estafador.",
+        "Compra rápido, que si anochece nos atracan a los dos y nos quedamos en calzones.",
+        "Vendo reliquias auténticas: tres fémures distintos del mismo santo. ¡Oferta limitada!",
+        "Si el camino está cortado por cadáveres, rodeo por el bosque; el oro no huele a muerto si sabes limpiarlo."
       ]
     }
   },
   "guard": {
     "phrases": [
-      "Alto. ¿Tienes permisos del camarada delegado para acceder al núcleo del distrito?",
-      "Vigilo estas estructuras defensivas desde el alba hasta el anochecer, según la orden.",
-      "Los últimos meses han sido tranquilos. Demasiado, quizás. La vigilancia nunca cesa.",
-      "Los saboteadores no se han visto desde la última ronda de purgas.",
-      "El Partido exige disciplina inquebrantable. Nada se filtra por estos puestos de control.",
-      "Mantén tus herramientas y armas dentro de los moldes permitidos por la normativa."
+      "Alto ahí, cara de sospechoso. Dame una sola razón para no partirte la crisma ahora mismo.",
+      "Llevo doce horas de pie con esta armadura puesta y me pica la espalda donde no llego. No me tientes.",
+      "Si haces alguna tontería, primero te doy un porrazo y luego leo la normativa para ver qué has infringido.",
+      "Aquí no pasa ni el aire sin permiso. Y tú tienes pinta de traer contrabando hasta en los bolsillos.",
+      "Circular, circular... que esto no es un espectáculo de feria, pedazo de mameluco.",
+      "Mi trabajo es vigilar que nadie robe nada. Sobre todo porque ya se lo han llevado todo los de arriba.",
+      "A la gente le sorprende lo fácil que es romperle la mandíbula a alguien que solo venía a hacer preguntas."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "La muralla se defiende sola; el problema es la puerta.",
-        "Registramos a todo el que entra. Es orden de la capital.",
-        "Se han visto desconocidos por el sur. Camina con luz.",
-        "No corras en el vano de la puerta, que el arco es bajo.",
-        "Los turnos son largos, pero un vigilante dormido no sirve."
+        "La muralla es de adobe, pero mi lanza es de bronce. Prueba a ver cuál de las dos te duele más.",
+        "Registramos a todo el que entra por orden del palacio. Saca las manos de ahí, sinvergüenza.",
+        "Se han visto espías por el sur. Si te pillo haciendo señales raras, te tiro al canal con piedras en la túnica.",
+        "No corras por el arco de la puerta, idiota, que el último que lo hizo dejó los sesos en el dintel.",
+        "Otro turno más mirando el horizonte vacío. Como aparezca alguien, le doy un palo solo por aburrimiento.",
+        "Los que intentan escapar de noche suelen acabar flotando entre los cañaverales antes de llegar a la otra orilla."
       ],
       "medieval": [
-        "La muralla se defiende sola; el problema es la puerta.",
-        "Registramos a todo el que entra por orden del señor.",
-        "Hay desconocidos en el camino del sur. Ve con luz.",
-        "No corras por el portón, que el arco es bajo."
+        "Por orden del señor, queda prohibido mirar mal a la guardia, escupir en el foso y respirar demasiado fuerte.",
+        "Si buscas problemas, has venido al sitio indicado. Tengo el día tonto y la alabarda afilada.",
+        "No corras por el portón, que resbala y luego me toca a mí limpiar el estropicio.",
+        "Me pagan dos cobres al día por arriesgar el pellejo. Tú verás cuánto esfuerzo le voy a poner si te atacan.",
+        "Las mazmorras de abajo no tienen ventanas ni ratas; las ratas se cansaron de esperar a que saliera vivo el último."
       ]
     }
   },
   "elder": {
     "phrases": [
-      "Llevo cincuenta y seis turnos de cosechas observando los ciclos del agua y el hielo.",
-      "Los jóvenes ya no escuchan a los ríos. Nosotros sí aprendimos a hacerlo.",
-      "Cuando era niño, el Ob era menos impredecible. O quizás el mundo ha cambiado.",
-      "Los presagios en las nubes no mienten, aunque los comités frecuentemente sí.",
-      "Recuerda: el agua que calienta la casa también puede congelarte si la abandonas."
+      "En mis tiempos los jóvenes tenían respeto, fuerza y menos cara de haber dormido en un establo.",
+      "He vivido tanto que ya me dan igual los dioses, los reyes y el dolor de rodillas.",
+      "Escucha bien lo que te digo, chaval... espera, ¿qué te estaba diciendo? Maldita sea.",
+      "Los presagios en las nubes dicen que va a llover. Mis juanetes dicen que te vayas a freír espárragos.",
+      "Todo lo que ves aquí antes era campo. Y cuando os carguéis el mundo, volverá a serlo.",
+      "No me hables tan alto, que no estoy sordo, es que no me da la gana escucharte.",
+      "La vejez no te hace más sabio; solo te da tiempo de sobra para recordar todas las cosas horribles que hiciste de joven."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "He visto crecer el río cuarenta veces. Esta vez va distinto.",
-        "Los presagios se leen en el cauce, no en los huesos.",
-        "Cuando era joven, esta orilla era solo juncos.",
-        "Respeta al templo y el templo te respetará a ti.",
-        "Escucha a los viejos: sabemos cosas que no están escritas."
+        "He visto crecer el río cuarenta veces. Y cuarenta veces he visto a los mismos idiotas construir en la orilla.",
+        "Los augures leen el futuro en hígados de oveja. Yo lo leo en la cara de tonto que traes hoy.",
+        "Cuando yo era joven, esta ciudad eran cuatro chozas y una cabra tuerta. Qué tiempos más tranquilos.",
+        "Respeta a los ancianos, o te tiro el bastón a las espinillas antes de que pestañees.",
+        "Todo se repite: el barro, el agua, los impuestos y los listillos como tú.",
+        "Yo estuve allí cuando quemaron el barrio viejo con la gente dentro porque nadie sabía cómo parar el fuego."
       ],
       "medieval": [
-        "He visto crecer el río cuarenta veces. Esta promete.",
-        "Las señales se leen en el cielo y en el cauce, no en los huesos.",
-        "Cuando era joven, esto era solo juncos.",
-        "Respeta al priorato y el priorato te respetará.",
-        "El que no escucha a los viejos acaba pagándolo."
+        "He sobrevivido a tres pestes, dos guerras y cuatro esposas. ¿De verdad crees que me das miedo tú?",
+        "Los jóvenes de hoy no aguantáis ni un invierno sin lloriquear por el frío. Blandengues.",
+        "El priorato dice que el fin del mundo está cerca. Llevan diciendo eso desde que yo tenía dientes.",
+        "Si no escuchas a los viejos, acabarás como el tonto del pueblo: hablando solo y comiendo bellotas.",
+        "A los que se mueren solos en invierno los perros los encuentran antes que el enterrador."
       ]
     }
   },
   "scribe": {
     "phrases": [
-      "Los informes estatales preservan el saber para las futuras generaciones de camaradas.",
-      "Llevo el registro de cada carga de grano, acero y suministro que entra en el distrito.",
-      "Las tablillas de papel mantienen la verdad mejor que la memoria de los hombres.",
-      "El delegado necesita cuentas exactas. Un error en los libros puede costar el cargo.",
-      "He copiado los mandatos del Kremlin doscientas veces. Cada vez comprendo mejor la lógica revolucionaria.",
-      "Los impuestos se pagan en cereales, trabajo o acero. No hay otra manera permitida."
+      "No me hables mientras cuento, que llevo tres horas con esta columna y como me equivoque te uso de pisapapeles.",
+      "Lo que no está escrito no existe. Así que técnicamente, tú ahora mismo eres un rumor sin confirmar.",
+      "La gente habla mucha basura, pero cuando toca firmar con su nombre se les afloja el vientre.",
+      "Tengo calambres en los dedos, tinta en las orejas y cero paciencia para analfabetos.",
+      "Si quieres presentar una queja, rellena el formulario, dóblalo en cuatro y métetelo donde te quepa.",
+      "La historia la escriben los vencedores. Y los escribas la maquillamos para que no parezcan tan idiotas.",
+      "Con una buena pluma y una firma falsa puedes mandar a la horca a alguien que ni siquiera sabe deletrear su nombre."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "Cada tablilla guarda un año de esta ciudad. Ya van trescientos.",
-        "Un contrato mal escrito cuesta más que el doble de lo pactado.",
-        "El saber se escribe para el que vendrá después de la crecida.",
-        "Sé contar, escribir y callar. Con eso se vive bien.",
-        "Pregunta por Imitti si buscas historia y no rumores."
+        "Tres mil años de civilización para acabar anotando cuántos sacos de cebada se ha comido el burro del gobernador.",
+        "Un contrato mal grabado en barro cuesta más caro que un divorcio. Trae el punzón y no te muevas.",
+        "Sé leer, escribir y contar hasta diez mil. En este barrio eso me convierte prácticamente en un brujo.",
+        "Se me ha secado la arcilla antes de terminar el decreto. Ahora tendré que inventarme el final.",
+        "Pregunta por Imitti si buscas datos reales; a mí déjame en paz con mis listas de ladrillos.",
+        "La mitad de las condenas a muerte de este distrito empezaron siendo un error de cálculo en una tablilla de impuestos."
       ],
       "medieval": [
-        "Cada pergamino guarda un año de este reino.",
-        "Un contrato mal escrito cuesta el doble de lo pactado.",
-        "Escribo para el que vendrá después de la tormenta.",
-        "Pregunta en el archivo si buscas historia y no rumores."
+        "Copiando pergaminos a la luz de una vela mientras los caballeros se parten la cara fuera. Un chollo.",
+        "Si supieras leer lo que pone aquí sobre tus impuestos, te tirabas al río ahora mismo.",
+        "La pluma es más poderosa que la espada, sí, sobre todo cuando te la clavan en un ojo por pesado.",
+        "El archivo está lleno de secretos de estado y de recetas de cocina del abad anterior.",
+        "He borrado a tres personas del censo este año; en los papeles nunca existieron y sus casas ya tienen dueño."
       ]
     }
   },
   "priestess": {
     "phrases": [
-      "La Naturaleza y la Razón guían nuestros destinos, pero somos nosotros quienes construimos.",
-      "El centro cultural recibe recursos para sostener los rituales de cohesión comunitaria.",
-      "Los ciclos de las constelaciones anuncian cambios. La alineación de este invierno es inusual.",
-      "El pabellón de actos conecta la teoría con la práctica. Es el eje del colectivo.",
-      "Las aguas glaciales del río reflejan la voluntad del pueblo trabajador.",
-      "Sin estructuración, sin orden. Sin orden, sin industria. Sin industria no hay Soviet."
+      "Los astros se alinean hoy para decirme que tienes el aura más sucia que un estropajo de taberna.",
+      "Traes una energía horrible. Haz una donación generosa o vete a gafar a otro barrio.",
+      "El cosmos es infinito, sabio y misterioso... pero tú tienes una cara de simple que tira para atrás.",
+      "Los rituales mantienen el orden del universo. Sin orden, esto sería una jaula de grillos aún peor.",
+      "He consultado los cielos sobre tu destino y me han respondido con un bostezo.",
+      "Arrodíllate con respeto o sal por donde has entrado antes de que pida un rayo a medida.",
+      "Los dioses no piden amor ni pureza; piden sangre, obediencia y que no les lleves la contraria."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "El templo está abierto al que entra con respeto.",
-        "Las ofrendas al dios se entregan en el altar, no en la calle.",
-        "Los astros no mienten; los hombres sí.",
-        "Enlil escucha a quien habla bajo y cumple lo prometido.",
-        "Esta noche hay luna nueva: es momento de plegaria."
+        "El templo está abierto a los devotos, a los arrepentidos y a los que traigan corderos bien gordos.",
+        "Las ofrendas se dejan en el altar, no en el suelo, animal. ¿Te han criado en una cueva?",
+        "Enlil lo ve todo desde arriba. Y creéme, ahora mismo se está tapando la cara de vergüenza al mirarte.",
+        "Esta noche hay luna nueva: momento de plegaria, ayuno y de que me dejéis tranquila un rato.",
+        "Si no pagas el tributo al santuario, rezaré para que te salgan sabañones en la lengua.",
+        "Detrás del santuario hay un pozo profundo donde van a parar las ofrendas que dejan de respirar antes de llegar al altar."
       ],
       "medieval": [
-        "La iglesia está abierta al que entra con respeto.",
-        "Las ofrendas se entregan en el altar, no en la plaza.",
-        "El cielo no miente; los hombres sí.",
-        "Esta noche toca plegaria por los que viajan."
+        "La iglesia acoge a todos los pecadores, pero contigo vamos a tener que hacer horas extras.",
+        "Deja tu limosna en el cepillo. El cielo es gratis, pero el mantenimiento del tejado no.",
+        "Veo mucho pecado en tus ojos. Y mucha mugre detrás de tus orejas, por cierto.",
+        "Reza tres veces antes de dormir, no vaya a ser que el diablo te confunda con uno de los suyos.",
+        "Hemos bendecido la hoguera tres veces hoy; el humo huele a herejía y a carne fresca."
       ]
     }
   },
   "storyteller": {
     "phrases": [
-      "¿Conoces la historia de Iván el Valiente, que resistió el bloqueo de mil días? Su fe en la causa lo salvó.",
-      "La Revolución buscó justicia y encontró... algo distinto, pero igualmente transformador.",
-      "Los mitos de la clase campesina son memorias del sufrimiento. Escúchalos bien.",
-      "Dicen que antes de la colectivización, los hombres vivían como animales egoístas y salvajes.",
-      "La historia del camarada y el kulak... ¿quién era realmente el enemigo, en verdad?"
+      "Acércate, que te cuento una historia... aunque con esa cara de panoli dudo que pilles la moraleja.",
+      "Dicen que los héroes de antaño mataban monstruos con las manos desnudas. Hoy en día os da ansiedad hablar con el panadero.",
+      "Te contaría la leyenda del tesoro oculto, pero sé que te perderías yendo a la esquina.",
+      "Todas las grandes epopeyas empiezan con un idiota que no se supo quedar quieto en su casa. Igual que tú.",
+      "Un buen cuento alimenta el alma, pero como no me sueltes una moneda me voy a comer el alma y el sombrero.",
+      "La realidad es una mierda aburrida; por eso me pagan por inventarme cosas más bonitas.",
+      "Las historias bonitas son para los niños; las historias reales acaban con alguien pudriéndose en un sótano."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "Te contaré una historia: la del rey que quiso atar el río.",
-        "En el diluvio anterior solo se salvó quien construyó su barca a tiempo.",
-        "Las historias viajan en las barcas, de orilla a orilla.",
-        "Un cuento bien contado alimenta tanto como el pan."
+        "Te contaré la historia del rey que quiso atar el río con cuerdas. Spoiler: se ahogó por gilipollas.",
+        "En el gran diluvio solo se salvó el que construyó una barca a tiempo. Los demás se dedicaron a criticar el diseño.",
+        "Las historias viajan de puerto en puerto, cada vez más exageradas. La próxima vez diré que medías tres metros.",
+        "Dicen que en el inframundo se come polvo y se bebe barro. Vamos, como un martes cualquiera aquí.",
+        "Cuentan que el primer hombre que intentó robar en el templo acabó emparedado vivo entre dos ladrillos."
       ],
       "medieval": [
-        "Te contaré la historia del rey que quiso atar el río.",
-        "En la gran riada solo se salvó quien construyó su barca a tiempo.",
-        "Las historias viajan con los mercaderes, de feria en feria."
+        "Érase una vez un caballero valiente, honrado y generoso... bueno, vale, ya sé que suena demasiado falso.",
+        "En la gran riada solo sobrevivieron los listos y los que sabían flotar boca arriba.",
+        "Canto gestas de reyes gloriosos a cambio de vino. Si el vino es malo, canto que el rey era un cabrón.",
+        "La balada que más gusta en las tabernas es la del traidor al que le sacaron la lengua por la nuca."
       ]
     }
   },
   "survivor": {
     "phrases": [
-      "Los contrarrevolucionarios llegaron antes del alba. No nos rendimos.",
-      "Escapé al bosque y me oculté entre los abedules toda la noche buscando refugio.",
-      "Todo lo que teníamos... se fue en una hora de fuego.",
-      "¿Volverán? No lo sé. Pero no pienso abandonar la causa colectiva.",
-      "El Camarada Korolyov sigue en el pueblo organizando resistencia. Es un líder verdadero."
+      "Lo perdí todo en un incendio, dormí entre ratas y comí corteza de árbol. ¿Y tú vienes a quejarte de que te duelen los pies?",
+      "No me fío ni de mi propia sombra; ayer intentó venderme por tres monedas.",
+      "Sigo vivo por puro rencor. Me niego a morirme antes que los desgraciados que me arruinaron.",
+      "Si ves humo en el horizonte, corre en dirección contraria. Es mi único consejo gratis.",
+      "Aquí nadie te regala nada, salvo problemas, pulgas y malas noticias.",
+      "He visto cosas que te harían llorar como un crío. Aunque tampoco hace falta mucho para eso.",
+      "Cuando llevas días sin comer, dejas de ver personas y empiezas a calcular cuánta carne tiene cada uno."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "Perdí mi casa en una inundación. No pienso perder otra.",
-        "Ando por los caminos: donde hay trabajo, hay techo.",
-        "Aquí nadie te da nada gratis, pero tampoco te lo quitan a la fuerza.",
-        "Con el agua hasta las rodillas se aprende a nadar deprisa."
+        "El río se llevó mi casa, mis cabras y hasta el gato. Al gato creo que le vi nadando hacia el norte, el muy traidor.",
+        "Con el barro hasta el cuello aprendes rápido quién es tu amigo y quién te pisa la cabeza para respirar.",
+        "Voy de ciudad en ciudad buscando techo. En cuanto veo que empiezan a construir cerca del agua, me largo.",
+        "No tengo nada que perder, así que tú verás si me buscas las cosquillas.",
+        "Durante la riada vi a un padre soltar la mano de su hijo para poder agarrarse mejor a una viga."
       ],
       "medieval": [
-        "Perdí mi casa en una riada. No pienso perder otra.",
-        "Ando los caminos: donde hay trabajo, hay techo.",
-        "Aquí nadie da nada gratis, pero tampoco lo quitan a la fuerza."
+        "Los mercenarios quemaron mi aldea porque se aburrían. Ahora vivo en una zanja y soy mucho más feliz. Es mentira.",
+        "He sobrevivido a una carga de caballería haciéndome el muerto debajo de un burro. Cero orgullo, cien por cien eficacia.",
+        "Donde hay trabajo, hay pan; donde hay señores feudales, hay palos.",
+        "No me preguntes de dónde saqué la salazón del invierno pasado si no quieres vomitar."
       ]
     }
   },
   "oficial_estraperlo": {
     "phrases": [
-      "Habla bajo, camarada. Lo que traigo no está en ningún registro oficial.",
-      "Tengo mercancía de calidad. Discreción garantizada o pagamos los dos.",
-      "Una Makarov PM. Fabricada en Izhevsk. Limpia. Ocho balas. No hagas preguntas.",
-      "Si alguien te pregunta, no me conoces. Yo tampoco te conozco a ti.",
-      "El Estado tiene sus reglas. Yo tengo las mías. Las mías funcionan mejor en este barrio.",
-      "Esto no es traición, camarada. Es supervivencia con criterio.",
-      "Recuerda: en el mercado negro no hay recibos, pero sí consecuencias.",
-      "El Coronel Markova sospecha de todos. Muévete de noche si usas lo que te di."
+      "Psst... baja la voz, bocazas, que nos van a oír hasta en la otra punta del mapa.",
+      "Tengo mercancía de primera que se cayó misteriosamente de un carro oficial. Sin preguntas y sin recibos.",
+      "Si nos pillan juntos, tú eres un loco que me pedía limosna y yo te estaba dando un sermón moral.",
+      "La ley está hecha para los pringados. Los listos negociamos en los callejones que huelen a orín.",
+      "No vendo barato, vendo posible. Si quieres precios oficiales, vete a hacer cola hasta el año que viene.",
+      "Mírame a los ojos: si me delatas, aparecerás flotando boca abajo antes de que te dé tiempo a cobrar la recompensa.",
+      "¿Garantía? La garantía es que si no funciona, vienes aquí y nos partimos la cara como caballeros.",
+      "Si algún día me fallas, no te mataré rápido; primero me aseguraré de que no quede nadie que recuerde tu nombre."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "Psst… tengo grano que no está en el registro. ¿Te interesa?",
-        "El templo dice una cosa y el granero cuenta otra.",
-        "Precios de amigo para quien no pregunta de dónde viene.",
-        "Si viene la crecida, mi almacén valdrá el doble. Cosas del mercado."
+        "Psst... tengo cebada que no ha pasado por los almacenes del templo. Más fresca y sin bendiciones raras.",
+        "Los sacerdotes predican austeridad mientras se ponen morados en la trastienda. Yo solo democratizo el mercado.",
+        "Tengo herramientas de bronce sin el sello del rey. Cortan igual y no preguntan a quién has apuñalado.",
+        "Si viene otra crecida, mis sacos valdrán su peso en lapislázuli. Compra ahora, insensato.",
+        "Tengo un veneno sin olor que en el agua del río parece simple limo. Por si tienes algún vecino molesto."
       ],
       "medieval": [
-        "Psst… tengo grano que no está en el registro del señor.",
-        "El priorato predica una cosa y el granero cuenta otra.",
-        "Precios de amigo para quien no pregunta de dónde viene."
+        "Psst... tengo carne de caza de los bosques del rey. Si preguntas de qué animal es, te cobro el doble.",
+        "El abad dice que el oro corrompe el alma. Por eso me lo quedo yo, para salvaros a todos.",
+        "Pólvora, veneno para ratas o indulgencias falsificadas. Tú dirás qué clase de pecado te apetece hoy.",
+        "Si necesitas que desaparezca alguien sin dejar rastro, conozco a unos tipos que trabajan por el precio de un caballo."
       ]
     }
   },
   "fisher": {
     "phrases": [
-      "El rio da de comer si sabes esperar.",
-      "Hoy pican poco; el agua baja turbia.",
-      "La crecida se llevo las redes.",
-      "Con esta cana saco un barbel de tres palmos.",
-      "Las barcas del embarcadero salen al alba.",
-      "No te acerques al borde: la orilla esta blandida."
+      "Si sigues haciendo tanto ruido, vas a espantar hasta a las botas viejas del fondo, pedazo de elefante.",
+      "Llevo cinco horas mirando este corcho y lo único que ha picado ha sido un mosquito en mi oreja.",
+      "El río da de comer si tienes paciencia. Si no tienes paciencia, te da un resfriado y mala hostia.",
+      "Ayer saqué un pez tan feo que le pedí perdón y lo volví a tirar por si acaso estaba maldito.",
+      "No te acerques tanto al borde, que la orilla está blanda y no pienso mojarme para sacarte.",
+      "Huelo a pescado muerto desde hace diez años. Al menos así nadie me pide dinero por la calle.",
+      "El agua no guarda secretos, pero sí guarda todo lo que la gente intenta esconder lejos de los ojos."
     ],
     "phrasesPorEpoca": {
       "mesopotamia": [
-        "El río está revuelto. Poco pescado y malo.",
-        "Con esta red saco para mi casa y algo para vender.",
-        "Cuando el agua baja turbia, algo se mueve río arriba.",
-        "Las barcas de caña duran la temporada; las viejas se pudren."
+        "Con esta red saco para comer yo, para comer mi familia y para que el inspector me robe la mitad.",
+        "Las barcas de caña duran un suspiro; como te tires un pedo muy fuerte, te hundes en medio del cauce.",
+        "Ayer pesqué una tablilla de barro con una multa de hace cien años. La tiré más hondo.",
+        "Cuando el agua baja tan turbia, mejor no preguntar qué están tirando río arriba.",
+        "A veces la red saca peces y otras veces saca cosas que nadie quería volver a ver en este mundo."
       ],
       "medieval": [
-        "El río viene revuelto. Poco pescado y malo.",
-        "Cuando el agua baja turbia, algo se mueve río arriba.",
-        "Con esta red saco para casa y algo para vender."
+        "Pescar en el río del señor sin permiso cuesta una mano. Por suerte, los guardias son igual de ciegos que los peces.",
+        "Saqué una carpa con tres ojos ayer. Se la vendí al posadero para el estofado del domingo.",
+        "Si me pides que te cruce en barca, ve soltando las monedas antes de subir.",
+        "Río abajo hay un remolino donde los cuerpos no suben hasta pasados tres días."
       ]
     }
   }

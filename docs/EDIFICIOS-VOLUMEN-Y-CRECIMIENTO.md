@@ -148,11 +148,11 @@ los bordes». **Eliminado**: bastan las guardas que quedan (el jugador tiene que
 haberse movido y tiene que haber pasado el margen de gracia de 3 s desde que se
 generó el mundo).
 
-### b) El enfriamiento era de 20 s
+### b) Evitar una cadena de ampliaciones
 
-Una banda son 24 celdas y a ~4,3 celdas/s se cruzan en ~6 s: con 20 s el jugador
-veía crecer el mundo una vez y luego caminaba 80 celdas sin que pasara nada.
-Bajado a **8 s** (`WORLD_GROW_COOLDOWN_MS`).
+Las bandas son de 2 celdas y la ampliación se limita a una cada **20 s**
+(`WORLD_GROW_COOLDOWN_MS`). Con un margen de 10 celdas, el sistema prepara el
+terreno antes del límite sin reconstruir y desplazar continuamente todo el mundo.
 
 ### c) No avisaba
 

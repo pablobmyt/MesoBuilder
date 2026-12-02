@@ -787,8 +787,26 @@ edificios siguen dibujándose con su planta (captura de pantalla).
   siguiente objetivo. Cada entidad hace su `ctx.save()`/`restore()` y una sombra con
   `ellipse()`; agrupar sombras o cachearlas por tamaño ahorraría un par de ms.
 * El recorte de vistas sigue en ~2,4 s porque guarda cada píxel como
-  `[x, y, '#rrggbb']`. Pasar a un formato plano (o registrar el recorte como lienzo)
-  lo bajaría a decenas de ms, pero toca a todos los consumidores de la librería.
+  `[x, y, '#rrggbb']`. Pasar a un formato plano (o registrar el recorte como
+  lienzo) lo bajaría a decenas de ms, pero toca a todos los consumidores de la
+  librería.
+
+### 15.6 Zoom y paneo sin repintados síncronos largos
+
+* La caché parcial ya no intenta terminar una región visible completa dentro de
+  `render()`: el remate por fotograma queda limitado a 96-192 celdas y 3,5 ms.
+  La construcción asíncrona continúa el resto.
+* La cuantización de bitmaps se hace más gruesa durante zoom/paneo (4/8 px) y
+  vuelve al detalle normal al detenerse. Los bitmaps se escalan al tamaño exacto,
+  así que se conservan el movimiento suave y el menor número de entradas.
+* El muestreo del bosque se reduce a 1/4 o 1/9 de celdas al alejar,
+  compensando el umbral para mantener la densidad aparente.
+* La inercia y el seguimiento de cámara usan `realDt`, para que el movimiento sea
+  igual a 30, 60 o 120 fps. Durante pan/zoom no se amplía además el margen de
+  culling.
+* El zoom por arrastre sincroniza su objetivo con la rueda; antes ambos caminos
+  podían luchar por el mismo valor y producir micro-saltos. La inercia sólo se
+  aplica al soltar el paneo.
 
 ---
 
@@ -872,4 +890,3 @@ document.getElementById('gameCanvas').width /
 Si ese cociente es **1** en una pantalla escalada, algo ha dejado el búfer en 1× (o la
 nitidez está apagada). La comprobación visual rápida: el aviso «Entrar [E]» debe
 tener el contorno negro limpio, sin halo gris, y los huecos de las letras abiertos.
-

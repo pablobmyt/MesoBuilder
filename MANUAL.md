@@ -249,7 +249,10 @@ El redil aparece cerrado por defecto y contiene su rebaño. Cerca del edificio,
 `E` alterna entre «Abrir redil» y «Cerrar redil»; al abrir, los animales salen y
 al cerrarlo quedan fuera los que ya han atravesado la puerta. Ambas vistas usan
 el sprite isométrico de la hoja, también en modo ortogonal. El corral ocupa 7×5
-celdas y aloja tres vacas y tres cerdos con sus hojas de animación.
+celdas y aloja tres vacas y tres cerdos con sus hojas de animación. Las vacas y
+los cerdos mantienen una rutina propia: caminan, comen, olisquean, se revuelcan,
+duermen y se levantan; la animación cambia además entre perfil, frente y espalda
+según la dirección en la que se desplazan.
 
 El resumen de la colonia queda oculto por defecto. La pestaña con flecha del
 borde izquierdo lo despliega al pasar el ratón o al enfocarla con teclado, y se
