@@ -1757,19 +1757,25 @@ function growTerrainCaches(dc, dr) {
 // mapa de rios) y un muestreo de biomas. Sirve para detectar que la cache de
 // terreno se ha quedado vieja sin tener que comparar celdas una a una.
 let mapCacheFingerprint = '';
+let _cacheFpPendiente = '';
 function terrainCacheFingerprint() {
   try {
-    let agua = 0, hash = 0;
+    let agua = 0, hash = 2166136261;
     const step = 3;
     for (let r = 0; r < ROWS; r += step) {
       for (let c = 0; c < COLS; c += step) {
         const b = (tileBiome[r] && tileBiome[r][c]) || '';
         const esAgua = (b === 'water' || b === 'deep_water' || (window._RIVER_FULL_MAP && window._RIVER_FULL_MAP[r] && window._RIVER_FULL_MAP[r][c] === 1));
         if (esAgua) agua++;
-        hash = (hash * 31 + (b.length * 7) + (esAgua ? 101 : 0)) | 0;
+        // La longitud sola hacía colisionar biomas distintos (sand/road) y, si
+        // el mapa de río parpadeaba, la huella cambiaba cada comprobación y la
+        // caché se reconstruía cada 2 s: en ese hueco se veía el mosaico.
+        hash = Math.imul(hash ^ b.length, 16777619);
+        for (let i = 0; i < b.length; i++) hash = Math.imul(hash ^ b.charCodeAt(i), 16777619);
+        if (esAgua) hash = Math.imul(hash ^ 101, 16777619);
       }
     }
-    return agua + '|' + hash + '|' + COLS + 'x' + ROWS;
+    return agua + '|' + (hash >>> 0) + '|' + COLS + 'x' + ROWS;
   } catch (e) { return ''; }
 }
 
@@ -1894,36 +1900,32 @@ async function rebuildMapCachesAsync() {
   window._cachePendiente = quiereIso ? 'ortho' : 'iso';
   terrainPaintedStart(quiereIso ? 'iso' : 'ortho');
   try {
-    let g, opts;
+    let g, opts, lienzoNuevo;
     if (!quiereIso) {
       // ── Pasada ortogonal ──
+      // Lienzo NUEVO: el que está en pantalla no se borra. Borrarlo dejaba el
+      // suelo en el pintor celda a celda (el mosaico de cuadros) hasta que esta
+      // pasada terminaba, y eso es lo que aparecía cada pocos segundos.
       const oW = COLS * tileSize, oH = ROWS * tileSize;
-      if (!mapCacheOrtho || mapCacheOrtho.width !== oW || mapCacheOrtho.height !== oH) {
-        mapCacheOrtho = document.createElement('canvas');
-        mapCacheOrtho.width = Math.max(1, oW); mapCacheOrtho.height = Math.max(1, oH);
-      }
-      g = mapCacheOrtho.getContext('2d');
-      g.clearRect(0, 0, oW, oH);
+      lienzoNuevo = document.createElement('canvas');
+      lienzoNuevo.width = Math.max(1, oW); lienzoNuevo.height = Math.max(1, oH);
+      g = lienzoNuevo.getContext('2d');
       opts = { iso: false };
-      delete mapCacheOrtho._isoOffset;
-      mapCacheOrtho._cacheZoom = 1;
-      mapCacheOrtho._vista = 'ortho';
+      lienzoNuevo._cacheZoom = 1;
+      lienzoNuevo._vista = 'ortho';
     } else {
       // ── Pasada isométrica ──
       const geoIso = isoTerrainCacheGeometry(COLS, ROWS);
       const minX1 = geoIso.minX;
       const minY1 = geoIso.minY;
       const iW = geoIso.w, iH = geoIso.h;
-      if (!mapCacheIso || mapCacheIso.width !== iW || mapCacheIso.height !== iH) {
-        mapCacheIso = document.createElement('canvas');
-        mapCacheIso.width = Math.max(1, iW); mapCacheIso.height = Math.max(1, iH);
-      }
-      g = mapCacheIso.getContext('2d');
-      g.clearRect(0, 0, iW, iH);
+      lienzoNuevo = document.createElement('canvas');
+      lienzoNuevo.width = Math.max(1, iW); lienzoNuevo.height = Math.max(1, iH);
+      g = lienzoNuevo.getContext('2d');
       opts = { iso: true, minX: minX1, minY: minY1 };
-      mapCacheIso._isoOffset = { minX: minX1, minY: minY1 };
-      mapCacheIso._cacheZoom = 1;
-      mapCacheIso._vista = 'iso';
+      lienzoNuevo._isoOffset = { minX: minX1, minY: minY1 };
+      lienzoNuevo._cacheZoom = 1;
+      lienzoNuevo._vista = 'iso';
     }
 
     // 1) PRIMERO lo que se ve, también por turnos de ~12 ms: en cuanto termina
@@ -1948,6 +1950,12 @@ async function rebuildMapCachesAsync() {
       window._terrainVisPaintMs = Math.round(performance.now() - t0);
     } catch (e) { console.warn('caché: pasada visible', e); }
     if (!vis) vis = { c0: 0, r0: 0, c1: COLS - 1, r1: ROWS - 1 };
+    // A partir de aquí el lienzo nuevo ya tiene la zona visible. Se cambia por
+    // el viejo de un golpe: el fotograma siguiente vuelca suelo con textura, no
+    // el mosaico. Lo que aún no está pintado queda fuera del recorte visible y
+    // se remata si la cámara se mueve (`_terrainRematarZonaVisible`).
+    if (quiereIso) mapCacheIso = lienzoNuevo;
+    else mapCacheOrtho = lienzoNuevo;
     window._terrainCachePartial = true;
     window._terrainPaintedMask = _terrainPaintedMask;
 
@@ -17672,16 +17680,17 @@ function vigilanteTerreno() {
       if (!window._terrainColorCheckDone && (ahora - (window._worldReadyAt || ahora)) > 7000) {
         window._terrainColorCheckDone = true;
         try {
-          if (lienzoParecePlano()) {
+          if (lienzoParecePlano() && !(window._terrainBlitRect && (window._terrainCachedFrames || 0) > 30)) {
             window._terrainPlanoVeces = (window._terrainPlanoVeces || 0) + 1;
             console.warn('[terreno] el lienzo sale de un solo color (aviso ' + window._terrainPlanoVeces + '/2)');
             if (window._terrainPlanoVeces >= 2) {
-              // CONFIRMADO en dos comprobaciones seguidas (separadas por una
-              // reconstrucción): el volcado de la caché no funciona en este equipo
-              // (GPU/Electron). Se pasa a pintar el terreno celda a celda, que
-              // siempre se ve, aunque cueste mucho más por fotograma.
-              console.warn('[terreno] se desactiva el volcado de caché y se pinta por celdas');
-              window._noTerrainCacheBlit = true;
+              // Un bioma uniforme (estepa, arena) también sale de pocos tonos.
+              // Desactivar el volcado para siempre hacía aparecer el detalle de
+              // bioma celda a celda y bajaba el juego de ~90 a ~30 FPS.
+              console.warn('[terreno] el centro sigue plano; se reconstruye la caché sin desactivar el volcado');
+              window._terrainPlanoVeces = 0;
+              mapCacheDirty = true;
+              try { rebuildMapCachesAsync(); } catch (e) {}
             } else {
               window._terrainColorCheckDone = false;   // volver a probar tras reconstruir
               mapCacheDirty = true;
@@ -18439,8 +18448,15 @@ function render() {
         _cacheWatchAt = now;
         try {
           const fp = terrainCacheFingerprint();
-          if (fp && fp !== mapCacheFingerprint && !_rebuildMapAsyncRunning &&
-              !_pendingCacheGrow && Date.now() >= _terrainGrowthUntil) {
+          if (!fp || fp === mapCacheFingerprint || _rebuildMapAsyncRunning ||
+              _pendingCacheGrow || Date.now() < _terrainGrowthUntil) {
+            _cacheFpPendiente = '';
+          } else if (fp !== _cacheFpPendiente) {
+            // Una sola lectura distinta no reconstruye: el mapa de río y el
+            // muestreo a veces parpadean un tick y eso vaciaba el suelo.
+            _cacheFpPendiente = fp;
+          } else {
+            _cacheFpPendiente = '';
             mapCacheDirty = true;
             rebuildMapCacheDebounced(60);
           }
@@ -19232,18 +19248,18 @@ function render() {
   // drawImage escalado y encima sólo se anima el agua visible. Antes se dibujaba
   // TODO el mapa celda a celda en cada fotograma (decenas de miles de fillRect).
   const _mc = viewMode === 'iso' ? mapCacheIso : mapCacheOrtho;
-  const _overviewTerrain = drawTerrainOverview(ctx, W, H);
-  // La caché sólo sirve si está al día Y tiene EXACTAMENTE el tamaño del mundo:
-  // al crecer, el lienzo se amplía un fotograma después, así que durante ese
-  // instante se pinta el terreno por celdas (sólo la zona visible) en vez de
-  // volcar una caché descuadrada.
+  // La caché sólo sirve si tiene EXACTAMENTE el tamaño del mundo: al crecer, el
+  // lienzo se amplía un fotograma después. Estar «sucia» NO impide volcarla.
+  // Antes, cada reconstrucción (cada ~2 s si la huella parpadeaba) apagaba el
+  // volcado y el suelo pasaba al pintor celda a celda: cuadros planos de color
+  // de bioma, con los edificios y los personajes todavía nítidos encima.
   const _mcAlDia = !!_mc && _mc.width > 1 && _mc.height > 1 && (
     (viewMode === 'iso')
       ? (!!_mc._isoOffset && _mc.width === isoTerrainCacheGeometry(COLS, ROWS).w && _mc.height === isoTerrainCacheGeometry(COLS, ROWS).h)
       : (_mc.width === COLS * TILE && _mc.height === ROWS * TILE)
   );
-  const _terrainCached = !_overviewTerrain &&
-    (!mapCacheDirty || _terrainParcialUsable()) && _mcAlDia && !window._noTerrainCacheBlit;
+  const _overviewTerrain = !_mcAlDia && drawTerrainOverview(ctx, W, H);
+  const _terrainCached = !_overviewTerrain && _mcAlDia && !window._noTerrainCacheBlit;
   // DENTRO DE UNA CASA no se vuelca el terreno del mundo. La habitación ya se ha
   // pintado en la sección TILES y este volcado (que no respeta minC/maxC, dibuja
   // la caché entera) la tapaba por completo: sólo se veía una esquina de la sala
@@ -19409,8 +19425,12 @@ function render() {
           // Detalle del terreno (dunas, guijarros, matas, flores, grietas…): una
           // capa fina cacheada por bioma. Antes eran sólo tres rectángulos verdes
           // en los biomas fértiles.
+          // El detalle (matas, flores, dunas) ya va dentro de la caché de terreno.
+          // Aquí sólo se pinta si hay que dibujar el mundo celda a celda, y nunca
+          // al alejar: `zoom < 0.45` los volvía a encender justo cuando hay más
+          // celdas en pantalla y el fotograma se caía.
           try {
-            if (!lowDetail || zoom < 0.45) {
+            if (!lowDetail && h >= 10) {
               const dSeed = ((c * 73856093) ^ (r * 19349663)) >>> 0;
               textures.drawDetailTile(ctx, x, y, w, h, biome, dSeed, { iso: true });
             }
@@ -19462,7 +19482,7 @@ function render() {
           // micro-tiles inside each tile for higher-detail landscapes
           // Allow subdivisions even when camera is busy if tileSize is large enough (zoomed in)
           const allowSubdivEvenBusy = tileSize > 24;
-          const subdiv = (cameraBusy && !allowSubdivEvenBusy) ? 1 : Math.min(4, Math.max(1, Math.floor(tileSize / 8)));
+          const subdiv = (lowDetail || (cameraBusy && !allowSubdivEvenBusy)) ? 1 : Math.min(4, Math.max(1, Math.floor(tileSize / 8)));
           if (subdiv > 1) {
             const sw = tileSize / subdiv;
             for (let sy = 0; sy < subdiv; sy++) {
@@ -19600,11 +19620,12 @@ function render() {
               }
               ctx.fillRect(x, y, tileSize, tileSize);
             }
-            // Detalle del terreno por bioma (capa fina cacheada): dunas, guijarros,
-            // matas, flores, grietas, sal… Antes eran dos manchas verdes fijas.
+            // Misma regla que en iso: el detalle no se redibuja al alejar.
             try {
-              const dSeed = ((c * 73856093) ^ (r * 19349663)) >>> 0;
-              textures.drawDetailTile(ctx, x, y, tileSize, tileSize, biome, dSeed);
+              if (!lowDetail && tileSize >= 10) {
+                const dSeed = ((c * 73856093) ^ (r * 19349663)) >>> 0;
+                textures.drawDetailTile(ctx, x, y, tileSize, tileSize, biome, dSeed);
+              }
             } catch (e) {}
           }
           if (isNearRiver(c, r)) {

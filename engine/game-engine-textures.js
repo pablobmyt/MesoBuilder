@@ -585,46 +585,76 @@ export function createTextures(deps = {}) {
 
 
   // Capa de detalle del bioma (transparente): se pinta encima del color base.
-  function drawDetailTile(ctx, x, y, w, h, biome, variant, opts = {}) {
+  function detailBucket(w, h) {
+    const s = Math.max(8, Math.round(Math.max(w, h)));
+    if (s <= 12) return 12;
+    if (s <= 24) return 24;
+    if (s <= 40) return 40;
+    return 64;
+  }
+
+  function detailVariants(biome, s) {
     const spec = BIOME_DETAIL[biome];
-    if (!spec || !spec.marks) return false;
-    const key = 'detail:' + biome + '|' + Math.max(8, Math.round(Math.max(w, h)));
+    if (!spec || !spec.marks || !canDraw) return null;
+    const key = 'detail:' + biome + '|' + s;
     let list = cache.get(key);
-    if (!list) {
-      if (!canDraw) return false;
-      const s = Math.max(8, Math.round(Math.max(w, h)));
-      list = [];
-      for (let v = 0; v < 4; v++) {
-        const cv = document.createElement('canvas');
-        cv.width = s; cv.height = s;
-        const g = cv.getContext('2d');
-        const R = mulberry32((hashStr(key) ^ (v * 2654435761) ^ (s * 40503)) >>> 0);
-        buildDetail(g, s, R, spec);
-        list.push(cv);
-      }
-      if (cache.size > 48) cache.clear();
-      cache.set(key, list);
+    if (list) return list;
+    list = [];
+    for (let v = 0; v < 4; v++) {
+      const cv = document.createElement('canvas');
+      cv.width = s; cv.height = s;
+      const g = cv.getContext('2d');
+      const R = mulberry32((hashStr(key) ^ (v * 2654435761) ^ (s * 40503)) >>> 0);
+      buildDetail(g, s, R, spec);
+      list.push(cv);
     }
+    cache.set(key, list);
+    return list;
+  }
+
+  // El rombo se recorta UNA vez. En el fotograma basta un drawImage: un clip
+  // por celda visible era lo que tumbaba los FPS al enseñar el detalle.
+  function detailIsoVariants(biome, s) {
+    const key = 'detail-iso:' + biome + '|' + s;
+    let list = cache.get(key);
+    if (list) return list;
+    const src = detailVariants(biome, s);
+    if (!src) return null;
+    list = src.map((img) => {
+      const cv = document.createElement('canvas');
+      cv.width = s * 2;
+      cv.height = s;
+      const g = cv.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(img, 0, 0, s * 2, s);
+      g.globalCompositeOperation = 'destination-in';
+      g.fillStyle = '#fff';
+      g.beginPath();
+      g.moveTo(s, 0);
+      g.lineTo(s * 2, s * 0.5);
+      g.lineTo(s, s);
+      g.lineTo(0, s * 0.5);
+      g.closePath();
+      g.fill();
+      return cv;
+    });
+    cache.set(key, list);
+    return list;
+  }
+
+  function drawDetailTile(ctx, x, y, w, h, biome, variant, opts = {}) {
+    if (!BIOME_DETAIL[biome]) return false;
+    const s = detailBucket(w, h);
+    const list = opts.iso ? detailIsoVariants(biome, s) : detailVariants(biome, s);
+    if (!list) return false;
     const img = list[((variant | 0) % list.length + list.length) % list.length];
     const px = Math.round(x), py = Math.round(y);
     const pw = Math.round(w), ph = Math.round(h);
     const smooth = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = false;
-    if (opts.iso) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px + pw, py + ph * 0.5);
-      ctx.lineTo(px, py + ph);
-      ctx.lineTo(px - pw, py + ph * 0.5);
-      ctx.closePath();
-      ctx.clip();
-      ctx.drawImage(img, Math.round(px - pw), py, pw * 2, ph);
-      ctx.restore();
-    } else {
-      ctx.drawImage(img, px, py, pw, ph);
-    }
-    ctx.imageSmoothingEnabled = smooth;
+    if (smooth) ctx.imageSmoothingEnabled = false;
+    if (opts.iso) ctx.drawImage(img, px - pw, py, pw * 2, ph);
+    else ctx.drawImage(img, px, py, pw, ph);
+    if (smooth) ctx.imageSmoothingEnabled = true;
     return true;
   }
 
