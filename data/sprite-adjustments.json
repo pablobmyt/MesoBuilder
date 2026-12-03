@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "MesoBuilder debug tools",
-  "savedAt": "2026-12-02T12:18:11.054Z",
+  "savedAt": "2026-12-03T11:25:07.106Z",
   "sprites": {},
   "buildings": {
     "granary": {
@@ -80,7 +80,13 @@
     "pottery": {
       "scale": 7.27,
       "offsetX": 0,
-      "offsetY": 0
+      "offsetY": 0,
+      "hitbox": null
+    },
+    "mesopotamian_house": {
+      "scale": 2.47,
+      "offsetX": 0.275,
+      "offsetY": -0.02
     }
   },
   "entities": {}

@@ -49,7 +49,11 @@ function crearApiVistas(ROOT, opciones) {
     };
     if (datos && datos.hoja) anotar(datos.hoja, '(la hoja compartida)');
     Object.keys((datos && datos.entidades) || {}).forEach((k) => {
-      anotar(datos.entidades[k] && datos.entidades[k].hoja, k);
+      const entidad = datos.entidades[k];
+      anotar(entidad && entidad.hoja, k);
+      (Array.isArray(entidad && entidad.variantes) ? entidad.variantes : []).forEach((variante) => {
+        anotar(variante && variante.hoja, k + ' / ' + (variante.nombre || variante.id || 'variante'));
+      });
     });
     return faltan;
   }

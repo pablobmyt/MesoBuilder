@@ -204,7 +204,12 @@ export function createGrave(deadEntity, col, row) {
     deadEntityKind: deadEntity.kind || 'unknown',
     createdAt: Date.now()
   };
+  // Las tumbas no se pueden podar sin memoria, pero tampoco deben crecer durante
+  // una partida infinita: se conserva la historia más reciente y la escena no
+  // acumula objetos que nunca vuelven a moverse ni a ser consultados en masa.
+  const MAX_GRAVES = 48;
   graves.push(grave);
+  if (graves.length > MAX_GRAVES) graves.splice(0, graves.length - MAX_GRAVES);
   return grave;
 }
 

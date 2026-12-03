@@ -870,12 +870,26 @@
       "variantes": []
     },
     "mesopotamian_house": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 221,
+          "y": 67,
+          "w": 816,
+          "h": 490
+        },
+        "iso": {
+          "x": 219,
+          "y": 623,
+          "w": 839,
+          "h": 572
+        }
+      },
       "ajusteHuella": true,
       "animaciones": {},
       "subentidades": [],
-      "variantes": []
+      "variantes": [],
+      "hoja": "data/sheets/Casa_grande.png"
     },
     "mesopotamian_gate_v": {
       "sistema": "antiguo",
@@ -887,21 +901,23 @@
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 17,
-          "y": 380,
-          "w": 228,
-          "h": 157
+          "x": 16,
+          "y": 69,
+          "w": 537,
+          "h": 325
         },
         "iso": {
-          "x": 770,
-          "y": 88,
-          "w": 252,
-          "h": 226
+          "x": 575,
+          "y": 67,
+          "w": 428,
+          "h": 350
         }
       },
       "ajusteHuella": true,
       "animaciones": {},
-      "hoja": "data/sheets/Mercado.png"
+      "hoja": "data/sheets/Mercado.png",
+      "subentidades": [],
+      "variantes": []
     },
     "leafy1": {
       "sistema": "antiguo",
@@ -1335,19 +1351,115 @@
           "id": "variante-1-mx642hl0",
           "nombre": "Variante 1",
           "sistema": "nuevo",
-          "hoja": "data/sheets/Casas_2_.png",
+          "hoja": "data/sheets/Casas2.png",
           "vistas": {
             "sup": {
-              "x": 659,
-              "y": 1066,
-              "w": 261,
-              "h": 161
+              "x": 13,
+              "y": 210,
+              "w": 240,
+              "h": 268
             },
             "iso": {
-              "x": 628,
-              "y": 434,
-              "w": 311,
-              "h": 298
+              "x": 262,
+              "y": 213,
+              "w": 233,
+              "h": 266
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": "house"
+        },
+        {
+          "id": "variante2-mx7cbz5y",
+          "nombre": "Variante2",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/Casas2.png",
+          "vistas": {
+            "sup": {
+              "x": 526,
+              "y": 208,
+              "w": 253,
+              "h": 272
+            },
+            "iso": {
+              "x": 781,
+              "y": 180,
+              "w": 223,
+              "h": 315
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": "house"
+        },
+        {
+          "id": "variante3-mx7cds4r",
+          "nombre": "Variante3",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/Casas2.png",
+          "vistas": {
+            "sup": {
+              "x": 1026,
+              "y": 195,
+              "w": 241,
+              "h": 277
+            },
+            "iso": {
+              "x": 1266,
+              "y": 171,
+              "w": 259,
+              "h": 321
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": "house"
+        },
+        {
+          "id": "variante4-mx7ceves",
+          "nombre": "Variante4",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/Casas2.png",
+          "vistas": {
+            "sup": {
+              "x": 18,
+              "y": 644,
+              "w": 244,
+              "h": 258
+            },
+            "iso": {
+              "x": 273,
+              "y": 644,
+              "w": 226,
+              "h": 259
+            }
+          },
+          "animaciones": {},
+          "subentidades": [],
+          "ajusteHuella": true,
+          "interiorId": "house"
+        },
+        {
+          "id": "variante5-mx7cgkvw",
+          "nombre": "Variante5",
+          "sistema": "nuevo",
+          "hoja": "data/sheets/Casas2.png",
+          "vistas": {
+            "sup": {
+              "x": 1034,
+              "y": 628,
+              "w": 231,
+              "h": 278
+            },
+            "iso": {
+              "x": 1268,
+              "y": 615,
+              "w": 256,
+              "h": 309
             }
           },
           "animaciones": {},

@@ -31,8 +31,9 @@
         }
         // rebuild if counts differ or sampled positions changed
         const elapsed = now - this._lastRebuildAt;
-        const needsRebuild = (this._builtForCount !== len) || (this._lastSampleHash !== sampleHash) ||
-          opts.force || elapsed >= this._rebuildCooldownMs;
+        const needsRebuild = (this._builtForCount !== len) ||
+          (elapsed >= this._rebuildCooldownMs && this._lastSampleHash !== sampleHash) ||
+          opts.force;
         if (!needsRebuild) return;
         // throttle rebuilds when entity count is fluctuating rapidly
         if (!opts.force && this._lastRebuildAt && elapsed < this._rebuildCooldownMs) return;

@@ -120,7 +120,7 @@ const OBJETIVOS_COLONIA = [
   {
     id: 'base', titulo: 'Asienta tu aldea',
     desc: 'Tienes cebada y adobe para empezar. Levanta una GRANJA (da comida) y un GRANERO (da adobe): son tu motor.',
-    pasos: ['Elige «Granja» en la lista de construir y haz clic en un hueco libre.', 'Haz lo mismo con «Granero».', 'Cada día (2 minutos reales) tus edificios rinden solos.'],
+    pasos: ['Elige «Granja» en la lista de construir y haz clic en un hueco libre.', 'Haz lo mismo con «Granero».', 'Cada día (15 minutos reales) tus edificios rinden solos.'],
     comprueba: () => contarEdificiosDelJugador('farm') >= 1 && contarEdificiosDelJugador('granary') >= 1
   },
   {
@@ -186,7 +186,7 @@ function contarEdificiosDelJugador(tipo) {
 
 // ── AUTO-AVANCE DEL DÍA AL CUMPLIR UN OBJETIVO ─────────────────────────────
 // El botón «Siguiente Turno» se ha eliminado: no es un juego por turnos. El día
-// avanza solo con el reloj (2 minutos reales) y, además, en cuanto se cumple un
+// avanza solo con el reloj (15 minutos reales) y, además, en cuanto se cumple un
 // objetivo de la colonia se cierra el día al momento (con un pequeño retardo
 // para que dé tiempo a leer el aviso). La guarda evita que dos objetivos en
 // cadena encadenen dos días seguidos.
@@ -263,7 +263,7 @@ function mostrarBriefingDeColonia(forzar) {
       + 'lo que cuenta es lo que construyes. Tres reglas y a jugar:</div>'
       + '<div style="margin-top:10px;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,0.045)">'
       + '<div><b>1. Construye.</b> Elige un edificio en la lista de la izquierda y haz clic en un hueco del mapa. Cuesta adobe y cebada.</div>'
-      + '<div style="margin-top:4px"><b>2. Cada día rinde.</b> Un día son 2 minutos: tus granjas y graneros producen solos y llega gente.</div>'
+      + '<div style="margin-top:4px"><b>2. Cada día rinde.</b> Un día son 15 minutos: tus granjas y graneros producen solos y llega gente.</div>'
       + '<div style="margin-top:4px"><b>3. Cada 6 días sube el río.</b> Se lleva la vega labrada. Un muro (dique) lo frena.</div>'
       + '<div style="margin-top:4px"><b>Puntuación:</b> la población. Aldea → Villa (20) → Ciudad (50) → Capital (100).</div>'
       + '</div>'
@@ -1353,7 +1353,9 @@ function sueloVariantes(clave, w, h, iso) {
     const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[clave];
     const gw = (def && (def.gridW || def.grid)) || 9;
     const gh = (def && (def.gridH || def.grid)) || 9;
-    const src = (def && Array.isArray(def.pixels)) ? getSpriteSourceBitmap(clave, def.pixels, gw, gh) : null;
+    const src = (def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)))
+      ? getSpriteSourceBitmap(clave, def.pixels, gw, gh)
+      : null;
     if (src && src.cv && src.w > 0 && src.h > 0) {
       const ancho = Math.max(1, Math.round(w));
       const alto = Math.max(1, Math.round(h));
@@ -7789,6 +7791,10 @@ function programarPrewarmSprites() {
       console.log('[sprites] ' + n + ' fuentes precargadas en ' + Math.round(performance.now() - t) + ' ms');
     } catch (e) { /* opcional: nunca impide jugar */ }
   }, 600);
+  // Las nubes sólo se usan al alejar mucho, pero descargar y decodificar sus
+  // 3,4 MB justo al cruzar el umbral producía un tirón evidente. Se preparan
+  // después del arranque y no bloquean la aparición del mundo.
+  setTimeout(() => { try { ensureCloudSheets(); } catch (e) {} }, 1800);
 }
 
 function startRenderLoop() {
@@ -7878,6 +7884,22 @@ window.createCanvasFromPixelDef = function(def, name, targetScale = 32) {
   try {
     const gw = def.gridW || def.grid || 9;
     const gh = def.gridH || def.grid || 9;
+    if (def.sourceImage && def.sourceImage.image) {
+      const src = getSpriteSourceBitmap(name, def.pixels, gw, gh);
+      if (src && src.cv) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(gw * Math.max(1, targetScale / Math.max(gw, gh))));
+        canvas.height = Math.max(1, Math.round(gh * Math.max(1, targetScale / Math.max(gw, gh))));
+        const c = canvas.getContext('2d');
+        c.imageSmoothingEnabled = false;
+        c.drawImage(src.cv, 0, 0, canvas.width, canvas.height);
+        window._ICON_BITMAPS = window._ICON_BITMAPS || {};
+        window._ENTITY_BITMAPS = window._ENTITY_BITMAPS || {};
+        window._ICON_BITMAPS[name] = canvas;
+        window._ENTITY_BITMAPS[name] = canvas;
+        return canvas;
+      }
+    }
     const pixels = def.pixels || [];
     const scale = Math.max(1, Math.floor(targetScale / Math.max(gw, gh)));
     const canvas = document.createElement('canvas');
@@ -8514,6 +8536,14 @@ function convertirEnEsqueleto(ref, variante, opts) {
       nonInteractive: true
     };
     entities.push(esq);
+    const MAX_SKELETONS = 64;
+    const skeletonIndexes = [];
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i] && entities[i].kind === 'skeleton') skeletonIndexes.push(i);
+    }
+    if (skeletonIndexes.length > MAX_SKELETONS) {
+      entities.splice(skeletonIndexes[0], 1);
+    }
     return esq;
   } catch (e) { return null; }
 }
@@ -9078,7 +9108,10 @@ function saquearCadaver(ent, opts = {}) {
   } catch (e) { return null; }
 }
 
-function cleanupExpiredCorpses(now = Date.now()) {
+let _lastCorpseCleanupAt = 0;
+function cleanupExpiredCorpses(now = Date.now(), force = false) {
+  if (!force && (now - _lastCorpseCleanupAt) < 500) return;
+  _lastCorpseCleanupAt = now;
   try {
     for (let i = entities.length - 1; i >= 0; i--) {
       const ent = entities[i];
@@ -9119,6 +9152,15 @@ function cleanupExpiredCorpses(now = Date.now()) {
         enemies.splice(i, 1);
       }
     }
+    const MAX_SKELETONS = 64;
+    const oldSkeletons = [];
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i] && entities[i].kind === 'skeleton') oldSkeletons.push(i);
+    }
+    for (let i = 0; i < oldSkeletons.length - MAX_SKELETONS; i++) {
+      entities.splice(oldSkeletons[i] - i, 1);
+    }
+    if (graves.length > 48) graves.splice(0, graves.length - 48);
     if (window._playerDownedUntil && now >= window._playerDownedUntil) {
       window._playerDownedUntil = 0;
       // El jugador no muere del todo (se reincorpora): sólo deja tumba si cayó
@@ -9557,7 +9599,27 @@ function getSpriteSourceBitmap(name, pixels, gw, gh) {
   if (hit !== undefined) return hit;
   let out = null;
   try {
-    if (Array.isArray(pixels) && pixels.length) {
+    const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
+    const source = def && def.sourceImage;
+    if (!conVolumen && source && source.image && source.width > 0 && source.height > 0) {
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(def.gridW || source.width));
+      cv.height = Math.max(1, Math.round(def.gridH || source.height));
+      const g = cv.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(
+        source.image,
+        source.x,
+        source.y,
+        source.width,
+        source.height,
+        Math.max(0, Math.round(source.offsetX || 0)),
+        Math.max(0, Math.round(source.offsetY || 0)),
+        source.width,
+        source.height
+      );
+      out = { cv, w: cv.width, h: cv.height };
+    } else if (Array.isArray(pixels) && pixels.length) {
       let usados = pixels;
       let gH = gh;
       if (conVolumen) {
@@ -9618,6 +9680,51 @@ function getSpriteSourceBitmap(name, pixels, gw, gh) {
   } catch (e) { out = null; }
   _spriteSourceBitmaps.set(clave, out);
   return out;
+}
+
+// Los recortes del editor se pueden pintar DIRECTAMENTE desde la hoja decodificada.
+// Crear un canvas por tamaño durante el zoom cuesta más que escalar aquí y además
+// multiplica la memoria de GPU con cada nivel intermedio.
+function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
+  const source = def && def.sourceImage;
+  if (!source || !source.image || !(source.width > 0) || !(source.height > 0)) return false;
+  const gw = Math.max(1, def.gridW || def.grid || source.width);
+  const gh = Math.max(1, def.gridH || def.grid || source.height);
+  const scaleX = Math.max(0.001, dw / gw);
+  const scaleY = Math.max(0.001, dh / gh);
+  const contentX = dx + Math.max(0, Number(source.offsetX) || 0) * scaleX;
+  const contentY = dy + Math.max(0, Number(source.offsetY) || 0) * scaleY;
+  const contentW = source.width * scaleX;
+  const contentH = source.height * scaleY;
+  const reducing = contentW < source.width || contentH < source.height;
+  ctx.save();
+  try {
+    ctx.imageSmoothingEnabled = reducing;
+    if (reducing) {
+      try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+    }
+    if (bendPx) {
+      const shear = (Math.max(-8, Math.min(8, Number(bendPx) || 0))) / Math.max(1, dh);
+      ctx.translate(dx, dy + dh);
+      ctx.transform(1, 0, shear, 1, 0, 0);
+      ctx.drawImage(
+        source.image,
+        source.x,
+        source.y,
+        source.width,
+        source.height,
+        contentX - dx,
+        contentY - dy - dh,
+        contentW,
+        contentH
+      );
+    } else {
+      ctx.drawImage(source.image, source.x, source.y, source.width, source.height, contentX, contentY, contentW, contentH);
+    }
+  } finally {
+    ctx.restore();
+  }
+  return true;
 }
 
 // '#rgb' / '#rrggbb' → [r, g, b, 255]. Devuelve null para cualquier otro formato
@@ -9814,6 +9921,15 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
         if (dbgAlpha !== 1) ctx.globalAlpha = dbgAlpha;
         // Atajo rápido: sprite ya rasterizado en un lienzo → un solo drawImage.
         if (!(options && options.sway)) {
+          if (def.sourceImage && !plantTint &&
+              drawSourceImageSprite(def, _snapPx(x - spriteW / 2), _snapPx(y - spriteH + drawH * 0.08), spriteW, spriteH, 0)) {
+            try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
+            if (dbgEnt && window._mesoDebugActive) {
+              try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
+            }
+            ctx.restore();
+            return;
+          }
           const bmp = getSpriteBitmap(name, gw, gh, spriteW, spriteH, def.pixels);
           if (bmp) {
             // El anclaje lo marca la HUELLA (spriteW × spriteH), no el lienzo: si el
@@ -9838,6 +9954,15 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
             return;
           }
         } else {
+          if (def.sourceImage && !plantTint &&
+              drawSourceImageSprite(def, _snapPx(offX), _snapPx(offY), spriteW, spriteH, swayPx)) {
+            try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
+            if (dbgEnt && window._mesoDebugActive) {
+              try { dbgEnt._dbgRect = { x: offX, y: offY, w: spriteW, h: spriteH }; dbgEnt._dbgRectAt = Date.now(); } catch (e) {}
+            }
+            ctx.restore();
+            return;
+          }
           // Balanceo con caché A TAMAÑO FINAL: un solo drawImage por planta. Es el
           // camino que usan los árboles con arte del PNG (recortes grandes) y las
           // matas cuando la escala no es entera.
@@ -10238,7 +10363,7 @@ function clearSwayBitmaps() { try { _swayBitmaps.clear(); } catch (e) {} }
 const _arbolSwayCache = new Map();
 function getSwayBitmapFinal(name, def, gw, gh, ancho, alto, bendPx) {
   try {
-    if (!def || !Array.isArray(def.pixels) || !def.pixels.length) return null;
+    if (!def || ((!Array.isArray(def.pixels) || !def.pixels.length) && !def.sourceImage)) return null;
     // Cuantización GRUESA a propósito: con el jitter de tamaño por celda y 9 valores
     // de doblez, una clave fina llenaba la caché y se vaciaba cada pocos fotogramas
     // (recomponer 90 lienzos cuesta más que dibujar los árboles). Pasos de 8 px.
@@ -10450,14 +10575,6 @@ const _hojasMalas = new Set();     // rutas que no cargan: se avisa una vez, no 
 // piden la misma hoja antes de que la primera termine. Sin esto se descargaría y
 // decodificaría el mismo PNG (2-3 MB) una vez por entidad.
 const _hojasEnCurso = new Map();
-// Byte → dos dígitos hexadecimales. Recortar las vistas de los PNG construía el
-// color con `[r,g,b].map(v => v.toString(16).padStart(2,'0')).join('')` POR PÍXEL:
-// millones de arrays y cadenas temporales que costaban varios segundos de carga.
-const _HEX2_BYTES = (() => {
-  const a = new Array(256);
-  for (let i = 0; i < 256; i++) a[i] = (i < 16 ? '0' : '') + i.toString(16);
-  return a;
-})();
 const _animEntidades = {
   personaje: null,      // { hoja, animaciones } del arte de personajes
   porClave: {},         // clave de edificio → { hoja, animaciones }
@@ -10533,22 +10650,15 @@ _animEntidades.recorteDeCuadro = function (ruta, rect, clave) {
   if (!lib) return null;
   if (lib[clave]) return lib[clave];
   const hoja = _hojasCache.get(ruta);
-  if (!hoja) return null;
+  if (!hoja || !hoja.img) return null;
   const w = Math.max(1, Math.round(rect.w)), h = Math.max(1, Math.round(rect.h));
-  let datos;
-  try { datos = hoja.ctx.getImageData(rect.x, rect.y, w, h).data; } catch (e) { return null; }
-  const pixels = [];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      if (datos[i + 3] < 24) continue;                 // casi transparente = fuera
-      const hex = '#' + [datos[i], datos[i + 1], datos[i + 2]]
-        .map((v) => v.toString(16).padStart(2, '0')).join('');
-      pixels.push([x, y, hex]);
-    }
-  }
-  if (!pixels.length) return null;
-  lib[clave] = { grid: Math.max(w, h), gridW: w, gridH: h, pixels };
+  lib[clave] = {
+    grid: Math.max(w, h),
+    gridW: w,
+    gridH: h,
+    pixels: [],
+    sourceImage: { image: hoja.img, x: rect.x, y: rect.y, width: w, height: h }
+  };
   _vistasRegistradas.push(clave);   // se suelta al recargar / cambiar de estilo
   this.materializadas.set(clave, rect);
   return lib[clave];
@@ -10680,6 +10790,7 @@ async function cargarVistasDeEntidades() {
   }
   if (!mapa) return 0;
   if (!lib) return 0;
+  _buildingVariantMap = mapa;
   // La caché de hojas la comparten las vistas y las animaciones (`_hojasCache`).
   const hojasCache = _hojasCache;
   const hojasMalas = _hojasMalas;
@@ -10707,11 +10818,9 @@ async function cargarVistasDeEntidades() {
       // Decodificar AHORA (aquí ya se esperaba) evita que el primer `drawImage`
       // de una hoja de 3 MB se coma el fotograma.
       try { if (img.decode) await img.decode(); } catch (e) { /* decodifica al dibujar */ }
-      const cv = document.createElement('canvas');
-      cv.width = img.width; cv.height = img.height;
-      const ctx = cv.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0);
-      rec = { img, cv, ctx };
+      // La imagen decodificada es suficiente como fuente compartida. No se crea
+      // una segunda copia de cada hoja ni se leen millones de píxeles a la CPU.
+      rec = { img, cv: null, ctx: null };
     } catch (e) {
       rec = null;
       if (!hojasMalas.has(ruta)) {
@@ -10734,30 +10843,19 @@ async function cargarVistasDeEntidades() {
     try { return await promesa; } finally { _hojasEnCurso.delete(ruta); }
   };
 
-  // Recorta una vista. `datosHoja` (opcional) son los píxeles de la hoja ENTERA
-  // leídos de una vez: así las ~50 vistas no hacen ~50 `getImageData` (cada uno
-  // sincroniza con la GPU) sino uno por PNG.
-  const recortar = (hoja, r, margen, datosHoja, anchoHoja) => {
+  // Registra una vista como referencia a la hoja decodificada. El recorte físico
+  // se crea de forma diferida cuando la entidad entra en pantalla.
+  const recortar = (hoja, r, margen) => {
     const w = Math.max(1, Math.round(r.w)), h = Math.max(1, Math.round(r.h));
     const x0 = Math.max(0, Math.floor(r.x)), y0 = Math.max(0, Math.floor(r.y));
-    let datos = datosHoja || null;
-    let stride = anchoHoja || 0, bx = x0, by = y0;
-    if (!datos) {
-      try { datos = hoja.ctx.getImageData(x0, y0, w, h).data; } catch (e) { return null; }
-      stride = w; bx = 0; by = 0;
-    }
     const mx = Math.round(w * margen), my = Math.round(h * margen);
-    const pixels = [];
-    for (let y = 0; y < h; y++) {
-      const fila = ((by + y) * stride + bx) * 4;
-      for (let x = 0; x < w; x++) {
-        const i = fila + x * 4;
-        if (datos[i + 3] < 24) continue;                 // casi transparente: fuera
-        pixels.push([x + mx, y + my, '#' + _HEX2_BYTES[datos[i]] + _HEX2_BYTES[datos[i + 1]] + _HEX2_BYTES[datos[i + 2]]]);
-      }
-    }
-    if (!pixels.length) return null;
-    return { pixels, gridW: w + mx * 2, gridH: h + my * 2 };
+    if (!hoja || !hoja.img) return null;
+    return {
+      pixels: [],
+      gridW: w + mx * 2,
+      gridH: h + my * 2,
+      sourceImage: { image: hoja.img, x: x0, y: y0, width: w, height: h, offsetX: mx, offsetY: my }
+    };
   };
 
   let registradas = 0;
@@ -10800,9 +10898,8 @@ async function cargarVistasDeEntidades() {
       console.log('[vistas] ' + rutasHojas.size + ' hojas precargadas en ' + Math.round(performance.now() - t0) + ' ms');
     }
   } catch (e) { /* alguna hoja falla: el bucle de abajo lo avisa una vez */ }
-  // Agrupadas por hoja: se leen los píxeles del PNG UNA vez y se recortan todas
-  // sus vistas de esa copia (y se cede el hilo cada pocas para que la barra de
-  // carga no se congele).
+  // Agrupadas por hoja: se registran referencias a los recortes. La rasterización
+  // queda diferida hasta que una vista entra en pantalla.
   const porHoja = new Map();
   for (const clave of claves) {
     const e = mapa[clave] || {};
@@ -10838,22 +10935,17 @@ async function cargarVistasDeEntidades() {
   for (const [ruta, lista] of porHoja) {
     const hoja = _hojasCache.get(ruta);
     if (!hoja) continue;
-    let datosHoja = null, anchoHoja = 0;
-    try {
-      datosHoja = hoja.ctx.getImageData(0, 0, hoja.cv.width, hoja.cv.height).data;
-      anchoHoja = hoja.cv.width;
-    } catch (e) { datosHoja = null; }   // lienzo sucio: se recorta vista a vista
     for (const item of lista) {
       const e = item.e;
       const vista = item.vista;
       const r = item.rect;
       if (!r || !(r.w > 0) || !(r.h > 0)) continue;
       const margen = (e.ajusteHuella !== false && vista === 'sup') ? 0.125 : 0;
-      const def = recortar(hoja, r, margen, datosHoja, anchoHoja);
+      const def = recortar(hoja, r, margen);
       if (!def) continue;
       if (item.esPersonaje) {
         const dir = { sur: 'down', norte: 'up', este: 'right', oeste: 'left' }[vista] || vista;
-        lib['character_' + vista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
+        lib['character_' + vista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels, sourceImage: def.sourceImage };
         lib['character_' + dir] = lib['character_' + vista];
         _vistasRegistradas.push('character_' + vista, 'character_' + dir);
       } else {
@@ -10861,7 +10953,7 @@ async function cargarVistasDeEntidades() {
         const claveVista = item.varianteId
           ? item.clave + '__' + item.varianteId + sufijo
           : item.clave + sufijo;
-        lib[claveVista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels };
+        lib[claveVista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels, sourceImage: def.sourceImage };
         _vistasRegistradas.push(claveVista);
       }
       registradas++;
@@ -11264,6 +11356,7 @@ let playerRadialMenuActive = false;
 let playerRadialMode = 'main';
 let playerRadialPointer = { x: 0, y: 0 };
 let playerRadialTimeScaleBackup = null;
+let _horizonView = null;
 
 function loadPlayerActionsConfig() {
   const out = { order: [], hidden: [] };
@@ -11313,6 +11406,23 @@ function closePlayerRadialMenu() {
   }
 }
 
+function startHorizonView() {
+  _horizonView = { startedAt: Date.now(), duration: 12000 };
+  player.dir = 'up';
+  player._pose = { name: 'idle', until: Date.now() + 12000 };
+  notify('Contemplas el horizonte. Pulsa Esc o haz clic para volver.');
+}
+
+function closeHorizonView() {
+  _horizonView = null;
+}
+
+function playerRadialRadii() {
+  return playerRadialMode === 'more'
+    ? { inner: 46, outer: 158, hitOuter: 168 }
+    : { inner: 38, outer: 118, hitOuter: 128 };
+}
+
 function playerRadialOptions() {
   const cfg = loadPlayerActionsConfig();
   const visible = playerGestureList(cfg).filter(g => cfg.hidden.indexOf(g.id) < 0);
@@ -11337,9 +11447,10 @@ function playerRadialOptions() {
     const options = visible.slice(6).map(asOption);
     if (estaMontado() || nearestHorse(4.5)) options.push({ id: 'horse', label: 'Caballo', icon: 'herradura', run: () => { playerRadialMode = 'horse'; } });
     options.push({ id: 'turn', label: 'Acciones', icon: 'diana', run: () => { playerRadialMode = 'turn'; } });
+    options.push({ id: 'horizon', label: 'Mirar al horizonte', icon: 'sol', run: startHorizonView });
     options.push({ id: 'config', label: 'Personalizar', icon: 'ajustes', run: () => togglePlayerActions(true, { radialFallback: false }) });
     options.push({ id: 'back', label: 'Volver', icon: 'volver', run: () => { playerRadialMode = 'main'; } });
-    return options.slice(0, 10);
+    return options;
   }
   return visible.slice(0, 6).map(asOption).concat([
     { id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') },
@@ -11360,7 +11471,8 @@ function playerRadialHoverIndex(px, py, cx, cy) {
   const dx = px - cx;
   const dy = py - cy;
   const dist = Math.hypot(dx, dy);
-  if (dist < 38 || dist > 128) return -1;
+  const radii = playerRadialRadii();
+  if (dist < radii.inner || dist > radii.hitOuter) return -1;
   const options = playerRadialOptions();
   if (!options.length) return -1;
   const angle = (Math.atan2(dy, dx) + Math.PI * 2.5) % (Math.PI * 2);
@@ -12723,20 +12835,33 @@ function buildingVariantMap() {
   return _buildingVariantMap;
 }
 
+function buildingVariantArtType(type) {
+  return (BUILDING_SPRITE_ALIASES && BUILDING_SPRITE_ALIASES[type]) || type;
+}
+
 function buildingVariantStable(type, col, row) {
   try {
-    const def = buildingVariantMap()[type];
+    const artType = buildingVariantArtType(type);
+    const def = buildingVariantMap()[artType];
     const variants = def && Array.isArray(def.variantes) ? def.variantes : [];
     if (!variants.length) return null;
-    const seed = ((((Number(col) || 0) * 73856093) ^ ((Number(row) || 0) * 19349663)) >>> 0);
-    return variants[seed % variants.length];
+    const c = Math.floor(Number(col) || 0);
+    const r = Math.floor(Number(row) || 0);
+    let hash = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
+    hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
+    hash = (hash ^ (hash >>> 16)) >>> 0;
+    const choices = [null].concat(variants);
+    const selected = choices[hash % choices.length];
+    return selected || { id: '__base__', _baseVariant: true };
   } catch (e) { return null; }
 }
 
 function buildingVariantFromGrid(info) {
   if (!info) return null;
+  const artType = buildingVariantArtType(info.type);
   if (info.variantId) {
-    const def = buildingVariantMap()[info.type];
+    if (info.variantId === '__base__') return { id: '__base__', _baseVariant: true };
+    const def = buildingVariantMap()[artType];
     const list = def && Array.isArray(def.variantes) ? def.variantes : [];
     return list.find(v => v && v.id === info.variantId) || null;
   }
@@ -15907,6 +16032,19 @@ function drawBuilding(col, row, type, alpha) {
   // Sólo los ajustes explícitos de un tipo pueden agrandar su base; el resto se
   // dibuja 1:1 con la huella física, igual que las murallas.
   if (!Object.hasOwn(BUILDING_VISUAL_SCALES, type)) visualScale = BUILDING_VISUAL_SCALE;
+  let buildingAdjust = null;
+  let isoScaleApplied = false;
+  try { buildingAdjust = window._mesoDbgBuilding && window._mesoDbgBuilding[type]; } catch (e) {}
+  // Los ajustes del editor guardados para la vista superior eran compensaciones
+  // por recortes muy pequeños: 2.25–7.27×. En isométrico se apilaban con la
+  // escala visual propia del tipo y los edificios invadían varias celdas. Se
+  // comprime la combinación con una raíz, conservando la jerarquía entre tipos
+  // pero haciendo que el conjunto vuelva a quedar dentro de la huella visual.
+  if (viewMode === 'iso' && buildingAdjust &&
+      Number.isFinite(buildingAdjust.scale) && buildingAdjust.scale > 0) {
+    visualScale = Math.pow(Math.max(1, visualScale * buildingAdjust.scale), 0.3);
+    isoScaleApplied = true;
+  }
   if (visualScale !== 1) {
     const baseW = W;
     const baseH = H;
@@ -15921,10 +16059,10 @@ function drawBuilding(col, row, type, alpha) {
 
   // ── MODO DEBUG: ajustes por tipo de edificio (escala / desplazamiento) ──
   try {
-    if (window._mesoDbgBuilding) {
-      const badj = window._mesoDbgBuilding[type];
+    if (buildingAdjust) {
+      const badj = buildingAdjust;
       if (badj) {
-        if (Number.isFinite(badj.scale) && badj.scale !== 1) {
+        if (!isoScaleApplied && Number.isFinite(badj.scale) && badj.scale !== 1) {
           const baseW = W;
           const baseH = H;
           W *= badj.scale;
@@ -15942,6 +16080,26 @@ function drawBuilding(col, row, type, alpha) {
 
   ctx.save();
   ctx.globalAlpha = alpha !== undefined ? alpha : 1;
+
+  // Vista de mapa: el edificio ocupa muy pocos píxeles y no merece resolver
+  // alias, variantes, animaciones, recortes ni cachés. Esta salida temprana
+  // mantiene sólo color de pared/techo y vuelve al dibujo completo al acercar.
+  if (zoom < 0.30) {
+    ctx.fillStyle = b.color || '#C8A84B';
+    if (viewMode === 'iso') {
+      ctx.fillRect(Math.round(x - W * 0.5), Math.round(y + H * 0.2), Math.round(W), Math.max(1, Math.round(H * 0.58)));
+      ctx.fillStyle = b.roofColor || '#8B6914';
+      ctx.fillRect(Math.round(x - W * 0.5 + pad), Math.round(y), Math.max(1, Math.round(W - pad * 2)), Math.max(1, Math.round(H * 0.27)));
+    } else {
+      ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(W)), Math.max(1, Math.round(H)));
+      if (W > 5 && H > 5) {
+        ctx.fillStyle = b.roofColor || '#8B6914';
+        ctx.fillRect(Math.round(x + pad), Math.round(y + pad), Math.max(1, Math.round(W - pad * 2)), Math.max(1, Math.round(H - pad * 2)));
+      }
+    }
+    ctx.restore();
+    return;
+  }
 
   // (Previously inserted isometric face rendering removed — depth should be
   // represented by sprite artwork in data/entity-pixels.json instead.)
@@ -15985,9 +16143,23 @@ function drawBuilding(col, row, type, alpha) {
   // metalúrgico, alfarería, pozo…) se dibujaba como NADA: sólo su sombra.
   // Los caminos quedan fuera: son suelo y se pintan con textura (drawPathCell).
   if (!PATH_BUILDING_TYPES.has(type) && (spriteKey || HOUSE_TYPES.has(type))) {
-    // Prefer shaded variants when available
-    const shadedAlias = type === 'mesopotamian_house' ? 'mesopotamian_house_shaded' : type;
-    let useKey = hasRegisteredSprite(shadedAlias) ? shadedAlias : spriteKey;
+    // Para la casa mesopotámica, la variante nueva del editor debe mandar. El
+    // sprite sombreado de entity-pixels es un respaldo clásico, pero si se elige
+    // antes que `mesopotamian_house_iso/sup`, la hoja asignada nunca se usa.
+    const shadedAlias = type === 'mesopotamian_house' ? 'mesopotamian_house_shaded' : null;
+    const hasNewHouseArt = type === 'mesopotamian_house' &&
+      (hasRegisteredSprite(type + '_iso') || hasRegisteredSprite(type + '_sup'));
+    let useKey = (!hasNewHouseArt && shadedAlias && hasRegisteredSprite(shadedAlias))
+      ? shadedAlias
+      : spriteKey;
+    const buildingInfo = grid[row] && grid[row][col];
+    const visualVariant = buildingInfo && buildingVariantFromGrid(buildingInfo);
+    if (visualVariant && visualVariant.id && !visualVariant._baseVariant) {
+      const variantKey = (BUILDING_SPRITE_ALIASES[type] || type) + '__' + visualVariant.id;
+      if (hasRegisteredSprite(variantKey + '_iso') || hasRegisteredSprite(variantKey + '_sup')) {
+        useKey = variantKey;
+      }
+    }
     if (type === 'sheepfold') {
       const gate = grid[row] && grid[row][col];
       const open = !!(gate && gate.gateOpen);
@@ -16067,12 +16239,23 @@ function drawBuilding(col, row, type, alpha) {
         spriteH = H;
         spriteAnchorY = y + H;
       }
-      // If zoomed out, draw a simplified block for performance and to avoid floating look
-      if (viewMode === 'iso' && zoom < 0.6) {
+      // Al alejar, el detalle de un edificio ocupa pocos píxeles. Pintar sus
+      // cientos/miles de píxeles o la textura completa sólo consume GPU. El
+      // bloque de huella mantiene la silueta y el color tanto en ortogonal como
+      // en isométrico; al acercar vuelve el PNG completo sin transición de caché.
+      if (zoom < 0.6) {
         try {
           ctx.save();
           ctx.fillStyle = b.color || '#C8A84B';
-          ctx.fillRect(Math.round(x - W * 0.5), Math.round(y + (getIsoTileSize().h * 0.2)), Math.round(W), Math.round(H * 0.6));
+          if (viewMode === 'iso') {
+            ctx.fillRect(Math.round(x - W * 0.5), Math.round(y + (getIsoTileSize().h * 0.2)), Math.round(W), Math.round(H * 0.6));
+            ctx.fillStyle = b.roofColor || '#8B6914';
+            ctx.fillRect(Math.round(x - W * 0.5 + pad), Math.round(y), Math.round(W - pad * 2), Math.round(H * 0.28));
+          } else {
+            ctx.fillRect(Math.round(x), Math.round(y), Math.round(W), Math.round(H));
+            ctx.fillStyle = b.roofColor || '#8B6914';
+            ctx.fillRect(Math.round(x + pad), Math.round(y + pad), Math.max(1, Math.round(W - pad * 2)), Math.max(1, Math.round(H - pad * 2)));
+          }
           ctx.restore();
         } catch (e) {}
       } else {
@@ -19801,7 +19984,7 @@ function render() {
       // El redil es una envolvente abierta: sus animales animados se pintan
       // después y deben verse dentro del recinto. En otro caso, al quedar delante
       // del jugador el edificio se difería y tapaba todo el rebaño.
-      if (bDepthKey < _playerDepthKey || info.type === 'sheepfold') {
+      if (veryLowDetail || bDepthKey < _playerDepthKey || info.type === 'sheepfold') {
         drawBuilding(info.baseCol, info.baseRow, info.type);
       } else {
         window._deferredBuildings.push({ col: info.baseCol, row: info.baseRow, type: info.type, depth: bDepthKey });
@@ -19848,6 +20031,38 @@ function render() {
     if (Math.abs(ax - bx) > 0.0001) return ax - bx;
     return String(A.id || '').localeCompare(String(B.id || ''));
   });
+  let _lodSkippedEntities = 0;
+  const _skipFarResource = (ent) => {
+    if (zoom >= 0.48 || !ent || ent.kind !== 'resource') return false;
+    const seed = (((ent.col || 0) * 73856093) ^ ((ent.row || 0) * 19349663)) >>> 0;
+    const rnd = (seed % 1000) / 1000;
+    if (zoom < 0.48 && rnd > 0.56) return true;
+    if (zoom < 0.22) return rnd > 0.06;
+    if (zoom < 0.30) return rnd > 0.12;
+    if (zoom < 0.38) return rnd > 0.28;
+    return false;
+  };
+  const _skipFarAmbient = (ent) => {
+    if (zoom >= 0.42 || !ent || ent.kind !== 'ambient') return false;
+    if (ent.subtype === 'mesopotamian_arch' || ent.subtype === 'mesopotamian_gate_v' ||
+        ent.subtype === 'cueva' || ent.subtype === 'soviet_fighter_jet') return false;
+    const seed = (((ent.col || 0) * 2654435761) ^ ((ent.row || 0) * 1597334677)) >>> 0;
+    const rnd = (seed % 1000) / 1000;
+    return rnd > (zoom < 0.25 ? 0.10 : 0.30);
+  };
+  const _skipFarNpc = (ent) => {
+    if (zoom >= 0.38 || !ent || ent.kind !== 'player' ||
+        !String(ent.id || '').startsWith('npc-')) return false;
+    const ex = Number.isFinite(ent.x) ? ent.x : (Number(ent.col) || 0);
+    const ey = Number.isFinite(ent.y) ? ent.y : (Number(ent.row) || 0);
+    const px = Number(player && player.x) || 0, py = Number(player && player.y) || 0;
+    if (Math.hypot(ex - px, ey - py) <= 10) return false;
+    const seed = (((ent.col || 0) * 73856093) ^ ((ent.row || 0) * 19349663)) >>> 0;
+    const rnd = (seed % 1000) / 1000;
+    return rnd > (zoom < 0.25 ? 0.08 : 0.24);
+  };
+  const _skipFarVisualEntity = (ent) =>
+    _skipFarResource(ent) || _skipFarAmbient(ent) || _skipFarNpc(ent);
   const _entityList = window.currentInterior ? _sortEntities(_entitySource.slice()) : (() => {
     const out = [];
     const c0 = minC - _cullPad, c1 = maxC + _cullPad, r0 = minR - _cullPad, r1 = maxR + _cullPad;
@@ -19861,6 +20076,7 @@ function render() {
     for (let i = 0; i < candidates.length; i++) {
       const e = candidates[i];
       if (!e) continue;
+      if (_skipFarVisualEntity(e)) { _lodSkippedEntities++; continue; }
       const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
       const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
       if (ex < c0 || ex > c1 || ey < r0 || ey > r1) continue;
@@ -19868,6 +20084,10 @@ function render() {
     }
     return _sortEntities(out);
   })();
+  try {
+    window._entityRenderCandidates = _entityList.length;
+    window._entityLodSkipped = _lodSkippedEntities;
+  } catch (e) {}
   let _playerDrawnEnCola = false;
   const _playerSortKey = (viewMode === 'iso') ? (Math.floor(player.x) + Math.floor(player.y)) : (player.y || 0);
   // El JUGADOR (con su caballo, si va montado, y su ropa/herramienta) NO se
@@ -19908,14 +20128,7 @@ function render() {
     // estimate visual radius (px) for the entity — scale with entity.size when present
     const estRadius = Math.max(24, Math.round(tileSize * (ent.size || 1) * 1.4));
     const isOffscreen = (center.x + estRadius < -24 || center.x - estRadius > W + 24 || center.y + estRadius < -24 || center.y - estRadius > H + 24);
-    if (veryLowDetail && ent.kind === 'resource') {
-      try {
-        const seed = (((ent.col || 0) * 73856093) ^ ((ent.row || 0) * 19349663)) >>> 0;
-        const rnd = (seed % 1000) / 1000;
-        if (zoom < 0.26 && rnd > 0.2) return;
-        if (zoom < 0.34 && rnd > 0.45) return;
-      } catch (e) {}
-    }
+    if (_skipFarVisualEntity(ent)) return;
     // provide a fallback top-left coords for existing drawing code that expects x,y
     const { x, y } = entityScreenPos(ent);
     const nowEnt = Date.now();
@@ -21779,7 +21992,10 @@ function render() {
   // entidades, animales, la cola diferida y la viñeta de noche). Todo lo que se
   // pinta a partir de aquí es interfaz (aviso de acción, minimapa, barras,
   // objetivo, diálogos), así que el filtro no la toca.
-  try { aplicarPixeladoMundo(); } catch (e) {}
+  // Al alejar a mapa completo el filtro mezcla y vuelve a escalar el lienzo entero
+  // en cada frame, pero sus bloques de 2 px ya no se distinguen. Se evita esa
+  // pasada; al volver a zoom legible reaparece sin reconstruir ninguna caché.
+  try { if (!veryLowDetail) aplicarPixeladoMundo(); } catch (e) {}
   _mark('filtro');
 
   // ── SPRITES Y TEXTOS QUE NO SE FILTRAN ─────────────────────────────────
@@ -22411,6 +22627,7 @@ function render() {
   try { if (window._gameStarted) dibujarCuerda(ctx); } catch (e) {}
   try { if (window._gameStarted) drawPetRadialMenu(ctx, W, H); } catch (e) {}
   try { if (window._gameStarted) drawPlayerRadialMenu(ctx, W, H); } catch (e) {}
+  try { if (window._gameStarted) drawHorizonView(ctx, W, H); } catch (e) {}
   // Cinemática de bienvenida (carruaje de Adapa): va la última, sobre todo lo demás.
   try { if (window._cartScene) drawCartWelcomeScene(ctx, W, H); } catch (e) {}
   // Red de seguridad del terreno (Electron): reconstruye si algo se ha quedado a medias.
@@ -27341,10 +27558,18 @@ function drawTreeTemplateSway(tpl, scale, cx, cy, bendPx) {
 function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase) {
   try {
     const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[clave];
-    if (!def || !Array.isArray(def.pixels) || !def.pixels.length) return false;
+    if (!def || ((!Array.isArray(def.pixels) || !def.pixels.length) && !def.sourceImage)) return false;
     const gw = def.gridW || def.grid || 9;
     const gh = def.gridH || def.grid || 9;
     const swayPx = Math.sin(Date.now() * 0.0016 + (Number(fase) || 0)) * 0.8 * windStrength();
+    if (def.sourceImage && _tinteSequiaPaso <= 0) {
+      const offX = cx - ancho / 2;
+      const offY = cyBase - alto + alto * 0.08;
+      if (drawSourceImageSprite(def, Math.round(offX), Math.round(offY), ancho, alto, swayPx)) {
+        try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
+        return true;
+      }
+    }
     const rec = getSwayBitmapFinal(clave, def, gw, gh, ancho, alto, swayPx);
     if (!rec) return false;
     const offX = cx - ancho / 2;
@@ -27389,8 +27614,13 @@ function drawTreesVisible() {
   // quedaban SIEMPRE detrás del personaje.
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
-  const sampleStep = zoom < 0.22 ? 3 : (zoom < 0.42 ? 2 : 1);
-  const sampleCutoff = sampleStep === 3 ? 0.50 : (sampleStep === 2 ? 0.80 : GRAPHICS_CONFIG.treeSkip.far);
+  // Al mostrar el mapa entero, una copia de árbol por cada varias celdas no es
+  // resoluble: sí que es resoluble una muchedumbre de copas de 1-2 píxeles.
+  // El muestreo determinista no cambia entre fotogramas, evita parpadeos y se
+  // desactiva progresivamente al acercar.
+  const sampleStep = zoom < 0.18 ? 8 : (zoom < 0.28 ? 4 : (zoom < 0.48 ? 2 : 1));
+  const sampleCutoff = sampleStep === 8 ? 0.38
+    : (sampleStep === 4 ? 0.52 : (sampleStep === 2 ? 0.72 : GRAPHICS_CONFIG.treeSkip.far));
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       if (sampleStep > 1 && (c % sampleStep !== 0 || r % sampleStep !== 0)) continue;
@@ -27439,7 +27669,7 @@ function drawTreesVisible() {
         const aspecto = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)));
         const ancho = Math.max(base * 0.46, Math.round(alto * aspecto));
         const fase = treeSwayPhase(c, r);
-        if (r >= _treePlayerRow) {
+        if (!veryLowDetail && r >= _treePlayerRow) {
           window._deferredForestTrees.push({ arte: claveArteBosque, w: ancho, h: alto, cx, cy: cy + 2, depth: r + 1, col: c, row: r, fase });
         } else if (!dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase)) {
           drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, { noShadow: true, sway: 0.8, phase: fase, plantTint: true });
@@ -27450,7 +27680,7 @@ function drawTreesVisible() {
       // árbol, con coordenadas enteras y sin suavizado (nítido).
       const wave = Math.sin(nowTrees * 0.0016 + treeSwayPhase(c, r)) * windTrees;
       const bend = wave * scale * 0.55;
-      if (r >= _treePlayerRow) {
+      if (!veryLowDetail && r >= _treePlayerRow) {
         // A la altura del jugador o por delante: al pase diferido (se pinta tras el
         // personaje). El corte es `>=` y no `>`: un árbol de la MISMA fila tiene el
         // tronco al lado pero la copa 3-4 celdas más arriba, así que también tapa al
@@ -31778,8 +32008,13 @@ function drawMiniMap(ctx, W, H) {
 const CLOUD_SHEET_CACHE = {
   loaded: false,
   loading: false,
+  attempted: false,
   a: null,
-  b: null
+  b: null,
+  canvas: null,
+  lastFrameAt: -Infinity,
+  lastW: 0,
+  lastH: 0
 };
 
 function cloudAssetUrl(path) {
@@ -31789,8 +32024,9 @@ function cloudAssetUrl(path) {
 }
 
 function ensureCloudSheets() {
-  if (CLOUD_SHEET_CACHE.loaded || CLOUD_SHEET_CACHE.loading) return;
+  if (CLOUD_SHEET_CACHE.loaded || CLOUD_SHEET_CACHE.loading || CLOUD_SHEET_CACHE.attempted) return;
   CLOUD_SHEET_CACHE.loading = true;
+  CLOUD_SHEET_CACHE.attempted = true;
   const paths = [
     cloudAssetUrl('data/misc/nubes1.png'),
     cloudAssetUrl('data/misc/nubes2.webp')
@@ -31826,23 +32062,49 @@ function drawCloudOverlay(drawCtx, W, H, now) {
   const displayScale = 1.18 + zoomFar * 0.48;
   const drawW = (a.naturalWidth || a.width) * coverScale * displayScale;
   const drawH = (a.naturalHeight || a.height) * coverScale * displayScale;
-  const phase = (t * 0.000018) % (Math.PI * 2);
-  const blendA = 0.50 + 0.50 * Math.sin(phase);
-  const blendB = 1 - blendA;
-  const panA = Math.sin(t * 0.000035) * drawW * 0.035;
-  const panB = Math.sin(t * 0.000026 + 1.7) * drawW * 0.032;
-  const yDrift = Math.sin(t * 0.00011) * H * 0.012;
+  const cloudScale = Math.min(1, 768 / Math.max(1, W), 432 / Math.max(1, H));
+  const cw = Math.max(2, Math.round(W * cloudScale));
+  const ch = Math.max(2, Math.round(H * cloudScale));
+  let cloudFrame = CLOUD_SHEET_CACHE.canvas;
+  if (!cloudFrame) {
+    cloudFrame = document.createElement('canvas');
+    CLOUD_SHEET_CACHE.canvas = cloudFrame;
+  }
+  if (cloudFrame.width !== cw || cloudFrame.height !== ch) {
+    cloudFrame.width = cw;
+    cloudFrame.height = ch;
+    CLOUD_SHEET_CACHE.lastFrameAt = -Infinity;
+  }
+  // El movimiento de las nubes es deliberadamente muy lento. Componerlas a
+  // 20 fps en una textura pequeña permite dibujar sólo una imagen por frame.
+  if (t - CLOUD_SHEET_CACHE.lastFrameAt >= 50) {
+    CLOUD_SHEET_CACHE.lastFrameAt = t;
+    CLOUD_SHEET_CACHE.lastW = W;
+    CLOUD_SHEET_CACHE.lastH = H;
+    const cg = cloudFrame.getContext('2d');
+    cg.clearRect(0, 0, cw, ch);
+    const sx = cw / W, sy = ch / H;
+    cg.save();
+    cg.scale(sx, sy);
+    cg.globalCompositeOperation = 'source-over';
+    cg.imageSmoothingEnabled = true;
+    cg.imageSmoothingQuality = 'high';
+    const phase = (t * 0.000018) % (Math.PI * 2);
+    const blendA = 0.50 + 0.50 * Math.sin(phase);
+    const blendB = 1 - blendA;
+    const panA = Math.sin(t * 0.000035) * drawW * 0.035;
+    const panB = Math.sin(t * 0.000026 + 1.7) * drawW * 0.032;
+    const yDrift = Math.sin(t * 0.00011) * H * 0.012;
+    cg.globalAlpha = strength * (0.34 + blendA * 0.16);
+    cg.drawImage(a, (W - drawW) * 0.5 + panA, (H - drawH) * 0.5 + yDrift, drawW, drawH);
+    cg.globalAlpha = strength * (0.30 + blendB * 0.18);
+    cg.drawImage(b, (W - drawW) * 0.5 + panB, (H - drawH) * 0.5 - yDrift * 0.55, drawW, drawH);
+    cg.restore();
+  }
 
   drawCtx.save();
-  drawCtx.globalCompositeOperation = 'source-over';
   drawCtx.imageSmoothingEnabled = true;
-
-  drawCtx.globalAlpha = strength * (0.34 + blendA * 0.16);
-  drawCtx.drawImage(a, (W - drawW) * 0.5 + panA, (H - drawH) * 0.5 + yDrift, drawW, drawH);
-
-  drawCtx.globalAlpha = strength * (0.30 + blendB * 0.18);
-  drawCtx.drawImage(b, (W - drawW) * 0.5 + panB, (H - drawH) * 0.5 - yDrift * 0.55, drawW, drawH);
-
+  drawCtx.drawImage(cloudFrame, 0, 0, W, H);
   drawCtx.restore();
 }
 
@@ -31991,8 +32253,9 @@ function drawPlayerRadialMenu(ctx, W, H) {
     const center = getPlayerRadialCenterScreen();
     const cx = center.x;
     const cy = center.y;
-    const innerR = 38;
-    const outerR = 118;
+    const radii = playerRadialRadii();
+    const innerR = radii.inner;
+    const outerR = radii.outer;
     const options = playerRadialOptions();
     if (!options.length) return;
     const hoverIdx = playerRadialHoverIndex(playerRadialPointer.x, playerRadialPointer.y, cx, cy);
@@ -32038,13 +32301,19 @@ function drawPlayerRadialMenu(ctx, W, H) {
       ctx.lineWidth = active ? 1.5 : 1;
       ctx.stroke();
       const mid = (start + end) * 0.5;
-      const tx = cx + Math.cos(mid) * 78;
-      const ty = cy + Math.sin(mid) * 78;
+      const textRadius = (innerR + outerR) * 0.5;
+      const tx = cx + Math.cos(mid) * textRadius;
+      const ty = cy + Math.sin(mid) * textRadius;
       ctx.fillStyle = active ? '#17120A' : '#F2ECDF';
-      ctx.font = `${active ? '700' : '600'} 12px system-ui, sans-serif`;
+      ctx.font = `${active ? '700' : '600'} ${playerRadialMode === 'more' ? 11 : 12}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(options[i].label, tx, ty);
+      if (options[i].id === 'horizon') {
+        ctx.fillText('Mirar al', tx, ty - 6);
+        ctx.fillText('horizonte', tx, ty + 7);
+      } else {
+        ctx.fillText(options[i].label, tx, ty);
+      }
     }
 
     ctx.beginPath();
@@ -32062,6 +32331,107 @@ function drawPlayerRadialMenu(ctx, W, H) {
     ctx.fillText('Apunta y suelta V · clic para elegir', cx, cy + outerR + 19);
     ctx.restore();
   } catch (e) {}
+}
+
+function drawHorizonView(ctx, W, H) {
+  const view = _horizonView;
+  if (!view) return;
+  const elapsed = Date.now() - view.startedAt;
+  if (elapsed >= view.duration) {
+    closeHorizonView();
+    return;
+  }
+  const fadeIn = Math.min(1, elapsed / 650);
+  const fadeOut = Math.min(1, (view.duration - elapsed) / 900);
+  const alpha = Math.min(fadeIn, fadeOut);
+  const horizon = Math.round(H * 0.58);
+  const hour = ((Number(dayHour) % 24) + 24) % 24;
+  const isDay = hour >= 6 && hour < 19;
+  const daylight = Math.max(0, Math.min(1, (hour - 6) / 13));
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+  if (isDay) {
+    sky.addColorStop(0, hour < 9 || hour > 17 ? '#6F8FA8' : '#74B8DF');
+    sky.addColorStop(0.58, hour < 9 || hour > 17 ? '#D39A68' : '#B9D9E5');
+    sky.addColorStop(1, '#F4CA78');
+  } else {
+    sky.addColorStop(0, '#071125');
+    sky.addColorStop(0.68, '#172A43');
+    sky.addColorStop(1, '#76546A');
+  }
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, horizon);
+
+  if (isDay) {
+    const sunX = W * (0.08 + daylight * 0.84);
+    const sunY = horizon - Math.sin(daylight * Math.PI) * H * 0.32 - 18;
+    const radius = Math.max(22, Math.min(W, H) * 0.045);
+    const glow = ctx.createRadialGradient(sunX, sunY, radius * 0.2, sunX, sunY, radius * 4.2);
+    glow.addColorStop(0, 'rgba(255,244,183,0.9)');
+    glow.addColorStop(0.22, 'rgba(255,211,104,0.45)');
+    glow.addColorStop(1, 'rgba(255,184,68,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, radius * 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF0AF';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, radius, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#E7ECF4';
+    for (let i = 0; i < 42; i++) {
+      const x = ((i * 173.3) % W);
+      const y = 20 + ((i * 83.7) % Math.max(40, horizon - 40));
+      const r = 0.6 + (i % 3) * 0.45;
+      ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(elapsed * 0.002 + i));
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha;
+    const moonX = W * 0.72;
+    const moonY = H * 0.2;
+    ctx.fillStyle = '#F2EBD2';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 20, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const ground = ctx.createLinearGradient(0, horizon, 0, H);
+  ground.addColorStop(0, isDay ? '#6E7545' : '#162218');
+  ground.addColorStop(1, isDay ? '#2C321E' : '#080D0A');
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, horizon, W, H - horizon);
+  ctx.fillStyle = 'rgba(30,39,24,0.94)';
+  ctx.beginPath();
+  ctx.moveTo(0, horizon + 8);
+  for (let x = 0; x <= W; x += 26) {
+    const ridge = Math.sin(x * 0.013) * 18 + Math.sin(x * 0.031) * 9;
+    ctx.lineTo(x, horizon - ridge);
+  }
+  ctx.lineTo(W, horizon + 28);
+  ctx.lineTo(0, horizon + 28);
+  ctx.closePath();
+  ctx.fill();
+
+  const vignette = ctx.createRadialGradient(W * 0.5, H * 0.46, H * 0.15, W * 0.5, H * 0.46, Math.max(W, H) * 0.72);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.58)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = 'rgba(255,244,215,0.92)';
+  ctx.font = '600 14px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(isDay ? 'El sol cruza el horizonte' : 'Aún no ha salido el sol', W * 0.5, H - 38);
+  ctx.fillStyle = 'rgba(255,255,255,0.68)';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText('Esc o clic para volver', W * 0.5, H - 20);
+  ctx.restore();
 }
 
 function dibujarCuerda(ctx) {
@@ -32717,6 +33087,11 @@ canvas.addEventListener('mousedown', e => {
   // se ve cuál de ellas lo está cortando (mismo truco que `_trazoDiag`).
   try { window._mouseDiag = { startLocked, editMode, panMode, radial: petRadialMenuActive, observ: observatory.estaAbierto(), boton: e.button, at: Date.now() }; } catch (err) {}
   if (startLocked && !window._standaloneEditorMode) return;
+  if (_horizonView) {
+    closeHorizonView();
+    e.preventDefault();
+    return;
+  }
   if (observatory.estaAbierto()) {
     try { observatory.manejarPunteroAbajo(getCanvasPointerPosition(e)); } catch (err) {}
     e.preventDefault();
@@ -33647,6 +34022,11 @@ document.addEventListener('keydown', e => {
     const g = document.getElementById('game-guide'); if (g) g.style.display = g.style.display === 'none' ? 'block' : 'none';
   }
   // Esc cierra el FOCO DE ENTIDAD (y antes su «Ver detalle») antes que nada.
+  if (e.key === 'Escape' && _horizonView) {
+    closeHorizonView();
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Escape' && (_focoDetalle || _focoEntidad)) {
     const dlg = window._activeDialogue;
     if (dlg && dlg._fromEntityFocus) {

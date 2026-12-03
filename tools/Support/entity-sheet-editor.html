@@ -26,10 +26,11 @@
   aside.derecha { border-right: 0; border-left: 1px solid var(--line); }
   h3 { margin: 4px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--gold); }
   label { display: block; margin: 8px 0 3px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
-  input[type=text], input[type=number], select {
+  input[type=text], input[type=number], select, textarea {
     width: 100%; padding: 6px 8px; background: #0d0f12; color: var(--txt);
     border: 1px solid var(--line); border-radius: 7px; font: inherit;
   }
+  textarea { min-height: 58px; resize: vertical; }
   input[type=range] { width: 100%; }
   button {
     padding: 6px 10px; background: #1b1e23; color: var(--txt); border: 1px solid var(--line);
@@ -206,7 +207,23 @@
       <input id="varianteNombre" type="text" placeholder="Nombre (p. ej. Casa barro)">
       <button id="varianteNueva">Nueva</button>
     </div>
-    <p class="ayuda">Cada variante puede tener otras vistas y otro interior. El juego elige aleatoriamente una variante al colocar la entidad.</p>
+    <div id="varianteEdicion" hidden>
+      <label for="varianteNombreEditar">Nombre de la variante</label>
+      <input id="varianteNombreEditar" type="text">
+      <label for="varianteDescripcion">Descripción</label>
+      <textarea id="varianteDescripcion" placeholder="Describe el edificio, estilo o contexto de esta variante"></textarea>
+      <label for="varianteHoja">Hoja de sprites</label>
+      <select id="varianteHoja"></select>
+      <div class="fila" style="margin-top:6px">
+        <select id="varianteSpriteOrigen" title="Variante de la que copiar hoja y vistas"></select>
+        <button id="varianteCopiarSprite" type="button">Copiar sprites</button>
+      </div>
+      <div class="fila" style="margin-top:6px">
+        <select id="varianteSpriteIntercambio" title="Variante con la que intercambiar hoja y vistas"></select>
+        <button id="varianteIntercambiarSprite" type="button">Intercambiar</button>
+      </div>
+    </div>
+    <p class="ayuda">Cada variante conserva nombre, descripción, hoja, vistas e interior. Copiar reutiliza hoja y recortes; intercambiar mueve los sprites entre dos variantes sin cambiar sus descripciones.</p>
   </details>
   <details class="seccion-editor" open>
     <summary><b>Interior</b></summary>
@@ -532,7 +549,8 @@ function cargarHoja(ruta, opciones) {
     if (est.sel) (datosActivos() || def(est.sel)).hoja = pedida;
     else est.hojaPorDefecto = pedida;             // sin entidad: es la compartida
   }
-  const propia = !!(est.sel && est.entidades[est.sel] && est.entidades[est.sel].hoja);
+  const activa = datosActivos();
+  const propia = !!(activa && activa.hoja);
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => {
@@ -585,6 +603,7 @@ function seleccionar(clave) {
   est.rejilla = null;
   est.anim = null;
   pintarLista(); pintarSlots();
+  pintarEdicionVariante();
   pintarVistaSelect();
   // Si la entidad ya tiene animaciones (el personaje, el caballo, el perro…), se cae
   // en la primera: al abrirla es justo lo que se viene a editar, sin buscarla.
@@ -607,7 +626,7 @@ function seleccionar(clave) {
     dibujar();
     return;
   }
-  const propia = !!def.hoja;
+  const propia = !!((datosActivos() || def).hoja);
   if (ruta && (ruta !== est.hojaCargada || propia !== est.hojaPropia)) {
     // `cargarHoja` devuelve el control en su onload, que restaura la rejilla guardada.
     cargarHoja(ruta, { asignarA: false });
@@ -692,7 +711,7 @@ function hojaLocal(file) {
         renombrarHoja(rutaProyectoPng, j.ruta);
         est.hojaCargada = j.ruta;
         est.hojaPropia = true;
-        if (est.sel) def(est.sel).hoja = j.ruta;      // la hoja copiada es de ESTA entidad
+        if (est.sel) (datosActivos() || def(est.sel)).hoja = j.ruta;
         $('rutaPng').value = j.ruta;
         pintarLista();
         dibujar();
@@ -701,7 +720,7 @@ function hojaLocal(file) {
       } catch (e) {
         est.hojaCargada = rutaProyectoPng;
         est.hojaPropia = true;
-        if (est.sel) def(est.sel).hoja = rutaProyectoPng;
+        if (est.sel) (datosActivos() || def(est.sel)).hoja = rutaProyectoPng;
         pintarLista();
         dibujar();
         aviso('PNG cargado (' + file.name + ') para ' + rutaProyectoPng + '. No he podido ' +
@@ -1170,6 +1189,7 @@ function pintarVariantes() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = v.nombre || v.id;
+    btn.title = v.descripcion || ('Editar ' + (v.nombre || v.id));
     btn.addEventListener('click', () => seleccionarVariante(v.id));
     const quitar = document.createElement('button');
     quitar.type = 'button';
@@ -1194,6 +1214,7 @@ function seleccionarVariante(id) {
   pintarAnimaciones();
   const activo = datosActivos();
   $('varianteInterior').value = activo && activo.interiorId ? activo.interiorId : '';
+  pintarEdicionVariante();
   const ruta = rutaHojaDe(est.sel);
   if (ruta && est.hojaCargada !== ruta) {
     cargarHoja(ruta, { asignarA: false });
@@ -1224,6 +1245,59 @@ function nuevaVariante() {
   seleccionarVariante(id);
   pintarLista();
   aviso('Creada variante «' + nombre + '»');
+}
+
+async function refrescarHojasVariantes() {
+  const select = $('varianteHoja');
+  if (!select) return;
+  const actual = rutaHojaDe(est.sel);
+  let hojas = [];
+  try {
+    await asegurarApi();
+    const r = await fetch((API_BASE || '') + '/api/hojas', { cache: 'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      if (Array.isArray(j.hojas)) hojas = j.hojas;
+    }
+  } catch (e) {}
+  if (actual && !hojas.includes(actual)) hojas.unshift(actual);
+  select.innerHTML = hojas.map(ruta => '<option value="' + ruta.replaceAll('"', '&quot;') + '">' + ruta + '</option>').join('');
+  if (actual) select.value = actual;
+}
+
+function pintarEdicionVariante() {
+  const caja = $('varianteEdicion');
+  const v = varianteActiva();
+  caja.hidden = !v;
+  if (!v) return;
+  $('varianteNombreEditar').value = v.nombre || v.id;
+  $('varianteDescripcion').value = v.descripcion || '';
+  const origen = $('varianteSpriteOrigen');
+  const intercambio = $('varianteSpriteIntercambio');
+  const otras = def(est.sel).variantes.filter(item => item.id !== v.id);
+  const opciones = '<option value="">Elegir variante…</option>' + otras.map(item =>
+    '<option value="' + item.id + '">' + (item.nombre || item.id) + '</option>').join('');
+  origen.innerHTML = opciones;
+  intercambio.innerHTML = opciones;
+  refrescarHojasVariantes();
+}
+
+function copiarSpritesEntreVariantes(destino, origenId, intercambiar) {
+  const d = def(est.sel);
+  const origen = d.variantes.find(v => v.id === origenId);
+  if (!destino || !origen || destino.id === origen.id) return false;
+  const tomar = v => ({
+    hoja: v.hoja || d.hoja || est.hojaPorDefecto || null,
+    vistas: JSON.parse(JSON.stringify(v.vistas || {})),
+    animaciones: JSON.parse(JSON.stringify(v.animaciones || {})),
+    subentidades: JSON.parse(JSON.stringify(v.subentidades || []))
+  });
+  const a = tomar(destino);
+  const b = tomar(origen);
+  Object.assign(destino, b);
+  if (intercambiar) Object.assign(origen, a);
+  seleccionarVariante(destino.id);
+  return true;
 }
 
 function eliminarVariante(id) {
@@ -1962,7 +2036,8 @@ $('btnAnimUltimo').addEventListener('click', () => {
 $('btnCargar').addEventListener('click', () => cargarHoja($('rutaPng').value));
 $('btnCompartida').addEventListener('click', () => {
   if (!est.sel) { aviso('Elige antes una entidad', true); return; }
-  delete def(est.sel).hoja;
+  const destino = datosActivos() || def(est.sel);
+  delete destino.hoja;
   const ruta = rutaHojaDe(est.sel);
   est.hojaPropia = false;
   pintarLista(); pintarSlots();
@@ -1971,6 +2046,36 @@ $('btnCompartida').addEventListener('click', () => {
 });
 $('btnPngLocal').addEventListener('click', () => $('pngLocal').click());
 $('pngLocal').addEventListener('change', (e) => { if (e.target.files[0]) hojaLocal(e.target.files[0]); });
+$('varianteNombreEditar').addEventListener('input', (e) => {
+  const v = varianteActiva();
+  if (!v) return;
+  v.nombre = e.target.value.trim();
+  pintarLista();
+  pintarVariantes();
+});
+$('varianteDescripcion').addEventListener('input', (e) => {
+  const v = varianteActiva();
+  if (v) v.descripcion = e.target.value;
+});
+$('varianteHoja').addEventListener('change', (e) => {
+  const v = varianteActiva();
+  if (!v || !e.target.value) return;
+  v.hoja = e.target.value;
+  cargarHoja(v.hoja, { asignarA: false });
+  aviso('Hoja de «' + (v.nombre || v.id) + '» cambiada a ' + v.hoja);
+});
+$('varianteCopiarSprite').addEventListener('click', () => {
+  const v = varianteActiva();
+  if (copiarSpritesEntreVariantes(v, $('varianteSpriteOrigen').value, false)) {
+    aviso('Sprites copiados a «' + (v.nombre || v.id) + '»');
+  } else aviso('Elige otra variante para copiar sus sprites', true);
+});
+$('varianteIntercambiarSprite').addEventListener('click', () => {
+  const v = varianteActiva();
+  if (copiarSpritesEntreVariantes(v, $('varianteSpriteIntercambio').value, true)) {
+    aviso('Sprites intercambiados entre las variantes');
+  } else aviso('Elige otra variante para intercambiar sprites', true);
+});
 $('zoom').addEventListener('input', (e) => { est.zoom = Number(e.target.value); $('zoomTxt').textContent = est.zoom + '×'; dibujar(); });
 $('buscar').addEventListener('input', pintarLista);
 $('sysAntiguo').addEventListener('click', () => { if (!est.sel) return; def(est.sel).sistema = 'antiguo'; pintarLista(); pintarSlots(); });
