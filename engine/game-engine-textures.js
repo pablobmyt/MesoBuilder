@@ -397,6 +397,242 @@ export function createTextures(deps = {}) {
     return true;
   }
 
+  // Unión orgánica de una calzada con el bioma que la rodea. A diferencia de
+  // drawTransition, aquí la propia celda es camino: se mantiene el firme en el
+  // centro y sólo se deja entrar al terreno vecino por los lados abiertos.
+  function drawPathBlend(ctx, x, y, w, h, neigh, seed, opts = {}) {
+    if (!neigh) return false;
+    const edges = [
+      ['n', neigh.n], ['e', neigh.e],
+      ['s', neigh.s], ['w', neigh.w]
+    ].filter(([, biome]) => biome && biome !== 'road' && biome !== 'none');
+    if (!edges.length) return false;
+
+    const smooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    const px = Math.round(x), py = Math.round(y);
+    const pw = Math.max(8, Math.round(w)), ph = Math.max(8, Math.round(h));
+    const bx = opts.iso ? px - pw / 2 : px;
+    const by = py;
+    const bw = opts.iso ? pw * 2 : pw;
+    const bh = ph;
+    const band = Math.max(4, Math.round(Math.min(pw, ph) * 0.34));
+
+    ctx.save();
+    if (opts.iso) {
+      ctx.beginPath();
+      ctx.moveTo(px, by);
+      ctx.lineTo(px + pw, by + ph / 2);
+      ctx.lineTo(px, by + ph);
+      ctx.lineTo(px - pw, by + ph / 2);
+      ctx.closePath();
+      ctx.clip();
+    } else {
+      ctx.beginPath();
+      ctx.rect(bx, by, bw, bh);
+      ctx.clip();
+    }
+
+    const edgePoint = (side, t, depth) => {
+      if (side === 'n') return [bx + t * bw, by + depth];
+      if (side === 's') return [bx + t * bw, by + bh - depth];
+      if (side === 'w') return [bx + depth, by + t * bh];
+      return [bx + bw - depth, by + t * bh];
+    };
+    const edgeEnds = {
+      n: [edgePoint('n', 0, 0), edgePoint('n', 1, 0)],
+      e: [edgePoint('e', 0, 0), edgePoint('e', 1, 0)],
+      s: [edgePoint('s', 1, 0), edgePoint('s', 0, 0)],
+      w: [edgePoint('w', 1, 0), edgePoint('w', 0, 0)]
+    };
+    const palette = opts.urss ? BIOME_BLEND_COLOR.urss : BIOME_BLEND_COLOR.mesopotamia;
+
+    for (const [side, biome] of edges) {
+      const sideCode = { n: 1, e: 2, s: 3, w: 4 }[side];
+      const edgeSeed = (Number(seed) ^ Math.imul(sideCode, 0x9e3779b9)) >>> 0;
+      const R = mulberry32(edgeSeed);
+      const colors = MY_KIND_COLORS[biome] || MY_KIND_COLORS.sand;
+      const base = palette[biome] || colors[0];
+      const rgb = base.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
+      const length = side === 'n' || side === 's' ? bw : bh;
+      const steps = Math.max(5, Math.floor(length / 3));
+      const line = [];
+      const wavePhase = (edgeSeed & 255) * 0.024;
+
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const softWave = Math.sin(t * Math.PI * 3 + wavePhase) * 0.16
+          + Math.sin(t * Math.PI * 7 + wavePhase * 1.7) * 0.06;
+        const roughness = (R() - 0.5) * 0.18;
+        line.push(edgePoint(side, t, band * (0.48 + softWave + roughness)));
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      const start = edgeEnds[side][0];
+      const end = edgeEnds[side][1];
+      ctx.moveTo(start[0], start[1]);
+      ctx.lineTo(end[0], end[1]);
+      ctx.lineTo(line[side === 's' || side === 'w' ? 0 : line.length - 1][0],
+        line[side === 's' || side === 'w' ? 0 : line.length - 1][1]);
+      const ordered = (side === 's' || side === 'w') ? line.slice() : line.slice().reverse();
+      for (let i = 1; i < ordered.length - 1; i++) {
+        const current = ordered[i];
+        const next = ordered[i + 1];
+        ctx.quadraticCurveTo(
+          current[0], current[1],
+          (current[0] + next[0]) / 2, (current[1] + next[1]) / 2
+        );
+      }
+      const last = ordered[ordered.length - 1];
+      ctx.lineTo(last[0], last[1]);
+      ctx.closePath();
+      ctx.clip();
+
+      const gradient = side === 'n'
+        ? ctx.createLinearGradient(0, by, 0, by + band * 1.5)
+        : side === 's'
+          ? ctx.createLinearGradient(0, by + bh, 0, by + bh - band * 1.5)
+          : side === 'w'
+            ? ctx.createLinearGradient(bx, 0, bx + band * 1.5, 0)
+            : ctx.createLinearGradient(bx + bw, 0, bx + bw - band * 1.5, 0);
+      gradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.94)`);
+      gradient.addColorStop(0.48, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.62)`);
+      gradient.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.06)`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(bx, by, bw, bh);
+
+      const marks = Math.max(10, Math.round(length * 0.42));
+      for (let i = 0; i < marks; i++) {
+        const index = Math.min(steps, Math.floor(R() * (steps + 1)));
+        const [lx, ly] = line[index];
+        const offset = (R() - 0.22) * band * 0.62;
+        ctx.globalAlpha = 0.2 + R() * 0.32;
+        ctx.fillStyle = colors[Math.floor(R() * colors.length)];
+        const size = R() < 0.18 ? 2 : 1;
+        if (side === 'n' || side === 's') ctx.fillRect(Math.round(lx), Math.round(ly + offset), size, size);
+        else ctx.fillRect(Math.round(lx + offset), Math.round(ly), size, size);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+    ctx.imageSmoothingEnabled = smooth;
+    return true;
+  }
+
+  function drawWindingPathTile(ctx, x, y, w, h, ports, seed, baseColor, opts = {}) {
+    const iso = !!opts.iso;
+    const px = Math.round(x), py = Math.round(y);
+    const pw = Math.max(8, Math.round(w)), ph = Math.max(8, Math.round(h));
+    const smooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.save();
+    if (iso) {
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + pw, py + ph / 2);
+      ctx.lineTo(px, py + ph);
+      ctx.lineTo(px - pw, py + ph / 2);
+      ctx.closePath();
+      ctx.clip();
+      if (!opts.skipGroundFill) {
+        ctx.fillStyle = baseColor;
+        ctx.fillRect(px - pw, py, pw * 2, ph);
+      }
+    } else {
+      ctx.beginPath();
+      ctx.rect(px, py, pw, ph);
+      ctx.clip();
+      if (!opts.skipGroundFill) {
+        ctx.fillStyle = baseColor;
+        ctx.fillRect(px, py, pw, ph);
+      }
+    }
+
+    const center = iso ? { x: px, y: py + ph / 2 } : { x: px + pw / 2, y: py + ph / 2 };
+    const endpoints = iso
+      ? {
+        n: { x: px - pw / 2, y: py + ph / 4 },
+        e: { x: px + pw / 2, y: py + ph / 4 },
+        s: { x: px + pw / 2, y: py + ph * 0.75 },
+        w: { x: px - pw / 2, y: py + ph * 0.75 }
+      }
+      : {
+        n: { x: center.x, y: py },
+        e: { x: px + pw, y: center.y },
+        s: { x: center.x, y: py + ph },
+        w: { x: px, y: center.y }
+      };
+    const hash = (Number(seed) ^ 0x85ebca6b) >>> 0;
+    const R = mulberry32(hash);
+      const width = Math.max(4, Math.round(Math.min(pw, ph) * (0.52 + R() * 0.06)));
+      const dirtTiles = patterns('dirt', Math.max(pw, ph));
+      const dirtTile = dirtTiles && dirtTiles[hash % dirtTiles.length];
+      const dirtPattern = dirtTile && ctx.createPattern(dirtTile, 'repeat');
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const connected = ['n', 'e', 's', 'w'].filter(side => ports && ports[side]);
+      const paths = [];
+      const curve = (start, end) => {
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const length = Math.max(1, Math.hypot(dx, dy));
+        const bend = (R() - 0.5) * Math.min(pw, ph) * 0.32;
+        return {
+          start,
+          end,
+          control: {
+            x: (start.x + end.x) * 0.5 - (dy / length) * bend,
+            y: (start.y + end.y) * 0.5 + (dx / length) * bend
+          }
+        };
+      };
+
+      if (connected.length === 2) {
+        paths.push(curve(endpoints[connected[0]], endpoints[connected[1]]));
+      } else {
+        for (const side of connected) paths.push(curve(center, endpoints[side]));
+      }
+
+      const strokePaths = (style, lineWidth, alpha = 1) => {
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = style;
+        ctx.lineWidth = lineWidth;
+        for (const path of paths) {
+          ctx.beginPath();
+          ctx.moveTo(path.start.x, path.start.y);
+          ctx.quadraticCurveTo(path.control.x, path.control.y, path.end.x, path.end.y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      };
+
+      if (paths.length) {
+        // Traza continua de borde a borde; así las juntas entre tiles no forman
+        // rosetas. Las bifurcaciones comparten un núcleo corto en el centro.
+        strokePaths('rgba(73,54,32,0.34)', width + Math.max(2, Math.round(width * 0.12)));
+        strokePaths('#9C774B', width);
+        if (dirtPattern) strokePaths(dirtPattern, width, 0.38);
+        strokePaths('rgba(235,211,162,0.18)', Math.max(2, Math.round(width * 0.08)));
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y, width * 0.55, width * 0.42, R() * Math.PI, 0, Math.PI * 2);
+        ctx.fillStyle = '#9C774B';
+      ctx.fill();
+    }
+
+    // Granos sueltos suavizan los bordes entre el firme y el terreno.
+    ctx.fillStyle = 'rgba(87,67,41,0.38)';
+    for (let i = 0; i < 7; i++) {
+      const px0 = center.x + (R() - 0.5) * pw * 0.55;
+      const py0 = center.y + (R() - 0.5) * ph * 0.55;
+      ctx.fillRect(Math.round(px0), Math.round(py0), 1, 1);
+    }
+    ctx.restore();
+    ctx.imageSmoothingEnabled = smooth;
+    return true;
+  }
+
   // Roderas: dos líneas más oscuras a lo largo del camino. Sólo cuando la
   // celda es un tramo recto (si no, un cruce tendría roderas cruzadas).
   function drawRuts(ctx, x, y, w, h, axis, kind) {
@@ -915,7 +1151,7 @@ export function createTextures(deps = {}) {
   }
 
   return {
-    drawPathTile, drawCurbs, drawRuts, clearCache,
+    drawPathTile, drawCurbs, drawPathBlend, drawWindingPathTile, drawRuts, clearCache,
     drawDetailTile, drawBridgeCell, drawBridgePost, drawTransition,
     kindFor: getKind,
     hasPatterns: (kind, size) => !!patterns(kind, size),

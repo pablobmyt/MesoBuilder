@@ -520,14 +520,217 @@ export function createSettlementPlanner(deps) {
     return rects;
   }
 
+  function buildOrganicStreets(geo, buildings, plaza, gates, kind, rng) {
+    const { perC, perR } = geo;
+    const minC = -perC, maxC = perC;
+    const minR = -perR, maxR = perR;
+    const W = maxC - minC + 1;
+    const H = maxR - minR + 1;
+    const cellKey = (c, r) => `${c},${r}`;
+    const blocked = new Set();
+    const network = new Set();
+    const rects = [];
+
+    const markBuilding = (b) => {
+      for (let r = b.r; r < b.r + b.h; r++) {
+        for (let c = b.c; c < b.c + b.w; c++) blocked.add(cellKey(c, r));
+      }
+    };
+    buildings.forEach(markBuilding);
+
+    const inBounds = (c, r) => c >= minC && c <= maxC && r >= minR && r <= maxR;
+    const coordSeed = (c, r, salt = 0) => {
+      let n = (Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663) ^ Math.imul(salt + 17, 2654435761)) >>> 0;
+      n ^= n >>> 16;
+      return (Math.imul(n, 2246822507) >>> 0) / 4294967296;
+    };
+    const isInsidePlaza = (c, r) => !!plaza
+      && c >= plaza.c && c < plaza.c + plaza.w
+      && r >= plaza.r && r < plaza.r + plaza.h;
+
+    const nearestFree = (c, r, preferredR, anchor) => {
+      const target = { c, r };
+      let best = null;
+      let bestDistance = Infinity;
+      for (let radius = 1; radius <= 8; radius++) {
+        for (let dr = -radius; dr <= radius; dr++) {
+          for (let dc = -radius; dc <= radius; dc++) {
+            if (Math.abs(dc) + Math.abs(dr) !== radius) continue;
+            const nc = target.c + dc, nr = target.r + dr;
+            if (!inBounds(nc, nr) || blocked.has(cellKey(nc, nr)) || isInsidePlaza(nc, nr)) continue;
+            const preference = nr === preferredR ? -1.5 : 0;
+            const plazaDistance = anchor
+              ? Math.hypot(nc - anchor.c, nr - anchor.r)
+              : 0;
+            const distance = Math.hypot(dc, dr) + preference + plazaDistance * 0.015;
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              best = { c: nc, r: nr };
+            }
+          }
+        }
+        if (best) return best;
+      }
+      return target;
+    };
+
+    const findRoute = (start, goal, phase) => {
+      if (!start || !goal) return [];
+      const key = (p) => `${p.c},${p.r}`;
+      const open = [{ ...start, g: 0, score: 0 }];
+      const best = new Map([[key(start), 0]]);
+      const parent = new Map();
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      const passable = (c, r, isGoal) => inBounds(c, r)
+        && (isGoal || !blocked.has(cellKey(c, r)));
+      const goalKey = key(goal);
+
+      while (open.length) {
+        let pick = 0;
+        for (let i = 1; i < open.length; i++) {
+          if (open[i].score < open[pick].score) pick = i;
+        }
+        const current = open.splice(pick, 1)[0];
+        const currentKey = key(current);
+        if (currentKey === goalKey) {
+          const route = [];
+          let at = currentKey;
+          while (at) {
+            const [c, r] = at.split(',').map(Number);
+            route.push({ c, r });
+            at = parent.get(at) || null;
+          }
+          return route.reverse();
+        }
+        if (current.g > (best.get(currentKey) ?? Infinity)) continue;
+
+        for (const [dc, dr] of dirs) {
+          const next = { c: current.c + dc, r: current.r + dr };
+          if (!passable(next.c, next.r, key(next) === goalKey)) continue;
+          const nextKey = key(next);
+          const noise = coordSeed(next.c, next.r, phase) * 0.9;
+          const from = parent.get(currentKey);
+          let turn = 0;
+          if (from) {
+            const [pc, pr] = from.split(',').map(Number);
+            const oldC = current.c - pc, oldR = current.r - pr;
+            if (oldC !== dc || oldR !== dr) turn += 0.22;
+            else turn -= 0.14;
+          }
+          const g = current.g + 1 + noise + turn;
+          const h = Math.abs(next.c - goal.c) + Math.abs(next.r - goal.r);
+          if (g >= (best.get(nextKey) ?? Infinity)) continue;
+          best.set(nextKey, g);
+          parent.set(nextKey, currentKey);
+          open.push({ ...next, g, score: g + h });
+        }
+      }
+      return [];
+    };
+
+    const addRoute = (start, goal, phase) => {
+      if (!start || !goal) return;
+      const dx = goal.c - start.c, dy = goal.r - start.r;
+      const distance = Math.hypot(dx, dy);
+      const waypoints = [];
+      if (distance >= 9) {
+        const nx = -dy / distance, ny = dx / distance;
+        const amplitude = Math.min(6, Math.max(2, distance * 0.16));
+        const firstOffset = (rng() < 0.5 ? -1 : 1) * amplitude * (0.55 + rng() * 0.45);
+        const secondOffset = -firstOffset * (0.7 + rng() * 0.5);
+        waypoints.push(
+          {
+            c: Math.round(start.c + dx * 0.36 + nx * firstOffset),
+            r: Math.round(start.r + dy * 0.36 + ny * firstOffset)
+          },
+          {
+            c: Math.round(start.c + dx * 0.7 + nx * secondOffset),
+            r: Math.round(start.r + dy * 0.7 + ny * secondOffset)
+          }
+        );
+      }
+      const routeThrough = (stops) => {
+        const points = [];
+        for (let i = 1; i < stops.length; i++) {
+          const a = nearestFree(stops[i - 1].c, stops[i - 1].r, start.r);
+          const b = nearestFree(stops[i].c, stops[i].r, goal.r);
+          const route = findRoute(a, b, phase * 31 + i);
+          if (!route.length) return [];
+          route.forEach(point => points.push(point));
+        }
+        return points;
+      };
+      const route = routeThrough([start, ...waypoints, goal]) || [];
+      const points = route.length ? route : routeThrough([start, goal]);
+      for (const point of points) {
+        if (!blocked.has(cellKey(point.c, point.r))) network.add(cellKey(point.c, point.r));
+      }
+    };
+
+    const plazaCenter = plaza
+      ? { c: plaza.c + Math.floor(plaza.w / 2), r: plaza.r + Math.floor(plaza.h / 2) }
+      : nearestFree(0, 0, 0);
+    network.add(cellKey(plazaCenter.c, plazaCenter.r));
+
+    const gatePoints = (gates || []).map(g => {
+      if (g.side === 'N') return { c: g.at, r: -perR };
+      if (g.side === 'S') return { c: g.at, r: perR };
+      if (g.side === 'W') return { c: -perC, r: g.at };
+      return { c: perC, r: g.at };
+    });
+    const boundaryPoints = [
+      { c: -1, r: -perR }, { c: 1, r: perR },
+      { c: -perC, r: 1 }, { c: perC, r: -1 }
+    ];
+    (gatePoints.length ? gatePoints : boundaryPoints).forEach((point, index) => {
+      addRoute(plazaCenter, point, index + 1);
+    });
+
+    buildings.forEach((building, index) => {
+      const centerC = building.c + Math.floor(building.w / 2);
+      const candidates = [
+        { c: centerC, r: building.r + building.h },
+        { c: centerC, r: building.r - 1 },
+        { c: building.c - 1, r: building.r + Math.floor(building.h / 2) },
+        { c: building.c + building.w, r: building.r + Math.floor(building.h / 2) }
+      ].filter(point => inBounds(point.c, point.r) && !blocked.has(cellKey(point.c, point.r)));
+      if (!candidates.length) return;
+      let anchor = candidates[0];
+      let target = null;
+      let distance = Infinity;
+      for (const candidate of candidates) {
+        for (const routeKey of network) {
+          const [rc, rr] = routeKey.split(',').map(Number);
+          const d = Math.hypot(candidate.c - rc, candidate.r - rr);
+          if (d < distance) {
+            distance = d;
+            anchor = candidate;
+            target = { c: rc, r: rr };
+          }
+        }
+      }
+      addRoute(anchor, target || plazaCenter, index + 17);
+    });
+
+    for (const point of network) {
+      const [c, r] = point.split(',').map(Number);
+      if (!inBounds(c, r)) continue;
+      rects.push({ c, r, w: 1, h: 1, kind });
+    }
+    return rects;
+  }
+
   // ── Puertas alineadas con las avenidas ──────────────────────────────────
   // Las puertas de la plantilla llevan una posición (`at`) «a ojo». Si esa
   // columna/fila no es una avenida real, la calle muere contra el lienzo: se ve
   // la calzada llegar a la muralla y cortarse. Aquí cada puerta se desplaza a la
   // avenida LIBRE más cercana (columna o fila que cruza todo el asentamiento).
-  function snapGatesToStreets(geo, gates) {
+  function snapGatesToStreets(geo, gates, streets) {
     const list = (gates || []).map(g => ({ ...g }));
     if (!list.length) return list;
+    // El trazado orgánico ya nace exactamente en estas puertas; moverlas hacia
+    // una avenida rectangular volvería a imponer la retícula que se elimina.
+    if (streets) return list;
     const { perC, perR } = geo;
     const rects = buildStreets(geo, STREET_ROAD);
     const W = perC * 2 + 1;
@@ -801,10 +1004,23 @@ export function createSettlementPlanner(deps) {
       pieces.forEach(p => buildings.push(p));
     });
 
-    const streets = buildStreets(geo, epoch === 'urss' ? STREET_CONCRETE : STREET_ROAD);
+    const plaza = type === 'capital'
+      ? { c: geo.core.c + 1, r: geo.core.r + geo.core.h - 7, w: 7, h: 7 }
+      : type === 'village'
+        ? { c: geo.core.c, r: geo.core.r, w: geo.core.w, h: geo.core.h }
+        : null;
+    if (plaza) {
+      plaza.centerC = plaza.c + Math.floor(plaza.w / 2);
+      plaza.centerR = plaza.r + Math.floor(plaza.h / 2);
+    }
+    const relativeStreets = buildOrganicStreets(
+      geo, buildings, plaza, cfg.gates,
+      epoch === 'urss' ? STREET_CONCRETE : STREET_ROAD,
+      rng
+    );
     // Las puertas se colocan sobre las AVENIDAS reales: así la calle siempre
     // desemboca en un vano y no se ve la calzada cortada contra el lienzo.
-    geo.gates = snapGatesToStreets(geo, cfg.gates);
+    geo.gates = snapGatesToStreets(geo, cfg.gates, relativeStreets);
     const withoutWall = !!(cfg.noWallEpochs && cfg.noWallEpochs.indexOf(epoch) >= 0);
     const walls = (cfg.wall && !withoutWall)
       ? buildWalls(geo)
@@ -812,14 +1028,11 @@ export function createSettlementPlanner(deps) {
     // Sin muralla (capital URSS) las avenidas siguen teniendo control de acceso
     const gateList = walls.gates.length ? walls.gates : (withoutWall ? geo.gates : []);
     const props = cfg.props ? buildProps(geo, epoch, rng) : [];
-    const plaza = type === 'capital'
-      ? { c: cx + geo.core.c + 1, r: cy + geo.core.r + geo.core.h - 7, w: 7, h: 7 }
-      : type === 'village'
-        ? { c: cx + geo.core.c, r: cy + geo.core.r, w: geo.core.w, h: geo.core.h }
-        : null;
     if (plaza) {
-      plaza.centerC = plaza.c + Math.floor(plaza.w / 2);
-      plaza.centerR = plaza.r + Math.floor(plaza.h / 2);
+      plaza.c += cx;
+      plaza.r += cy;
+      plaza.centerC += cx;
+      plaza.centerR += cy;
     }
 
     // Extensión total (incluye muralla) para reservar terreno y limpiar
@@ -835,7 +1048,7 @@ export function createSettlementPlanner(deps) {
       plaza,
       blocks: geo.blocks.map(b => ({ c: cx + b.c, r: cy + b.r, w: b.w, h: b.h, district: b.district, cell: b.cell })),
       buildings: buildings.map(p => ({ c: cx + p.c, r: cy + p.r, w: p.w, h: p.h, type: p.type, district: p.district })),
-      streets: streets.map(s => ({ c: cx + s.c, r: cy + s.r, w: s.w, h: s.h, kind: s.kind })),
+      streets: relativeStreets.map(s => ({ c: cx + s.c, r: cy + s.r, w: s.w, h: s.h, kind: s.kind })),
       walls: {
         segments: walls.segments.map(s => ({ c: cx + s.c, r: cy + s.r, w: s.w, h: s.h, orient: s.orient })),
         towers: walls.towers.map(t => ({ c: cx + t.c, r: cy + t.r, w: t.w, h: t.h })),

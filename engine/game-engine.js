@@ -1365,10 +1365,8 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
   const seed = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663)) >>> 0;
   // ¿Hay arte recortado para el suelo de este bioma? Sustituye al relleno plano,
   // pero conserva las capas de unión y animación para que no parezca una pegatina.
-  // Los CAMINOS (`road` y `concrete_road`) se dejan como están a propósito:
-  // llevan empedrado por piezas, bordillos automáticos y puentes de madera, y un
-  // cambio de baldosa ahí se los comería (para eso está `suelo_pavimento`, que se
-  // puede recortar y conectar cuando se decida cómo combinar los bordillos).
+  // Los caminos se dibujan en una capa aparte para distinguir senderos, plazas
+  // y puentes; aquí se conserva el suelo de las demás celdas.
   let paintedGroundArt = false;
   if (biome !== 'road' && biome !== 'concrete_road') {
     const claveSuelo = claveDeSueloPara(biome);
@@ -1424,15 +1422,25 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
       } else {
         const kind = biome === 'concrete_road' ? 'concrete' : pathKindAt(c, r);
         const axis = bridgeAxisAt(c, r);
+        const paved = isImportantPathTerrainCell(c, r);
+        const ports = {
+          n: isPathCell(c, r - 1), e: isPathCell(c + 1, r),
+          s: isPathCell(c, r + 1), w: isPathCell(c - 1, r)
+        };
         if (axis) {
           textures.drawBridgeCell(g, px, py, tw, th, axis, seed, 'wood', texOpts);
-        } else {
+        } else if (paved) {
           textures.drawPathTile(g, px, py, tw, th, kind, seed, texOpts);
           const closed = {
-            n: !isPathCell(c, r - 1), e: !isPathCell(c + 1, r),
-            s: !isPathCell(c, r + 1), w: !isPathCell(c - 1, r)
+            n: !ports.n, e: !ports.e, s: !ports.s, w: !ports.w
           };
           textures.drawCurbs(g, px, py, tw, th, closed, kind, texOpts);
+        } else {
+          const groundBiome = pathGroundBiomeAt(c, r);
+          drawWindingPathGround(g, px, py, tw, th, groundBiome, seed, iso);
+          textures.drawWindingPathTile(g, px, py, tw, th, ports, seed, getGroundBaseColor(groundBiome), {
+            ...texOpts, skipGroundFill: true
+          });
         }
       }
     } else if (biome !== 'water') {
@@ -4736,6 +4744,73 @@ function isPathCell(c, r) {
   return false;
 }
 
+function pathGroundBiomeAt(c, r) {
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+  for (let radius = 1; radius <= 8; radius++) {
+    const counts = new Map();
+    for (const [dc, dr] of dirs) {
+      const biome = tileBiome[r + dr * radius] && tileBiome[r + dr * radius][c + dc * radius];
+      if (!biome || biome === 'road' || biome === 'concrete_road' || biome === 'canal_road' ||
+          biome === 'water' || biome === 'deep_water') continue;
+      counts.set(biome, (counts.get(biome) || 0) + 1);
+    }
+    if (counts.size) {
+      return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    }
+  }
+  return 'alluvial';
+}
+
+function drawWindingPathGround(target, x, y, w, h, biome, seed, iso) {
+  target.save();
+  target.beginPath();
+  if (iso) {
+    target.moveTo(x, y);
+    target.lineTo(x + w / 2, y + h / 2);
+    target.lineTo(x, y + h);
+    target.lineTo(x - w / 2, y + h / 2);
+  } else {
+    target.rect(x, y, w, h);
+  }
+  target.closePath();
+  target.clip();
+  target.fillStyle = getGroundBaseColor(biome);
+  target.fillRect(iso ? x - w : x, y, iso ? w * 2 : w, h);
+  textures.drawDetailTile(target, x, y, w, h, biome, seed, iso ? { iso: true } : {});
+  target.restore();
+}
+
+function isPlazaTerrainCell(c, r) {
+  try {
+    return (window._VILLAGES || []).some(village => {
+      const plaza = village && village.plaza;
+      return plaza
+        && c >= plaza.c && c < plaza.c + plaza.w
+        && r >= plaza.r && r < plaza.r + plaza.h;
+    });
+  } catch (e) {
+    return false;
+  }
+}
+
+const PAVED_LANDMARK_TYPES = new Set([
+  'ziggurat', 'temple', 'mesopotamian_temple', 'observatory', 'market',
+  'mesopotamian_baths', 'mesopotamian_arch', 'mesopotamian_gate_v',
+  'soviet_monument', 'party_hq', 'steel_foundry', 'checkpoint_gate'
+]);
+
+function isImportantPathTerrainCell(c, r) {
+  if (isPlazaTerrainCell(c, r)) return true;
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const cell = grid[r + dr] && grid[r + dr][c + dc];
+      const type = typeof cell === 'string' ? cell : (cell && cell.type);
+      if (type && PAVED_LANDMARK_TYPES.has(type)) return true;
+    }
+  }
+  return false;
+}
+
 // Material del firme de una celda: hormigón en la época soviética, losa de
 // piedra caliza en Mesopotamia.
 function pathKindAt(c, r) {
@@ -4749,8 +4824,7 @@ function pathKindAt(c, r) {
   return ((window._currentEpoch || 'mesopotamia') === 'urss') ? 'concrete' : 'stone';
 }
 
-// Dibuja una celda de camino completa: textura determinista + bordillos de
-// autotiling + roderas en los tramos rectos.
+// Dibuja una celda de camino como sendero, salvo plazas y puentes.
 function drawPathCell(c, r, x, y, w, h, opts = {}) {
   const kind = opts.kind || pathKindAt(c, r);
   const iso = !!opts.iso;
@@ -4769,23 +4843,34 @@ function drawPathCell(c, r, x, y, w, h, opts = {}) {
     if (textures.drawPathTile(ctx, x, y, w, h, 'wood', variant, { iso })) return;
   }
 
-  if (!textures.drawPathTile(ctx, x, y, w, h, kind, variant, { iso })) {
-    // Sin canvas fuera de pantalla (entorno sin DOM): relleno plano de respaldo.
-    ctx.fillStyle = kind === 'concrete' ? '#8B8F97' : '#C9B286';
-    if (iso) ctx.fillRect(x - w * 0.5, y, w, h * 0.5);
-    else ctx.fillRect(x, y, w, h);
-    return;
-  }
   const closed = {
     n: !isPathCell(c, r - 1),
     e: !isPathCell(c + 1, r),
     s: !isPathCell(c, r + 1),
     w: !isPathCell(c - 1, r)
   };
-  textures.drawCurbs(ctx, x, y, w, h, closed, kind, { iso });
-  const horiz = isPathCell(c - 1, r) && isPathCell(c + 1, r) && !isPathCell(c, r - 1) && !isPathCell(c, r + 1);
-  const vert = isPathCell(c, r - 1) && isPathCell(c, r + 1) && !isPathCell(c - 1, r) && !isPathCell(c + 1, r);
-  if (horiz || vert) textures.drawRuts(ctx, x, y, w, h, horiz ? 'h' : 'v', kind);
+  if (isImportantPathTerrainCell(c, r)) {
+    if (!textures.drawPathTile(ctx, x, y, w, h, kind, variant, { iso })) {
+      ctx.fillStyle = kind === 'concrete' ? '#8B8F97' : '#C9B286';
+      if (iso) ctx.fillRect(x - w * 0.5, y, w, h * 0.5);
+      else ctx.fillRect(x, y, w, h);
+      return;
+    }
+    textures.drawCurbs(ctx, x, y, w, h, closed, kind, { iso });
+    const horiz = isPathCell(c - 1, r) && isPathCell(c + 1, r) && !isPathCell(c, r - 1) && !isPathCell(c, r + 1);
+    const vert = isPathCell(c, r - 1) && isPathCell(c, r + 1) && !isPathCell(c - 1, r) && !isPathCell(c + 1, r);
+    if (horiz || vert) textures.drawRuts(ctx, x, y, w, h, horiz ? 'h' : 'v', kind);
+    return;
+  }
+
+  const ports = {
+    n: !closed.n, e: !closed.e, s: !closed.s, w: !closed.w
+  };
+  const groundBiome = pathGroundBiomeAt(c, r);
+  drawWindingPathGround(ctx, x, y, w, h, groundBiome, variant, iso);
+  textures.drawWindingPathTile(
+    ctx, x, y, w, h, ports, variant, getGroundBaseColor(groundBiome), { iso, skipGroundFill: true }
+  );
 }
 
 // ¿Está libre el rectángulo donde va a ir el asentamiento?
@@ -5953,6 +6038,12 @@ function worldShiftEverything(dc, dr, oldCols, oldRows) {
     if (Number.isFinite(v.minR)) v.minR += dr;
     if (Number.isFinite(v.maxR)) v.maxR += dr;
     worldShiftList(v.houses, dc, dr);
+    if (v.plaza && typeof v.plaza === 'object') {
+      if (Number.isFinite(v.plaza.c)) v.plaza.c += dc;
+      if (Number.isFinite(v.plaza.r)) v.plaza.r += dr;
+      if (Number.isFinite(v.plaza.centerC)) v.plaza.centerC += dc;
+      if (Number.isFinite(v.plaza.centerR)) v.plaza.centerR += dr;
+    }
   });
   // Puertas de muralla
   (window._GATES || []).forEach(g => { if (g) { g.c += dc; g.r += dr; } });
@@ -13548,18 +13639,152 @@ function startHomePrologueFamilyBriefing() {
   }
 }
 
-// Carve a simple Manhattan road between two tiles (inclusive)
+// Senda sinuosa entre dos puntos. Las curvas no se improvisan al dibujar: se
+// decide una ruta completa que rodea agua y construcciones y luego se pinta.
 function carveRoadPath(c1, r1, c2, r2) {
-  let x = c1, y = r1;
-  while (x !== c2 || y !== r2) {
-    try {
-      // mark biome as road terrain so it's rendered as dirt path
-      if (tileBiome[y] && tileBiome[y][x] !== 'road') tileBiome[y][x] = 'road';
-    } catch (e) {}
-    if (x !== c2) x += (c2 > x) ? 1 : -1;
-    else if (y !== r2) y += (r2 > y) ? 1 : -1;
+  const start = { c: Math.round(c1), r: Math.round(r1) };
+  const goal = { c: Math.round(c2), r: Math.round(r2) };
+  const key = (c, r) => r * COLS + c;
+  const same = (a, b) => a.c === b.c && a.r === b.r;
+  const seed = (c, r, salt = 0) => {
+    let n = (Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663) ^ Math.imul(salt + 31, 2654435761)) >>> 0;
+    n ^= n >>> 16;
+    return (Math.imul(n, 2246822507) >>> 0) / 4294967296;
+  };
+  const blocked = (c, r, allow) => {
+    if (c < 1 || r < 1 || c >= COLS - 1 || r >= ROWS - 1) return true;
+    if (allow && allow.c === c && allow.r === r) return false;
+    if (grid[r] && grid[r][c]) return true;
+    const biome = tileBiome[r] && tileBiome[r][c];
+    return biome === 'water' || biome === 'deep_water' || isRiver(c, r);
+  };
+  const nearestFree = (point) => {
+    if (!blocked(point.c, point.r, null)) return point;
+    for (let radius = 1; radius <= 14; radius++) {
+      for (let dr = -radius; dr <= radius; dr++) {
+        for (let dc = -radius; dc <= radius; dc++) {
+          if (Math.abs(dc) + Math.abs(dr) !== radius) continue;
+          const candidate = { c: point.c + dc, r: point.r + dr };
+          if (!blocked(candidate.c, candidate.r, null)) return candidate;
+        }
+      }
+    }
+    return point;
+  };
+  const routeSegment = (from, to, phase) => {
+    const heap = [];
+    const gScore = new Float64Array(COLS * ROWS);
+    gScore.fill(Infinity);
+    const parents = new Int32Array(COLS * ROWS);
+    parents.fill(-1);
+    const closed = new Uint8Array(COLS * ROWS);
+    const push = node => {
+      heap.push(node);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p].f <= node.f) break;
+        heap[i] = heap[p];
+        i = p;
+      }
+      heap[i] = node;
+    };
+    const pop = () => {
+      const first = heap[0];
+      const last = heap.pop();
+      if (heap.length && last) {
+        let i = 0;
+        while (true) {
+          let child = i * 2 + 1;
+          if (child >= heap.length) break;
+          if (child + 1 < heap.length && heap[child + 1].f < heap[child].f) child++;
+          if (heap[child].f >= last.f) break;
+          heap[i] = heap[child];
+          i = child;
+        }
+        heap[i] = last;
+      }
+      return first;
+    };
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const startKey = key(from.c, from.r);
+    gScore[startKey] = 0;
+    push({ c: from.c, r: from.r, g: 0, f: Math.abs(from.c - to.c) + Math.abs(from.r - to.r), dir: -1 });
+
+    while (heap.length) {
+      const current = pop();
+      const currentKey = key(current.c, current.r);
+      if (closed[currentKey]) continue;
+      closed[currentKey] = 1;
+      if (current.c === to.c && current.r === to.r) {
+        const route = [];
+        let at = currentKey;
+        while (at >= 0) {
+          route.push({ c: at % COLS, r: Math.floor(at / COLS) });
+          at = parents[at];
+        }
+        return route.reverse();
+      }
+
+      for (let dir = 0; dir < dirs.length; dir++) {
+        const [dc, dr] = dirs[dir];
+        const nc = current.c + dc, nr = current.r + dr;
+        if (nc < 1 || nr < 1 || nc >= COLS - 1 || nr >= ROWS - 1) continue;
+        const nextKey = key(nc, nr);
+        if (closed[nextKey] || blocked(nc, nr, to)) continue;
+        const roughness = seed(nc, nr, phase) * 0.75;
+        const turn = current.dir >= 0 && current.dir !== dir ? 0.32 : 0;
+        const nextG = current.g + 1 + roughness + turn;
+        if (nextG >= gScore[nextKey]) continue;
+        gScore[nextKey] = nextG;
+        parents[nextKey] = currentKey;
+        const heuristic = Math.abs(nc - to.c) + Math.abs(nr - to.r);
+        push({ c: nc, r: nr, g: nextG, f: nextG + heuristic, dir });
+      }
+    }
+    return [];
+  };
+
+  const dx = goal.c - start.c, dy = goal.r - start.r;
+  const distance = Math.hypot(dx, dy);
+  const stops = [start];
+  if (distance >= 12) {
+    const nx = -dy / distance, ny = dx / distance;
+    const routePhase = seed(start.c, start.r, goal.c - goal.r);
+    const amplitude = Math.min(11, Math.max(3, distance * 0.18));
+    const side = routePhase < 0.5 ? -1 : 1;
+    stops.push(
+      nearestFree({
+        c: Math.round(start.c + dx * 0.34 + nx * amplitude * side),
+        r: Math.round(start.r + dy * 0.34 + ny * amplitude * side)
+      }),
+      nearestFree({
+        c: Math.round(start.c + dx * 0.68 - nx * amplitude * side * 0.8),
+        r: Math.round(start.r + dy * 0.68 - ny * amplitude * side * 0.8)
+      })
+    );
   }
-  try { if (tileBiome[y] && tileBiome[y][x] !== 'road') tileBiome[y][x] = 'road'; } catch (e) {}
+  stops.push(goal);
+
+  const route = [];
+  for (let i = 1; i < stops.length; i++) {
+    const a = nearestFree(stops[i - 1]), b = nearestFree(stops[i]);
+    const segment = routeSegment(a, b, i * 17 + Math.round(distance));
+    if (!segment.length) return;
+    for (const point of segment) {
+      if (!route.length || !same(route[route.length - 1], point)) route.push(point);
+    }
+  }
+
+  const roadBiome = (window._currentEpoch || 'mesopotamia') === 'urss'
+    ? 'concrete_road'
+    : 'road';
+  for (const point of route) {
+    if (grid[point.r] && grid[point.r][point.c]) continue;
+    const current = tileBiome[point.r] && tileBiome[point.r][point.c];
+    if (current === 'water' || current === 'deep_water') continue;
+    tileBiome[point.r][point.c] = roadBiome;
+  }
 }
 
 // Spawn a small organized village near a base col/row
@@ -16905,8 +17130,7 @@ function drawBuilding(col, row, type, alpha) {
     for (let ry = 0; ry < 3; ry++) for (let rx = 0; rx < 4; rx++) ctx.fillRect(x + pad + rx * (DT * 0.22), y + DT * 0.34 + ry * (DT * 0.18), DT * 0.18, DT * 0.14);
   } else if (PATH_BUILDING_TYPES.has(type)) {
     // ── CAMINO ────────────────────────────────────────────────
-    // Textura de empedrado a la resolución real de la celda + bordillos de
-    // autotiling. Antes eran tres tablones planos sobre un rectángulo marrón.
+    // Mantiene las mismas reglas de sendero, plaza y puente que el mapa.
     drawPathCell(col, row, x, y, DT, DT, {
       kind: type === 'concrete_road' ? 'concrete' : pathKindAt(col, row),
       iso: false
@@ -20410,7 +20634,7 @@ function render(frame = null) {
         } else {
           const biome = tileBiome[r][c] || 'sand';
           if (biome === 'road') {
-            // Suelo de camino: textura de empedrado recortada al rombo.
+            // Sendero orgánico recortado al rombo; las plazas conservan el empedrado.
             drawPathCell(c, r, x, y, w, h, { kind: pathKindAt(c, r), iso: true });
           } else if (biome === 'concrete_road') {
             drawPathCell(c, r, x, y, w, h, { kind: 'concrete', iso: true });
@@ -20459,8 +20683,7 @@ function render(frame = null) {
                 const nx = x + sx * sw;
                 const ny = y + sy * sw;
                 if (biome === 'road' || biome === 'concrete_road') {
-                  // El firme ya no se pica en subcuadros planos: una sola textura
-                  // de empedrado por celda (se dibuja en el primer subcuadro).
+                  // Una sola textura de camino por celda (se dibuja en el primer subcuadro).
                   if (sx === 0 && sy === 0) drawPathCell(c, r, x, y, tileSize, tileSize, { kind: pathKindAt(c, r) });
                   continue;
                 } else if (biome === 'canal_road') {
@@ -20476,7 +20699,7 @@ function render(frame = null) {
             }
           } else {
             if (biome === 'road' || biome === 'concrete_road') {
-              // Suelo de camino: empedrado + bordillos de autotiling.
+              // Sendero orgánico fuera de plazas; el empedrado se reserva a estas.
               drawPathCell(c, r, x, y, tileSize, tileSize, { kind: pathKindAt(c, r) });
             } else if (biome === 'canal_road') {
               // Corredor logístico: tierra apisonada, no calzada.
