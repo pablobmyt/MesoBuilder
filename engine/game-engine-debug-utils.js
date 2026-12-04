@@ -188,7 +188,7 @@ export function createDebugTools(deps) {
     wall_segment: '#6f6050', wall_tower: '#8f7565', tower: '#8f7565', watchtower: '#a09080',
     road: '#cdbd8e', concrete_road: '#a2a8b0',
     well: '#7ec8ff', fountain: '#48b4ff', lamp_post: '#6a6a6a', soviet_streetlight: '#5a5a64',
-    soviet_monument: '#a24444', pottery: '#e08868', sheepfold: '#dcc79a', dock: '#b5a184'
+    statue: '#b8a36a', soviet_monument: '#a24444', pottery: '#e08868', sheepfold: '#dcc79a', dock: '#b5a184'
   };
   // Colores de terreno/bioma.
   const BIOME_COLORS = {

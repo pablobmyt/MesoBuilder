@@ -2320,6 +2320,28 @@
       "ajusteHuella": true,
       "animaciones": {},
       "hoja": "data/sheets/Alfareria.png"
+    },
+    "statue": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 60,
+          "y": 117,
+          "w": 386,
+          "h": 637
+        },
+        "iso": {
+          "x": 491,
+          "y": 102,
+          "w": 411,
+          "h": 670
+        }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/Estatua.png"
     }
   }
 }

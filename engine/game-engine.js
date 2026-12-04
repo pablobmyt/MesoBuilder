@@ -62,7 +62,7 @@ import { buildTreeTemplates, drawTreePixels, treeSwayPhase, treeSwayBitmap, TREE
 import { drawAnimal, setAnimalArtProvider } from './animal-art.js';
 import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
 import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
-import { drawAnimatedWater, drawWaterTile, waterNeighboursFor } from './water/water-art.js';
+import { drawAnimatedWater, drawWaterTile, preloadWaterSheet, waterNeighboursFor } from './water/water-art.js';
 // Iconos dibujados en lienzo (inventario y biblioteca de sprites). Puras: sólo
 // dependen de su `ctx` y de los caches globales, así que viven fuera del monolito.
 import { drawRegisteredIcon, drawItemIcon } from './game-engine-icons.js';
@@ -1011,7 +1011,7 @@ let mapCacheIso = null;      // terrain cache for isometric view   (zoom=1 base)
 let mapCacheDirty = true;
 let _terrainOverviewCanvas = null;
 let _terrainOverviewDirty = true;
-const TERRAIN_OVERVIEW_PAD = 96;
+const TERRAIN_OVERVIEW_CELL_PX = 8;
 // Banda nueva durante expansión incremental. La caché antigua se conserva
 // desplazada y sólo esta región se dibuja con el detalle real.
 let _terrainGrowthUntil = 0;
@@ -1021,6 +1021,14 @@ let _terrainGrowthUntil = 0;
 let _pendingCacheGrow = null;
 let _rebuildMapTimer = null;
 let _rebuildMapAsyncRunning = false;
+preloadWaterSheet().catch(error => console.warn('[agua] ' + error.message));
+try {
+  window.addEventListener('meso:water-sprite-ready', () => {
+    mapCacheDirty = true;
+    _terrainOverviewDirty = true;
+    rebuildMapCacheDebounced(0);
+  }, { once: true });
+} catch (e) {}
 
 function getBiomeFillColor(biome) {
   const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
@@ -1194,12 +1202,16 @@ function setupMapEditorUI() { return standaloneEditorUtils.setupMapEditorUI(); }
 function biomeEdgeKind(b) {
   if (!b) return 'none';
   if (b === 'water' || b === 'deep_water') return 'water';
-  if (b === 'grass' || b === 'riparian') return 'grass';
+  if (b === 'grass') return 'grass';
+  if (b === 'riparian') return 'riparian';
   if (b === 'forest') return 'forest';
   if (b === 'marsh') return 'marsh';
   if (b === 'hills') return 'hills';
   if (b === 'road' || b === 'concrete_road' || b === 'canal_road') return 'road';
-  return 'sand';   // sand, steppe, alluvial, saline…
+  if (b === 'alluvial') return 'alluvial';
+  if (b === 'steppe') return 'steppe';
+  if (b === 'saline') return 'saline';
+  return 'sand';
 }
 
 function biomeEdgeNeighbours(r, c) {
@@ -1253,10 +1265,10 @@ const SUELO_POR_BIOMA = {
 let _cacSueloArte = { clave: null, mapa: {} };
 function claveDeSueloPara(bioma) {
   try {
-    // El recorte debe habilitarse explícitamente. `suelo_agua` aún no tiene
-    // vistas nuevas en entity-views.json y resolver su arte legado completo
-    // puede cubrir zonas completas del mapa durante el volcado.
-    if (window._mesoSueloRecortes !== true) return null;
+    // Cualquier usuario puede desactivar los recortes desde MesoEntityViews.
+    // Si no se ha elegido nada, un recorte `_sup`/`_iso` válido se usa al
+    // arrancar; nunca se cae al sprite legado completo.
+    if (window._mesoSueloRecortes === false) return null;
     const base = SUELO_POR_BIOMA[bioma];
     if (!base) return null;
     const clave = ((viewMode === 'iso') ? '_iso' : '_sup') + '|' + _versionArteEntidades;
@@ -1351,27 +1363,25 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
   const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
   const noise = ((c * 7 + r * 13) % 11) * 0.8;
   const seed = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663)) >>> 0;
-  // ¿Hay arte recortado para el suelo de este bioma? Entonces la baldosa SUSTITUYE
-  // al relleno plano, a las transiciones entre biomas y al detalle procedural: si
-  // se pintaran encima, el arte no se vería y seguiríamos mezclando los dos estilos.
+  // ¿Hay arte recortado para el suelo de este bioma? Sustituye al relleno plano,
+  // pero conserva las capas de unión y animación para que no parezca una pegatina.
   // Los CAMINOS (`road` y `concrete_road`) se dejan como están a propósito:
   // llevan empedrado por piezas, bordillos automáticos y puentes de madera, y un
   // cambio de baldosa ahí se los comería (para eso está `suelo_pavimento`, que se
   // puede recortar y conectar cuando se decida cómo combinar los bordillos).
+  let paintedGroundArt = false;
   if (biome !== 'road' && biome !== 'concrete_road') {
     const claveSuelo = claveDeSueloPara(biome);
     if (claveSuelo && pintarSueloConArte(g, claveSuelo, px, py, tw, th, iso, seed)) {
-      // El agua conserva la animación: las ondas se pintan por fotograma ENCIMA
-      // de la caché (`drawWaterAnimCell`), así que la baldosa se sigue viendo.
-      return;
+      paintedGroundArt = true;
     }
   }
-  if (iso) {
+  if (!paintedGroundArt && iso) {
     if (biome === 'road') {
       g.fillStyle = isUrss ? `rgb(${130+noise|0},${134+noise|0},${140+noise|0})` : `rgb(${210+noise|0},${180+noise|0},${130+noise|0})`;
     } else if (biome === 'concrete_road') {
       g.fillStyle = `rgb(${140+noise|0},${144+noise|0},${150+noise|0})`;
-    } else {
+    } else if (!paintedGroundArt) {
       g.fillStyle = getGroundBaseColor(biome);
     }
     g.beginPath();
@@ -1380,7 +1390,7 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
     g.lineTo(px,        py + h1);
     g.lineTo(px - w1/2, py + h1/2);
     g.closePath(); g.fill();
-  } else {
+  } else if (!paintedGroundArt) {
     if (biome === 'road') {
       g.fillStyle = isUrss ? `rgb(${130+noise|0},${134+noise|0},${140+noise|0})` : `rgb(${210+noise|0},${180+noise|0},${130+noise|0})`;
     } else if (biome === 'concrete_road') {
@@ -1395,11 +1405,19 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
   // fotograma previo a tener caché). Se pintan aquí también.
   try {
     const texOpts = iso ? { iso: true } : {};
-    // Los biomas siguen siendo datos de juego; solo el agua marca el terreno visible.
-    if (biome !== 'road' && biome !== 'concrete_road') {
-      const kind = biomeEdgeKind(biome);
-      if (kind === 'water') textures.drawTransition(g, px, py, th, kind, biomeEdgeNeighbours(r, c), seed, texOpts);
-    }
+    const kind = biomeEdgeKind(biome);
+    const paintTransition = () => {
+      if (kind === 'road') return;
+      textures.drawTransition(g, px, py, th, kind, biomeEdgeNeighbours(r, c), seed, {
+        ...texOpts,
+        urss: (window._currentEpoch || 'mesopotamia') === 'urss',
+        width: tw,
+        height: th,
+        col: c,
+        row: r
+      });
+    };
+    if (kind === 'water') paintTransition();
     if (biome === 'road' || biome === 'concrete_road' || biome === 'canal_road') {
       if (biome === 'canal_road') {
         // Corredor logístico: tierra apisonada (sin textura de calzada)
@@ -1423,6 +1441,10 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
       const neighbours = waterNeighboursFor(c, r, (nc, nr) => isWaterPaintCell(nc, nr));
       drawWaterTile(g, px, py, tw, th, neighbours, seed, { iso, urss: isUrss });
     }
+    // Los caminos llevan su propio borde. El resto cruza las fronteras con
+    // dither y esquinas después del detalle, para que la unión siempre quede
+    // visible incluso cuando hay un sprite de suelo.
+    if (kind !== 'road' && kind !== 'water') paintTransition();
   } catch (e) {}
 }
 
@@ -1441,40 +1463,51 @@ function isoTerrainCacheGeometry(cols, rows) {
 function rebuildTerrainOverview() {
   try {
     if (!_terrainOverviewCanvas) _terrainOverviewCanvas = document.createElement('canvas');
-    const w = COLS + TERRAIN_OVERVIEW_PAD * 2;
-    const h = ROWS + TERRAIN_OVERVIEW_PAD * 2;
+    const cellPx = TERRAIN_OVERVIEW_CELL_PX;
+    const worldW = COLS;
+    const worldH = ROWS;
+    const w = worldW * cellPx;
+    const h = worldH * cellPx;
     if (_terrainOverviewCanvas.width !== w || _terrainOverviewCanvas.height !== h) {
       _terrainOverviewCanvas.width = w;
       _terrainOverviewCanvas.height = h;
     }
+    _terrainOverviewCanvas._cellPixels = cellPx;
     const g = _terrainOverviewCanvas.getContext('2d');
-    const image = g.createImageData(w, h);
-    const data = image.data;
-    const colorCache = Object.create(null);
-    const rgbaForColor = (hex) => {
-      if (colorCache[hex]) return colorCache[hex];
-      const value = parseInt(hex.slice(1), 16);
-      return colorCache[hex] = [(value >> 16) & 255, (value >> 8) & 255, value & 255, 255];
-    };
-    for (let y = 0; y < h; y++) {
-      const worldR = y - TERRAIN_OVERVIEW_PAD;
-      const r = Math.max(0, Math.min(ROWS - 1, worldR));
-      for (let x = 0; x < w; x++) {
-        const worldC = x - TERRAIN_OVERVIEW_PAD;
-        const c = Math.max(0, Math.min(COLS - 1, worldC));
-        const inside = worldC === c && worldR === r;
-        const biome = inside && isWaterPaintCell(c, r)
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, w, h);
+    for (let cy = 0; cy < worldH; cy++) {
+      const r = cy;
+      for (let cx = 0; cx < worldW; cx++) {
+        const c = cx;
+        const biome = isWaterPaintCell(c, r)
           ? 'water'
           : (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
-        const rgba = rgbaForColor(getGroundBaseColor(biome));
-        const offset = (y * w + x) * 4;
-        data[offset] = rgba[0];
-        data[offset + 1] = rgba[1];
-        data[offset + 2] = rgba[2];
-        data[offset + 3] = 255;
+        const ox = cx * cellPx, oy = cy * cellPx;
+        const seed = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663)) >>> 0;
+        const road = biome === 'road' || biome === 'concrete_road' || biome === 'canal_road';
+        g.fillStyle = getGroundBaseColor(biome);
+        g.fillRect(ox, oy, cellPx, cellPx);
+        if (road) {
+          g.fillStyle = 'rgba(255,255,255,0.13)';
+          g.fillRect(ox + 1, oy + 1, 3, 2);
+          g.fillRect(ox + 5, oy + 5, 2, 1);
+          g.fillStyle = 'rgba(0,0,0,0.12)';
+          g.fillRect(ox, oy + 4, cellPx, 1);
+          g.fillRect(ox + 4, oy, 1, cellPx);
+        } else if (biome === 'water' || biome === 'deep_water') {
+          g.fillStyle = 'rgba(190,235,255,0.28)';
+          g.fillRect(ox + (seed & 1), oy + 2, 5, 1);
+          g.fillStyle = 'rgba(20,70,120,0.20)';
+          g.fillRect(ox + ((seed >>> 3) & 2), oy + 6, 4, 1);
+        } else {
+          g.fillStyle = 'rgba(255,255,255,0.11)';
+          g.fillRect(ox + (seed & 7), oy + ((seed >>> 3) & 7), 1, 1);
+          g.fillStyle = 'rgba(60,45,20,0.10)';
+          g.fillRect(ox + ((seed >>> 5) & 7), oy + ((seed >>> 9) & 7), 2, 1);
+        }
       }
     }
-    g.putImageData(image, 0, 0);
     _terrainOverviewDirty = false;
     return true;
   } catch (e) {
@@ -1483,10 +1516,13 @@ function rebuildTerrainOverview() {
 }
 
 function drawTerrainOverview(targetCtx, W, H, force = false) {
-  if ((!force && zoom >= 0.22) || window.currentInterior) return false;
+  if ((!force && zoom >= 0.82) || window.currentInterior) return false;
+  const cellPx = TERRAIN_OVERVIEW_CELL_PX;
+  const expectedW = COLS * cellPx;
+  const expectedH = ROWS * cellPx;
   if (_terrainOverviewDirty || !_terrainOverviewCanvas ||
-      _terrainOverviewCanvas.width !== COLS + TERRAIN_OVERVIEW_PAD * 2 ||
-      _terrainOverviewCanvas.height !== ROWS + TERRAIN_OVERVIEW_PAD * 2) {
+      _terrainOverviewCanvas.width !== expectedW ||
+      _terrainOverviewCanvas.height !== expectedH) {
     if (!rebuildTerrainOverview()) return false;
   }
   targetCtx.save();
@@ -1494,21 +1530,22 @@ function drawTerrainOverview(targetCtx, W, H, force = false) {
   if (viewMode === 'iso') {
     const iso = getIsoTileSize();
     targetCtx.transform(
-      iso.w / 2, iso.h / 2,
-      -iso.w / 2, iso.h / 2,
+      iso.w / (2 * cellPx), iso.h / (2 * cellPx),
+      -iso.w / (2 * cellPx), iso.h / (2 * cellPx),
       camX, camY - iso.h / 2
     );
   }
   if (viewMode === 'iso') {
-    targetCtx.drawImage(_terrainOverviewCanvas, -TERRAIN_OVERVIEW_PAD, -TERRAIN_OVERVIEW_PAD);
+    targetCtx.drawImage(_terrainOverviewCanvas, 0, 0);
   } else {
-    const origin = worldToScreen(-TERRAIN_OVERVIEW_PAD, -TERRAIN_OVERVIEW_PAD);
+    const origin = worldToScreen(0, 0);
     const size = getTileSize();
     targetCtx.drawImage(
       _terrainOverviewCanvas,
       0, 0, _terrainOverviewCanvas.width, _terrainOverviewCanvas.height,
       _snapPx(origin.x), _snapPx(origin.y),
-      _terrainOverviewCanvas.width * size, _terrainOverviewCanvas.height * size
+      _terrainOverviewCanvas.width * size / cellPx,
+      _terrainOverviewCanvas.height * size / cellPx
     );
   }
   targetCtx.restore();
@@ -4865,6 +4902,18 @@ function applySettlementPlan(plan) {
     }
   });
 
+  // Plaza cívica reservada para los rituales a la estatua.
+  if (plan.plaza) {
+    const p = plan.plaza;
+    for (let r = p.r; r < p.r + p.h; r++) {
+      for (let c = p.c; c < p.c + p.w; c++) {
+        if (r < 1 || c < 1 || r >= ROWS - 1 || c >= COLS - 1) continue;
+        if (grid[r][c] || isRiver(c)) continue;
+        tileBiome[r][c] = plan.epoch === 'urss' ? 'concrete_road' : 'road';
+      }
+    }
+  }
+
   // 3. Núcleo cívico a partir de su plantilla de estructura (si la hay)
   if (plan.coreTemplate) {
     try {
@@ -5032,6 +5081,21 @@ function applySettlementPlan(plan) {
       });
     } catch (e) {}
   });
+  if (plan.plaza) {
+    const p = plan.plaza;
+    const col = Number.isFinite(p.centerC) ? p.centerC : p.c + Math.floor(p.w / 2);
+    const row = Number.isFinite(p.centerR) ? p.centerR : p.r + Math.floor(p.h / 2);
+    entities.push({
+      id: `statue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'ambient',
+      subtype: 'statue',
+      name: 'Estatua de la plaza',
+      col, row, x: col, y: row,
+      size: 1.25,
+      nonInteractive: true,
+      settlementId: null
+    });
+  }
 
   // 7. Embarcadero si el asentamiento da al río (con su camino de acceso)
   try {
@@ -7761,10 +7825,7 @@ let zoomAnchor = null;    // { sx, sy, wx, wy }
 let _renderSubpixel = false;
 const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
-// Por debajo de 0,38 la proyección isométrica del mundo deja de cubrir la
-// ventana en equipos panorámicos y aparece el cielo entre el borde del mapa y
-// el viewport. Ese vacío no es terreno incompleto: es el fondo real del canvas.
-const ZOOM_MIN = 0.38;
+const ZOOM_MIN = 0.08;
 const ZOOM_MAX = 2.5;
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
@@ -8251,7 +8312,8 @@ function characterAnimState(ent, now, opts = {}) {
         // editor (el que se escribe en «5 · Animaciones» del editor de entidades).
         out.action = ({
           wave: 'saludar', dance: 'bailar', sit: 'sentarse',
-          pick: 'coger', pet: 'acariciar', eat: 'comer', cheer: 'celebrar'
+          pick: 'coger', pet: 'acariciar', eat: 'comer', cheer: 'celebrar',
+          pray: 'rezar'
         })[act.name] || act.name;
         const faceRight = (ent.dir === 'left') ? -1 : 1;
         if (act.name === 'wave') {
@@ -8264,8 +8326,9 @@ function characterAnimState(ent, now, opts = {}) {
           out.lean = Math.round(Math.sin(t * 0.0055));
           out.armRaise = 1;
           out.armRaiseSide = Math.sin(t * 0.0055) > 0 ? 1 : -1;
-        } else if (act.name === 'sit') {
+        } else if (act.name === 'sit' || act.name === 'pray') {
           out.bob = 3; out.frame = 0; out.noStep = 1;
+          if (act.name === 'pray') out.lean = faceRight;
         } else if (act.name === 'pick') {
           out.bob = 2; out.lean = faceRight;
         } else if (act.name === 'cheer') {
@@ -14588,9 +14651,22 @@ function spawnVillageInner(baseCol, baseRow, opts) {
     buildings: houses.length
   };
   const vid = 'village-' + Date.now() + '-' + Math.random().toString(36).slice(2,4);
-  const villageObj = { id: vid, name: vName, type: villageType, houses: houses.slice(), minC, maxC, minR, maxR, metrics: villageMetrics };
+  const villageObj = {
+    id: vid, name: vName, type: villageType, houses: houses.slice(),
+    minC, maxC, minR, maxR, metrics: villageMetrics,
+    plaza: settlementPlan && settlementPlan.plaza ? { ...settlementPlan.plaza } : null
+  };
   window._VILLAGES = window._VILLAGES || [];
   window._VILLAGES.push(villageObj);
+  if (villageObj.plaza) {
+    for (const ent of entities) {
+      if (ent && ent.kind === 'ambient' && ent.subtype === 'statue' &&
+          ent.col === villageObj.plaza.centerC && ent.row === villageObj.plaza.centerR) {
+        ent.settlementId = vid;
+        break;
+      }
+    }
+  }
   try {
     if (density > 0.56) {
       console.debug('[MapGen] Dense village detected', { village: vName, type: villageType, metrics: villageMetrics });
@@ -14965,6 +15041,39 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           }
         }
       }
+    }
+
+    if (villageObj.plaza && (villageType === 'capital' || villageType === 'village')) {
+      const plaza = villageObj.plaza;
+      const cc = plaza.centerC;
+      const cr = plaza.centerR;
+      const cultoCount = Math.max(10, Math.round((villageType === 'capital' ? 14 : 10) * npcDensity));
+      for (let i = 0; i < cultoCount; i++) {
+        const hogar = houses[i % houses.length];
+        const col = hogar.c + ((i * 3) % Math.max(1, 5 + (i % 2)));
+        const row = hogar.r + ((i % 2 === 0) ? 1 : -1);
+        if (col < 1 || row < 1 || col >= COLS - 1 || row >= ROWS - 1 || grid[row][col] || isRiver(col, row)) continue;
+        const devoto = spawnNPC('Devoto', col, row);
+        if (!devoto) continue;
+        devoto.npcType = 'worshipper';
+        devoto.isWorshipper = true;
+        assignSovietVillagerProfile(devoto);
+      }
+
+      const guardias = [
+        { c: plaza.c, r: plaza.r }, { c: plaza.c + plaza.w - 1, r: plaza.r },
+        { c: plaza.c, r: plaza.r + plaza.h - 1 }, { c: plaza.c + plaza.w - 1, r: plaza.r + plaza.h - 1 }
+      ];
+      guardias.forEach((post, i) => {
+        if (post.c < 1 || post.r < 1 || post.c >= COLS - 1 || post.r >= ROWS - 1 || grid[post.r][post.c]) return;
+        const guard = spawnNPC(epochNow === 'urss' ? 'Miliciano de la plaza' : 'Guardia de la plaza', post.c, post.r);
+        if (!guard) return;
+        guard.npcType = 'guard';
+        guard.armored = true;
+        guard._statueGuard = true;
+        guard._keepPost = true;
+        setNpcPatrol(guard, guardias, { startIndex: i, pauseMs: 1300, loop: true });
+      });
     }
     } // end if (!skipNpcSpawning)
     window._LAST_VILLAGE_ID = null;
@@ -17864,14 +17973,46 @@ function drawWaterAnimCell(c, r, now, cameraBusy) {
   try {
     const { x, y } = worldToScreen(c, r);
     const seed = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
+    const neighbours = waterNeighboursFor(c, r, (nc, nr) => isWaterPaintCell(nc, nr));
     if (viewMode === 'iso') {
       const { w, h } = getIsoTileSize();
-      drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso: true });
+      drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso: true, neighbours });
     } else {
       const size = getTileSize();
-      drawAnimatedWater(ctx, x, y, size, size, now, seed, { iso: false });
+      drawAnimatedWater(ctx, x, y, size, size, now, seed, { iso: false, neighbours });
     }
   } catch (e) {}
+}
+
+function drawWaterLiveCell(c, r, x, y, w, h, now, iso) {
+  const neighbours = waterNeighboursFor(c, r, (nc, nr) => isWaterPaintCell(nc, nr));
+  const seed = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
+  const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
+  if (iso) drawDiamond(x, y, w, h, getGroundBaseColor('water'), null, null);
+  else {
+    ctx.fillStyle = getGroundBaseColor('water');
+    ctx.fillRect(x, y, w, h);
+  }
+  drawWaterTile(ctx, x, y, w, h, neighbours, seed, { iso, urss: isUrss });
+  drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso, neighbours });
+}
+
+function drawLiveBiomeTransition(c, r, x, y, w, h, iso) {
+  const biome = isWaterPaintCell(c, r)
+    ? 'water'
+    : ((tileBiome[r] && tileBiome[r][c]) || 'alluvial');
+  const kind = biomeEdgeKind(biome);
+  if (kind === 'road') return;
+  const size = Math.min(w, h);
+  const seed = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
+  textures.drawTransition(ctx, x, y, size, kind, biomeEdgeNeighbours(r, c), seed, {
+    iso,
+    urss: (window._currentEpoch || 'mesopotamia') === 'urss',
+    width: w,
+    height: h,
+    col: c,
+    row: r
+  });
 }
 
 // ── ETIQUETAS DE LOS RÍOS ──────────────────────────────────────────────────
@@ -19077,6 +19218,7 @@ function render(frame = null) {
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
   const lowDetail = zoom < 0.48;
   const veryLowDetail = zoom < 0.30;
+  const terrainLowDetail = zoom < 0.82;
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
     if (window.SceneManager) {
@@ -19502,6 +19644,7 @@ function render(frame = null) {
   if (prevDayHour > dayHour) {
     applyDailyProduction();
   }
+  try { tickOracionEstatua(); } catch (e) { console.warn('oración de la estatua:', e); }
   // Sky gradient — smooth 4-phase day cycle
   // Colour stops: [night, dawn, day, dusk, night]
   const _skyPhases = [
@@ -20262,59 +20405,8 @@ function render(frame = null) {
         // una banda ancha de agua sobre tierra: los árboles y los caminos de esa
         // banda parecían estar dentro del río.
         if (isWaterPaintCell(c, r)) {
-          // Water rendering with depth gradient, animated ripples and flow
-          const isDeep = tileBiome[r][c] === 'water'; // lake/sea vs river
-          const flowTime = now * 0.001;
-          // Base water color — more saturated for visibility at distance
-          const depthOffset = isDeep ? 0 : Math.sin(flowTime * 0.5 + r * 0.7 + c * 0.5) * 3;
-          const lightness = isUrss ? 30 + depthOffset : 33 + depthOffset;
-          const hue = isUrss ? 210 : 205;
-          const sat = isUrss ? 50 : 68;
-          
-          if (isUrss) {
-            // URSS: colder, darker water with grey-blue tones
-            const base = `hsl(${hue},${sat}%,${lightness}%)`;
-            drawDiamond(x, y, w, h, base, null, null);
-            // Frost rim at edges
-            if (isNearRiver(c, r) || (!isDeep && Math.sin(c * 0.5 + r * 0.3) > 0.3)) {
-              drawDiamond(x, y, w, h, null, 'rgba(200,215,235,0.08)', 0.85);
-            }
-          } else {
-            // Mesopotamia: warmer blue with sandy shallows
-            const base = `hsl(${hue},${sat}%,${lightness}%)`;
-            drawDiamond(x, y, w, h, base, null, null);
-            // Sandy shoreline transition
-            if (isNearRiver(c, r)) {
-              drawDiamond(x, y, w, h, null, 'rgba(210,180,120,0.12)', 0.85);
-            }
-          }
-          
-          // Animated flow highlights (white streaks moving along the water)
-          if (!cameraBusy) {
-            const flowSpeed = 0.0012;
-            const flowPhase = now * flowSpeed + c * 0.15 + r * 0.1;
-            ctx.strokeStyle = isUrss ? 'rgba(200,220,240,0.10)' : 'rgba(255,255,255,0.10)';
-            ctx.lineWidth = 1;
-            for (let i = 0; i < 3; i++) {
-              const ry = y + h * (0.25 + i * 0.25) + Math.sin(flowPhase + i * 1.8) * 3;
-              const waveOffset = Math.sin(flowPhase * 0.7 + i) * w * 0.08;
-              const halfW = w * 0.35 + Math.abs(waveOffset) * 0.3;
-              ctx.globalAlpha = 0.12 + 0.06 * Math.sin(flowPhase + i * 2.0);
-              ctx.beginPath();
-              ctx.moveTo(x - halfW + waveOffset, ry);
-              ctx.lineTo(x + halfW + waveOffset, ry);
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-            
-            // Occasional ripple ring
-            if ((c + r + Math.floor(now * 0.01)) % 12 === 0) {
-              const ringSize = 0.3 + 0.2 * ((c * 7 + r * 13) % 5) / 5;
-              ctx.strokeStyle = isUrss ? 'rgba(180,210,240,0.06)' : 'rgba(255,255,255,0.06)';
-              ctx.lineWidth = 0.5;
-              drawDiamond(x, y, w, h, null, ctx.strokeStyle, ringSize);
-            }
-          }
+          drawLiveBiomeTransition(c, r, x, y, w, h, true);
+          drawWaterLiveCell(c, r, x, y, w, h, now, true);
         } else {
           const biome = tileBiome[r][c] || 'sand';
           if (biome === 'road') {
@@ -20337,10 +20429,13 @@ function render(frame = null) {
           try {
             const stableC = worldStableCol(c), stableR = worldStableRow(r);
             const dSeed = ((stableC * 73856093) ^ (stableR * 19349663)) >>> 0;
-            if (h >= 10 && (!lowDetail || ((dSeed >>> 8) & 3) === 0)) {
+            if (!terrainLowDetail && h >= 10 && (!lowDetail || ((dSeed >>> 8) & 3) === 0)) {
               textures.drawDetailTile(ctx, x, y, w, h, biome, dSeed, { iso: true });
             }
           } catch (e) {}
+          if (!terrainLowDetail) {
+            try { drawLiveBiomeTransition(c, r, x, y, w, h, true); } catch (e) {}
+          }
         }
         
         // only draw grid stroke when in edit mode
@@ -20349,45 +20444,14 @@ function render(frame = null) {
         if (x + tileSize < 0 || x > W || y + tileSize < 0 || y > H) continue;
         // Mismo criterio que en isométrico: agua = bioma agua o mapa de ríos.
         if (isWaterPaintCell(c, r)) {
-          const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
-          const flowTime = now * 0.001;
-          // Base water color with gentle animation — stronger blue for visibility at distance
-          const depthOffset = Math.sin(flowTime * 0.5 + r * 0.7 + c * 0.5) * 3;
-          const lightness = isUrss ? (30 + depthOffset) : (33 + depthOffset);
-          const hue = isUrss ? 210 : 205;
-          const sat = isUrss ? 50 : 68;
-          const base = `hsl(${hue},${sat}%,${lightness}%)`;
-          ctx.fillStyle = base;
-          ctx.fillRect(x, y, tileSize, tileSize);
-          
-          // Sandy/shore transition at river edges
-          if (isNearRiver(c, r)) {
-            ctx.fillStyle = isUrss ? 'rgba(190,200,210,0.10)' : 'rgba(210,180,120,0.12)';
-            ctx.fillRect(x, y, tileSize, tileSize);
-          }
-          
-          // Animated flow highlights
-          if (!cameraBusy) {
-            const flowPhase = now * 0.0012 + c * 0.15 + r * 0.1;
-            ctx.strokeStyle = isUrss ? 'rgba(200,220,240,0.10)' : 'rgba(255,255,255,0.10)';
-            ctx.lineWidth = 1;
-            for (let i = 0; i < 3; i++) {
-              const ry = y + 4 + i * (tileSize / 3) + Math.sin(flowPhase + i * 1.8) * 2;
-              const waveOffset = Math.sin(flowPhase * 0.7 + i) * tileSize * 0.08;
-              ctx.globalAlpha = 0.12 + 0.06 * Math.sin(flowPhase + i * 2.0);
-              ctx.beginPath();
-              ctx.moveTo(x + 2 + waveOffset, ry);
-              ctx.lineTo(x + tileSize - 2 + waveOffset, ry);
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-          }
+          drawLiveBiomeTransition(c, r, x, y, tileSize, tileSize, false);
+          drawWaterLiveCell(c, r, x, y, tileSize, tileSize, now, false);
         } else {
           const biome = tileBiome[r][c] || 'sand';
           // micro-tiles inside each tile for higher-detail landscapes
           // Allow subdivisions even when camera is busy if tileSize is large enough (zoomed in)
           const allowSubdivEvenBusy = tileSize > 24;
-          const subdiv = (lowDetail || (cameraBusy && !allowSubdivEvenBusy)) ? 1 : Math.min(4, Math.max(1, Math.floor(tileSize / 8)));
+          const subdiv = (terrainLowDetail || (cameraBusy && !allowSubdivEvenBusy)) ? 1 : Math.min(4, Math.max(1, Math.floor(tileSize / 8)));
           if (subdiv > 1) {
             const sw = tileSize / subdiv;
             for (let sy = 0; sy < subdiv; sy++) {
@@ -20428,11 +20492,14 @@ function render(frame = null) {
           const stableC = worldStableCol(c), stableR = worldStableRow(r);
           const dSeed = ((stableC * 73856093) ^ (stableR * 19349663)) >>> 0;
           try {
-            if (tileSize >= 10 && (!lowDetail || ((dSeed >>> 8) & 3) === 0) &&
+            if (!terrainLowDetail && tileSize >= 10 && (!lowDetail || ((dSeed >>> 8) & 3) === 0) &&
                 biome !== 'road' && biome !== 'concrete_road' && biome !== 'canal_road') {
               textures.drawDetailTile(ctx, x, y, tileSize, tileSize, biome, dSeed);
             }
           } catch (e) {}
+          if (!terrainLowDetail) {
+            try { drawLiveBiomeTransition(c, r, x, y, tileSize, tileSize, false); } catch (e) {}
+          }
         }
 
         // only draw cell borders in edit mode
@@ -21434,7 +21501,17 @@ function render(frame = null) {
       try {
         const subtype = ent.subtype || '';
         const scale = ent.size || 1;
-        if (subtype === 'soviet_monument') {
+        if (subtype === 'statue') {
+          if (!hasRegisteredSprite('statue')) return;
+          drawEntitySpriteAt(
+            'statue',
+            x + tileSize * 0.5,
+            y + tileSize * 0.98,
+            tileSize * 1.05 * scale,
+            tileSize * 1.9 * scale,
+            { ent }
+          );
+        } else if (subtype === 'soviet_monument') {
           const w = Math.max(tileSize * 1.6, tileSize * 1.55 * scale);
           const h = Math.max(tileSize * 2.0, tileSize * 2.1 * scale);
           drawEntitySpriteAt(subtype, x + tileSize * 0.5, y + tileSize * 0.95, w, h, { ent });
@@ -22928,6 +23005,27 @@ function render(frame = null) {
       try { speakNpcOnPlayerPass(en, nowNpc); } catch (e) {}
       // throttle AI updates for distant NPCs (story NPCs are always updated)
       try { if (!shouldUpdateEntity(en, { near: 3, far: 36, baseIntervalMs: 1000 })) continue; } catch (e) {}
+      // ── ORACIÓN DIARIA: la gente rodea la estatua de su plaza ────────────
+      const oracion = en._oracionEstatua;
+      if (oracion) {
+        const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+        const ey = (typeof en.y === 'number' ? en.y : en.row) + 0.5;
+        const objetivoX = oracion.x + 0.5;
+        const objetivoY = oracion.y + 0.5;
+        const dist = Math.hypot(objetivoX - ex, objetivoY - ey);
+        if (dist > 0.9) {
+          if (!en.moveTarget) en.moveTarget = { x: objetivoX, y: objetivoY };
+        } else {
+          if (en.moveTarget) delete en.moveTarget;
+          if (Math.abs(oracion.statueX - ex) > Math.abs(oracion.statueY - ey)) {
+            en.dir = oracion.statueX < ex ? 'left' : 'right';
+          } else {
+            en.dir = oracion.statueY < ey ? 'up' : 'down';
+          }
+          en._pose = { name: 'pray', until: nowNpc + 1800 };
+        }
+        continue;
+      }
       // ── FESTIVAL: los vecinos van a la plaza y celebran ──────────────────
       // Va ANTES del sueño nocturno: durante una fiesta la gente sale aunque
       // sea de noche (si no, el aviso «el pueblo festeja» no se vería).
@@ -25566,6 +25664,8 @@ function createOverlayUI() {
     slider.addEventListener('input', () => {
       const z = parseFloat(slider.value);
       if (!isNaN(z)) {
+        loadingRevealZoomActive = false;
+        fitTransition = null;
         targetZoom = z;
         zoom = z;
         markCameraInput();
@@ -32622,7 +32722,7 @@ function drawMiniMap(ctx, W, H) {
 const CLOUD_SHEET_CACHE = {
   loaded: false,
   loading: false,
-  attempted: false,
+  nextAttemptAt: 0,
   a: null,
   b: null,
   canvas: null,
@@ -32638,9 +32738,10 @@ function cloudAssetUrl(path) {
 }
 
 function ensureCloudSheets() {
-  if (CLOUD_SHEET_CACHE.loaded || CLOUD_SHEET_CACHE.loading || CLOUD_SHEET_CACHE.attempted) return;
+  const now = Date.now();
+  if (CLOUD_SHEET_CACHE.loaded || CLOUD_SHEET_CACHE.loading ||
+      now < CLOUD_SHEET_CACHE.nextAttemptAt) return;
   CLOUD_SHEET_CACHE.loading = true;
-  CLOUD_SHEET_CACHE.attempted = true;
   const paths = [
     cloudAssetUrl('data/misc/nubes1.png'),
     cloudAssetUrl('data/misc/nubes2.webp')
@@ -32651,6 +32752,15 @@ function ensureCloudSheets() {
     if (pending === 0) {
       CLOUD_SHEET_CACHE.loaded = !!(CLOUD_SHEET_CACHE.a && CLOUD_SHEET_CACHE.b);
       CLOUD_SHEET_CACHE.loading = false;
+      if (!CLOUD_SHEET_CACHE.loaded) {
+        CLOUD_SHEET_CACHE.nextAttemptAt = Date.now() + 1500;
+      } else {
+        // La primera composición escala dos PNG de 1-2,5 MB. Se hace durante
+        // la carga, fuera de un frame de zoom, usando el destino real del lienzo.
+        setTimeout(() => {
+          try { composeCloudFrame(anchoVista(), altoVista(), Date.now(), 1, 1 - ZOOM_MIN / 0.72); } catch (e) {}
+        }, 0);
+      }
     }
   };
   for (let i = 0; i < paths.length; i++) {
@@ -32661,15 +32771,9 @@ function ensureCloudSheets() {
   }
 }
 
-function drawCloudOverlay(drawCtx, W, H, now) {
-  if (zoom >= 0.72 || window.currentInterior || worldMapOverlayVisible) return;
-  ensureCloudSheets();
-  const strength = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
-  if (strength <= 0) return;
-  if (!CLOUD_SHEET_CACHE.loaded) return;
-
+function composeCloudFrame(W, H, now, strength, zoomFar) {
+  if (!CLOUD_SHEET_CACHE.loaded) return null;
   const t = Number(now) || Date.now();
-  const zoomFar = 1 - zoom / 0.72;
   const a = CLOUD_SHEET_CACHE.a;
   const b = CLOUD_SHEET_CACHE.b;
   const coverScale = Math.max(W / (a.naturalWidth || a.width), H / (a.naturalHeight || a.height));
@@ -32715,6 +32819,16 @@ function drawCloudOverlay(drawCtx, W, H, now) {
     cg.drawImage(b, (W - drawW) * 0.5 + panB, (H - drawH) * 0.5 - yDrift * 0.55, drawW, drawH);
     cg.restore();
   }
+  return cloudFrame;
+}
+
+function drawCloudOverlay(drawCtx, W, H, now) {
+  if (zoom >= 0.72 || window.currentInterior || worldMapOverlayVisible) return;
+  ensureCloudSheets();
+  const strength = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
+  if (strength <= 0) return;
+  const cloudFrame = composeCloudFrame(W, H, now, strength, 1 - zoom / 0.72);
+  if (!cloudFrame) return;
 
   drawCtx.save();
   drawCtx.imageSmoothingEnabled = true;
@@ -34168,6 +34282,12 @@ canvas.addEventListener('wheel', (ev) => {
   }
   // Con una entidad enfocada la cámara la sigue: la rueda no la desencuadra.
   if (_focoEntidad) { ev.preventDefault(); return; }
+  // La transición del arranque es decorativa: el jugador manda en cuanto usa
+  // la rueda. Antes quedaba bloqueando el zoom durante 4,2 s.
+  if (loadingRevealZoomActive || fitTransition) {
+    loadingRevealZoomActive = false;
+    fitTransition = null;
+  }
   ev.preventDefault();
   const ptr = getCanvasPointerPosition(ev);
   const mx = ptr.x;
@@ -34517,7 +34637,7 @@ window._playLoadingRevealZoom = function() {
     startZoom: zoom,
     targetZoom: Math.min(1.65, ZOOM_MAX),
     startTime: Date.now(),
-    duration: 4200
+    duration: 2400
   };
 };
 
@@ -35685,6 +35805,10 @@ function postMapInit() {
   try { centerCameraOnPlayer(); } catch (e) {}
   try { createTimeControlWidget(); } catch (e) {}
   try { refreshStandaloneEditorApi(); } catch (e) {}
+  // La textura de mundo lejano se prepara ANTES de liberar el primer frame.
+  // Así el primer alejamiento hasta las nubes no ejecuta el constructor dentro
+  // del bucle de render ni cambia visualmente a un relleno plano.
+  try { if (_terrainOverviewDirty) rebuildTerrainOverview(); } catch (e) {}
   addLog(getEpochProfile(window._currentEpoch || 'mesopotamia').foundedLog || 'Asentamiento fundado.');
   addLog(getEpochShortcutSummary());
   notify(getEpochProfile(window._currentEpoch || 'mesopotamia').welcomeLog || '¡Bienvenido a Mesopotamia! Construye tu ciudad.');
@@ -35921,6 +36045,95 @@ function _villaMasCercana(refC, refR) {
     }
     return mejor;
   } catch (e) { return null; }
+}
+
+function terminarOracionEstatua() {
+  for (const en of entities) {
+    if (!en || !en._oracionEstatua) continue;
+    delete en._oracionEstatua;
+    if (en._pose && en._pose.name === 'pray') delete en._pose;
+    if (en._oracionVelOriginal !== undefined) {
+      en.speed = en._oracionVelOriginal;
+      delete en._oracionVelOriginal;
+    }
+  }
+  window._oracionEstatua = null;
+}
+
+function iniciarOracionEstatua() {
+  terminarOracionEstatua();
+  const pueblos = (window._VILLAGES || []).filter(v => v && v.plaza);
+  let total = 0;
+  for (const pueblo of pueblos) {
+    const p = pueblo.plaza;
+    const cc = Number.isFinite(p.centerC) ? p.centerC : p.c + Math.floor(p.w / 2);
+    const cr = Number.isFinite(p.centerR) ? p.centerR : p.r + Math.floor(p.h / 2);
+    const asistentes = entities
+      .filter(en =>
+        en && en.id && en.id.indexOf('npc-') === 0 &&
+        en.villageId === pueblo.id && !en._deadAt &&
+        !(en._deadUntil && en._deadUntil > Date.now()) &&
+        !en._interiorNpc && !en._hostile && !en.isStoryNPC &&
+        !en._keepPost && !en.isGateGuard && !en.isFisher &&
+        en.npcType !== 'guard'
+      )
+      .sort((a, b) => Number(!!b.isWorshipper) - Number(!!a.isWorshipper));
+
+    asistentes.slice(0, 22).forEach((en, i) => {
+      const angle = (i / Math.max(1, Math.min(asistentes.length, 22))) * Math.PI * 2;
+      const ring = i % 2 === 0 ? 1.85 : 2.55;
+      const col = Math.max(p.c, Math.min(p.c + p.w - 1, Math.round(cc + Math.cos(angle) * ring)));
+      const row = Math.max(p.r, Math.min(p.r + p.h - 1, Math.round(cr + Math.sin(angle) * ring)));
+      if (en.col === -999 && en._prevCol !== undefined) {
+        en.col = en._prevCol;
+        en.row = en._prevRow;
+        en.x = en.col;
+        en.y = en.row;
+        delete en._prevCol;
+        delete en._prevRow;
+      }
+      const ex = Number.isFinite(en.x) ? en.x : en.col;
+      const ey = Number.isFinite(en.y) ? en.y : en.row;
+      if (Math.hypot(ex - cc, ey - cr) > 12) {
+        const entradas = [
+          [p.c - 1, row], [p.c + p.w, row],
+          [col, p.r - 1], [col, p.r + p.h]
+        ];
+        const entrada = entradas.find(([c, r]) =>
+          c > 0 && r > 0 && c < COLS - 1 && r < ROWS - 1 &&
+          !grid[r][c] && !isRiver(c, r)
+        ) || [col, row];
+        en.col = entrada[0];
+        en.row = entrada[1];
+        en.x = entrada[0];
+        en.y = entrada[1];
+      }
+      if (en._oracionVelOriginal === undefined) {
+        en._oracionVelOriginal = Number.isFinite(en.speed) ? en.speed : 1.2;
+      }
+      en.speed = Math.max(en.speed || 1.2, 1.75);
+      en._oracionEstatua = {
+        villageId: pueblo.id,
+        x: col,
+        y: row,
+        statueX: cc + 0.5,
+        statueY: cr + 0.5
+      };
+      en.nextMove = 0;
+      total++;
+    });
+  }
+  window._oracionEstatua = { dia: dayCount, hora: '12:00', asistentes: total };
+  if (total === 0) return false;
+  notify(`Mediodía: ${total} vecinos acuden a rezar a la estatua bajo vigilancia.`);
+  return true;
+}
+
+function tickOracionEstatua() {
+  const dentroDelHorario = dayHour >= 12 && dayHour < 12.75;
+  const activa = window._oracionEstatua && window._oracionEstatua.dia === dayCount;
+  if (dentroDelHorario && !activa) iniciarOracionEstatua();
+  else if (!dentroDelHorario && window._oracionEstatua) terminarOracionEstatua();
 }
 
 function terminarFestival() {

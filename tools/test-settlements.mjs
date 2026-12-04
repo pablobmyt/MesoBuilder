@@ -33,6 +33,14 @@ for (const epoch of ['mesopotamia', 'urss']) {
       for (const [building, limit] of Object.entries(SPECIAL_LIMITS)) {
         assert.ok((counts[building] || 0) <= limit, `${type}: demasiados ${building}`);
       }
+      if (type === 'capital' || type === 'village') {
+        assert.ok(plan.plaza, `${type}: falta la plaza ceremonial`);
+        assert.ok(plan.plaza.centerC >= plan.plaza.c && plan.plaza.centerC < plan.plaza.c + plan.plaza.w);
+        assert.ok(plan.plaza.centerR >= plan.plaza.r && plan.plaza.centerR < plan.plaza.r + plan.plaza.h);
+        assert.ok(!plan.buildings.some(b => overlaps(b, plan.plaza)), `${type}: un edificio ocupa la plaza`);
+      } else {
+        assert.equal(plan.plaza, null);
+      }
       for (let i = 0; i < plan.buildings.length; i++) {
         for (let j = i + 1; j < plan.buildings.length; j++) {
           assert.ok(!overlaps(plan.buildings[i], plan.buildings[j]), 'Edificios solapados');

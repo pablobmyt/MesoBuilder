@@ -431,20 +431,36 @@ export function createTextures(deps = {}) {
     forest: ['#3A6631', '#4A7C3F', '#2E5E2A'],
     hills: ['#8A8272', '#6E685C', '#A79C86'],
     marsh: ['#5E8A6A', '#3E7A4A', '#66806A'],
+    riparian: ['#5A8C38', '#4E7B35', '#72A64A'],
+    alluvial: ['#D1A86A', '#B08A50', '#A8B56A'],
+    steppe: ['#C8A055', '#A88F4E', '#C0A860'],
+    saline: ['#E8D8B8', '#CFD6DA', '#F3EBDD'],
     road: ['#8B7B5B']
+  };
+  const BIOME_BLEND_COLOR = {
+    mesopotamia: {
+      water: '#2A72C3', grass: '#7AAA60', riparian: '#5A8C38',
+      alluvial: '#D1A86A', steppe: '#C8A055', saline: '#E8D8B8',
+      sand: '#C4A878', forest: '#4A8A3A', hills: '#B09060', marsh: '#3A6B52'
+    },
+    urss: {
+      water: '#4F6B87', grass: '#78A06E', riparian: '#5E8A5F',
+      alluvial: '#7FA06F', steppe: '#6E8A62', saline: '#C7CEC4',
+      sand: '#739070', forest: '#3F6844', hills: '#647C62', marsh: '#4F7A63'
+    }
   };
 
   // Aquí está la diferencia entre un mapa de bloques y uno de 16 bits: el borde
-  // entre arena y hierba, o entre agua y tierra, no se corta en seco; lleva un
-  // dither (píxeles alternos) y una orilla húmeda. `selfKind` y `neigh` son
-  // categorías gruesas: water | grass | sand | forest | hills | marsh | road.
+  // entre biomas no se corta en seco; lleva una franja degradada y dither.
+  // `selfKind` y `neigh` son categorías de bioma, no necesariamente familias.
   // Se dibuja directo (sin caché) porque sólo corre al reconstruir el terreno.
-  function drawTransition(ctx, x, y, size, selfKind, neigh, seed, opts = {}) {
+  function drawTransitionLegacy(ctx, x, y, size, selfKind, neigh, seed, opts = {}) {
     if (!selfKind || !neigh) return false;
     const px = Math.round(x), py = Math.round(y);
     const s = Math.max(8, Math.round(size));
-    const R = mulberry32((seed >>> 0) ^ 0x9e3779b9);
-    const band = Math.max(2, Math.round(s * 0.22));
+    const tileW = Math.max(8, Math.round(opts.width || (opts.iso ? s * 2 : s)));
+    const tileH = Math.max(8, Math.round(opts.height || s));
+    const band = Math.max(2, Math.round(Math.min(tileW, tileH) * 0.26));
     const isWater = selfKind === 'water';
     const isLand = !isWater;
     const sides = [];
@@ -461,18 +477,18 @@ export function createTextures(deps = {}) {
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(px + s / 2, py + s / 2);
-      ctx.lineTo(px, py + s);
-      ctx.lineTo(px - s / 2, py + s / 2);
+      ctx.lineTo(px + tileW / 2, py + tileH / 2);
+      ctx.lineTo(px, py + tileH);
+      ctx.lineTo(px - tileW / 2, py + tileH / 2);
       ctx.closePath();
       ctx.clip();
       clip = true;
     }
 
     // Caja de trabajo: en ortogonal es la celda; en iso, un cuadro centrado.
-    const bx = opts.iso ? Math.round(px - s / 2) : px;
+    const bx = opts.iso ? Math.round(px - tileW / 2) : px;
     const by = opts.iso ? Math.round(py) : py;
-    const bw = s, bh = opts.iso ? s : s;
+    const bw = tileW, bh = tileH;
 
     const rectFor = (side, thickness, offset = 0) => {
       if (side === 'n') return [bx, by + offset, bw, thickness];
@@ -565,15 +581,22 @@ export function createTextures(deps = {}) {
       const x1 = corner.cx + corner.sx * span;
       const y1 = corner.cy + corner.sy * span;
       ctx.save();
-      ctx.globalAlpha = 0.98;
-      ctx.fillStyle = colors[0];
       ctx.beginPath();
       ctx.moveTo(corner.cx, corner.cy);
       ctx.lineTo(x1, corner.cy);
       ctx.lineTo(corner.cx, y1);
       ctx.closePath();
-      ctx.fill();
       ctx.clip();
+
+      const palette = opts.urss ? BIOME_BLEND_COLOR.urss : BIOME_BLEND_COLOR.mesopotamia;
+      const color = palette[kind] || colors[0];
+      const rgb = color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
+      const gradient = ctx.createRadialGradient(corner.cx, corner.cy, 0, corner.cx, corner.cy, span);
+      gradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.9)`);
+      gradient.addColorStop(0.7, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.48)`);
+      gradient.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(corner.cx - span, corner.cy - span, span * 2, span * 2);
 
       ctx.globalAlpha = 0.9;
       for (let i = 0; i < span * 2.6; i++) {
@@ -586,13 +609,6 @@ export function createTextures(deps = {}) {
       }
       ctx.restore();
 
-      const along = 0.95;
-      ctx.strokeStyle = kind === 'water' ? 'rgba(225,247,250,0.72)' : 'rgba(245,235,190,0.48)';
-      ctx.lineWidth = Math.max(1, s * 0.045);
-      ctx.beginPath();
-      ctx.moveTo(corner.cx + corner.sx * span * along, corner.cy);
-      ctx.lineTo(corner.cx, corner.cy + corner.sy * span * along);
-      ctx.stroke();
     };
 
     // Convexo: los dos lados son del vecino; la frontera corta la celda a 45°.
@@ -631,6 +647,155 @@ export function createTextures(deps = {}) {
     }
 
     if (clip) ctx.restore();
+    ctx.imageSmoothingEnabled = smooth;
+    return true;
+  }
+
+  function drawTransition(ctx, x, y, size, selfKind, neigh, seed, opts = {}) {
+    if (!selfKind || !neigh) return false;
+    const px = Math.round(x), py = Math.round(y);
+    const s = Math.max(8, Math.round(size));
+    const tileW = Math.max(8, Math.round(opts.width || (opts.iso ? s * 2 : s)));
+    const tileH = Math.max(8, Math.round(opts.height || s));
+    const R = mulberry32((seed >>> 0) ^ 0x9e3779b9);
+    const band = Math.max(8, Math.round(Math.min(tileW, tileH) * 0.68));
+    const sides = [
+      ['n', neigh.n], ['w', neigh.w]
+    ].filter(([, kind]) => kind && kind !== selfKind && kind !== 'road' && kind !== 'none');
+    if (!sides.length) {
+      const hasCorner = [
+        [neigh.n, neigh.w, neigh.nw],
+        [neigh.n, neigh.e, neigh.ne],
+        [neigh.s, neigh.e, neigh.se],
+        [neigh.s, neigh.w, neigh.sw]
+      ].some(([a, b, diagonal]) =>
+        a === selfKind && b === selfKind && diagonal &&
+        diagonal !== selfKind && diagonal !== 'road' && diagonal !== 'none'
+      );
+      if (!hasCorner) return false;
+    }
+
+    const smooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    if (opts.iso) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + tileW / 2, py + tileH / 2);
+      ctx.lineTo(px, py + tileH);
+      ctx.lineTo(px - tileW / 2, py + tileH / 2);
+      ctx.closePath();
+      ctx.clip();
+    }
+
+    const bx = opts.iso ? Math.round(px - tileW / 2) : px;
+    const by = py;
+    const bw = tileW, bh = tileH;
+    const point = (side, t, depth) => {
+      if (side === 'n') return [bx + t * bw, by + depth];
+      if (side === 's') return [bx + t * bw, by + bh - depth];
+      if (side === 'w') return [bx + depth, by + t * bh];
+      return [bx + bw - depth, by + t * bh];
+    };
+    const corners = [
+      [bx, by, neigh.nw, 1, 1, neigh.n === selfKind && neigh.w === selfKind],
+      [bx + bw, by, neigh.ne, -1, 1, neigh.n === selfKind && neigh.e === selfKind],
+      [bx + bw, by + bh, neigh.se, -1, -1, neigh.s === selfKind && neigh.e === selfKind],
+      [bx, by + bh, neigh.sw, 1, -1, neigh.s === selfKind && neigh.w === selfKind]
+    ].filter(([, , kind, , , isolated]) =>
+      isolated && kind && kind !== selfKind && kind !== 'road' && kind !== 'none'
+    );
+
+    for (const [side, kind] of sides) {
+      const edgeCol = Number.isFinite(opts.col) ? Math.trunc(opts.col) : 0;
+      const edgeRow = Number.isFinite(opts.row) ? Math.trunc(opts.row) : 0;
+      const edgeX = edgeCol + (side === 'e' ? 1 : 0);
+      const edgeY = edgeRow + (side === 's' ? 1 : 0);
+      const horizontal = side === 'n' || side === 's';
+      const edgeSeed = horizontal
+        ? Math.imul(edgeX + 1, 73856093) ^ Math.imul(edgeY + 4097, 19349663)
+        : Math.imul(edgeX + 4097, 73856093) ^ Math.imul(edgeY + 1, 19349663);
+      const R = mulberry32((edgeSeed ^ 0x9e3779b9) >>> 0);
+      const colors = MY_KIND_COLORS[kind] || MY_KIND_COLORS.sand;
+      const edgeLength = side === 'n' || side === 's' ? bw : bh;
+      const steps = Math.max(6, Math.floor(edgeLength / 3));
+      const line = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const wave = 0.52
+          + Math.sin(t * Math.PI * 3.2 + (edgeSeed & 255) * 0.021) * 0.13
+          + Math.sin(t * Math.PI * 7.1 + (edgeSeed >>> 8 & 255) * 0.019) * 0.07
+          + R() * 0.11;
+        line.push(point(side, t, band * wave));
+      }
+
+      ctx.save();
+      const palette = opts.urss ? BIOME_BLEND_COLOR.urss : BIOME_BLEND_COLOR.mesopotamia;
+      const color = palette[kind] || colors[0];
+      const rgb = color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
+      const edgeGradient = side === 'n'
+        ? ctx.createLinearGradient(0, by, 0, by + band)
+        : ctx.createLinearGradient(bx, 0, bx + band, 0);
+      edgeGradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.94)`);
+      edgeGradient.addColorStop(0.16, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.7)`);
+      edgeGradient.addColorStop(0.3, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.16)`);
+      edgeGradient.addColorStop(0.46, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.015)`);
+      edgeGradient.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+      ctx.fillStyle = edgeGradient;
+      ctx.fillRect(bx, by, bw, bh);
+
+      for (let i = 0; i < Math.max(12, Math.round(edgeLength * 0.25)); i++) {
+        const t = R();
+        const [edgeX0, edgeY0] = line[Math.min(steps, Math.floor(t * steps))];
+        const offset = (R() - 0.5) * band * 0.58;
+        const px0 = side === 'n' || side === 's' ? edgeX0 : edgeX0 + offset;
+        const py0 = side === 'n' || side === 's' ? edgeY0 + offset : edgeY0;
+        const block = R() < 0.2 ? 2 : 1;
+        ctx.globalAlpha = 0.16 + R() * 0.24;
+        ctx.fillStyle = colors[(R() * colors.length) | 0];
+        ctx.fillRect(Math.round(px0), Math.round(py0), block, block);
+      }
+      ctx.restore();
+
+      ctx.save();
+      if (kind === 'water' || selfKind === 'water') {
+        ctx.strokeStyle = kind === 'water'
+          ? 'rgba(102,190,207,0.82)'
+          : 'rgba(224,205,149,0.62)';
+        ctx.lineWidth = Math.max(1, Math.round(band * 0.085));
+        ctx.beginPath();
+        ctx.moveTo(line[0][0], line[0][1]);
+        for (let i = 1; i < line.length; i++) ctx.lineTo(line[i][0], line[i][1]);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    for (const [cx, cy, kind, sx, sy] of corners) {
+      const colors = MY_KIND_COLORS[kind] || MY_KIND_COLORS.sand;
+      const cornerSeed = Math.imul(Math.round(cx) + 4097, 73856093)
+        ^ Math.imul(Math.round(cy) + 8191, 19349663);
+      const radius = band * (0.55 + mulberry32(cornerSeed >>> 0)() * 0.18);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.quadraticCurveTo(cx + sx * radius, cy, cx + sx * radius * 0.7, cy + sy * radius * 0.7);
+      ctx.quadraticCurveTo(cx, cy + sy * radius, cx, cy);
+      ctx.closePath();
+      ctx.clip();
+      const palette = opts.urss ? BIOME_BLEND_COLOR.urss : BIOME_BLEND_COLOR.mesopotamia;
+      const color = palette[kind] || colors[0];
+      const rgb = color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
+      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      gradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.82)`);
+      gradient.addColorStop(0.72, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.42)`);
+      gradient.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+      ctx.restore();
+    }
+
+    if (opts.iso) ctx.restore();
     ctx.imageSmoothingEnabled = smooth;
     return true;
   }

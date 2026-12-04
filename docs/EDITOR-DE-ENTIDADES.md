@@ -608,8 +608,11 @@ Cómo funciona por dentro (motor):
 
 - `SUELO_POR_BIOMA` sólo asocia el agua con `suelo_agua`; `claveDeSueloPara()` resuelve
   sus vistas (`suelo_agua_sup` / `suelo_agua_iso`).
-- Cuando se activa explícitamente y tiene recorte, la baldosa se pinta en la caché de
-  terreno (`paintTerrainCellInCache`) y sustituye el relleno de agua.
+- Cuando existe un recorte válido, la baldosa se pinta automáticamente en la caché de
+  terreno (`paintTerrainCellInCache`) y sustituye el relleno de agua. Puede desactivarse
+  explícitamente con `MesoEntityViews.sueloRecortes(false)`.
+- Si no hay recorte, el motor usa la hoja animada
+  `data/sheets/Water/combined.png` (32 fotogramas y formas de borde automáticas).
 - En ortogonal se dibuja en el cuadro de la celda; **en isométrico** se deforma al rombo
   y se enmascara al rombo, con una caché por clave y tamaño. Cada celda usa uno de
   **cuatro volteos** (normal, espejo X, espejo Y y ambos) elegidos con el ruido de su

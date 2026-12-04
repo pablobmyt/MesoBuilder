@@ -174,6 +174,7 @@ function fijos() {
     { clave: 'LOBO', grupo: 'Personajes y animales' },
     { clave: 'CONEJO', grupo: 'Personajes y animales' },
     { clave: 'ZORRO', grupo: 'Personajes y animales' },
+    { clave: 'statue', grupo: 'Edificios', nota: 'estatua para plazas; sprite editable por el usuario' },
     { clave: 'observatory', grupo: 'Edificios', nota: 'recortes observatory_sup / observatory_iso' }
   ];
   return lista.map(x => ({ ...x, origen: 'fijo' }));

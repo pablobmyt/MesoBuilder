@@ -9,6 +9,45 @@ const DIRECTIONS = {
   NW: [-1, -1]
 };
 
+const WATER_SHEET_URL = 'data/sheets/Water/combined.png';
+const WATER_SHEET_TILE = 32;
+const WATER_SHEET_FRAMES = 32;
+const WATER_PART_ROWS = {
+  straight_N: 0,
+  straight_E: 1,
+  straight_S: 2,
+  straight_W: 3,
+  inner_SE: 4,
+  inner_SW: 5,
+  inner_NW: 6,
+  inner_NE: 7,
+  outer_NW: 8,
+  outer_NE: 9,
+  outer_SE: 10,
+  outer_SW: 11
+};
+
+let waterSheet = null;
+let waterSheetPromise = null;
+
+export function preloadWaterSheet(url = WATER_SHEET_URL) {
+  if (waterSheet && waterSheet.naturalWidth) return Promise.resolve(true);
+  if (waterSheetPromise) return waterSheetPromise;
+  if (typeof Image !== 'function') return Promise.resolve(false);
+  waterSheetPromise = new Promise((resolve, reject) => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => {
+      waterSheet = image;
+      try { window.dispatchEvent(new Event('meso:water-sprite-ready')); } catch (e) {}
+      resolve(true);
+    };
+    image.onerror = () => reject(new Error('No se pudo cargar la hoja de agua: ' + url));
+    image.src = url;
+  });
+  return waterSheetPromise;
+}
+
 export function waterNeighboursFor(c, r, isWater) {
   const out = {};
   for (const [direction, [dc, dr]] of Object.entries(DIRECTIONS)) {
@@ -107,36 +146,6 @@ function drawShoreSide(g, side, x, y, w, h, iso, seed) {
     innerPoints.push(inward);
   }
 
-  function drawDiagonalShore(g, corner, x, y, w, h, iso) {
-    const span = Math.min(w, h) * 0.42;
-    const point = cornerPoint(corner, x, y, w, h, iso);
-    const direction = {
-      NE: [-1, 1],
-      SE: [-1, -1],
-      SW: [1, -1],
-      NW: [1, 1]
-    }[corner];
-    if (!direction) return;
-    const a = { x: point.x + direction[0] * span, y: point.y };
-    const b = { x: point.x, y: point.y + direction[1] * span };
-    const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-
-    g.strokeStyle = 'rgba(65,56,31,0.38)';
-    g.lineWidth = Math.max(2.4, span * 0.22);
-    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
-
-    g.strokeStyle = 'rgba(235,220,165,0.98)';
-    g.lineWidth = Math.max(1.4, span * 0.12);
-    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
-
-    g.strokeStyle = 'rgba(231,253,242,0.9)';
-    g.lineWidth = Math.max(0.9, span * 0.07);
-    g.beginPath();
-    g.moveTo(a.x + (middle.x - a.x) * 0.22, a.y + (middle.y - a.y) * 0.22);
-    g.lineTo(b.x + (middle.x - b.x) * 0.22, b.y + (middle.y - b.y) * 0.22);
-    g.stroke();
-  }
-
   const trace = points => {
     g.beginPath();
     g.moveTo(points[0].x, points[0].y);
@@ -165,6 +174,36 @@ function drawShoreSide(g, side, x, y, w, h, iso, seed) {
   }
 }
 
+function drawDiagonalShore(g, corner, x, y, w, h, iso) {
+  const span = Math.min(w, h) * 0.42;
+  const point = cornerPoint(corner, x, y, w, h, iso);
+  const direction = {
+    NE: [-1, 1],
+    SE: [-1, -1],
+    SW: [1, -1],
+    NW: [1, 1]
+  }[corner];
+  if (!direction) return;
+  const a = { x: point.x + direction[0] * span, y: point.y };
+  const b = { x: point.x, y: point.y + direction[1] * span };
+  const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+
+  g.strokeStyle = 'rgba(65,56,31,0.38)';
+  g.lineWidth = Math.max(2.4, span * 0.22);
+  g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+
+  g.strokeStyle = 'rgba(235,220,165,0.96)';
+  g.lineWidth = Math.max(1.4, span * 0.12);
+  g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+
+  g.strokeStyle = 'rgba(231,253,242,0.9)';
+  g.lineWidth = Math.max(0.9, span * 0.07);
+  g.beginPath();
+  g.moveTo(a.x + (middle.x - a.x) * 0.22, a.y + (middle.y - a.y) * 0.22);
+  g.lineTo(b.x + (middle.x - b.x) * 0.22, b.y + (middle.y - b.y) * 0.22);
+  g.stroke();
+}
+
 function cornerPoint(corner, x, y, w, h, iso) {
   if (!iso) {
     return {
@@ -181,6 +220,36 @@ function cornerPoint(corner, x, y, w, h, iso) {
     NW: { x, y }
   };
   return p[corner];
+}
+
+function drawWaterSpriteParts(g, x, y, w, h, neighbours, frame, iso) {
+  if (!waterSheet || !waterSheet.naturalWidth) return false;
+  const parts = waterTileParts(neighbours);
+  if (!parts.length) return false;
+  const frameIndex = ((frame % WATER_SHEET_FRAMES) + WATER_SHEET_FRAMES) % WATER_SHEET_FRAMES;
+  const dx = iso ? x - w / 2 : x;
+  let drawn = false;
+  const ordered = parts.slice().sort((a, b) => {
+    const priority = part => part.startsWith('outer_') ? 0 : (part.startsWith('straight_') ? 1 : 2);
+    return priority(a) - priority(b);
+  });
+  for (const part of ordered) {
+    const row = WATER_PART_ROWS[part];
+    if (!Number.isInteger(row)) continue;
+    g.drawImage(
+      waterSheet,
+      frameIndex * WATER_SHEET_TILE,
+      row * WATER_SHEET_TILE,
+      WATER_SHEET_TILE,
+      WATER_SHEET_TILE,
+      dx,
+      y,
+      w,
+      h
+    );
+    drawn = true;
+  }
+  return drawn;
 }
 
 export function drawWaterTile(g, x, y, w, h, neighbours, seed, options = {}) {
@@ -213,6 +282,11 @@ export function drawWaterTile(g, x, y, w, h, neighbours, seed, options = {}) {
     g.moveTo(px - len / 2, py);
     g.quadraticCurveTo(px, py - h * 0.045, px + len / 2, py);
     g.stroke();
+  }
+
+  if (drawWaterSpriteParts(g, x, y, w, h, neighbours, Math.floor(seed / 7), iso)) {
+    g.restore();
+    return parts;
   }
 
   const outerCorners = parts.filter(part => part.startsWith('outer_'));
@@ -266,7 +340,18 @@ export function drawAnimatedWater(g, x, y, w, h, now, seed, options = {}) {
   g.lineCap = 'round';
   g.lineJoin = 'round';
 
-  for (let i = 0; i < 7; i++) {
+  const spriteDrawn = drawWaterSpriteParts(
+    g,
+    x,
+    y,
+    w,
+    h,
+    options.neighbours,
+    Math.floor(now / 72),
+    iso
+  );
+
+  for (let i = spriteDrawn ? 1 : 0; i < 7; i++) {
     const v = 0.12 + i * 0.12;
     const drift = ((now * (0.012 + (i % 2) * 0.004) + i * 19) % (w * 1.5)) - w * 0.25;
     const cx = iso ? x - w * 0.45 + drift : x - w * 0.2 + drift;

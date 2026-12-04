@@ -220,9 +220,23 @@ poder descartar esta sospecha con datos en vez de a ojo.
 ### Suelo con ARTE (baldosas del editor de entidades)
 
 Los biomas terrestres usan rellenos y detalles procedurales. Sólo el agua puede
-sustituirse explícitamente por la baldosa recortada `suelo_agua`; ver
+sustituirse por la baldosa recortada `suelo_agua`; ver
 `docs/EDITOR-DE-ENTIDADES.md` § «Baldosa de agua». Se pinta en la misma caché, así que
 **no** cuesta nada por fotograma.
+
+Si no hay un recorte válido del editor, el motor carga
+`data/sheets/Water/combined.png` como hoja animada. Tiene 32 fotogramas y 12
+formas de orilla, que se eligen según los ocho vecinos de cada celda. Si falta
+también esa hoja, se conserva el agua procedural como alternativa.
+Cuando hay caché de terreno, el sprite se conserva allí; en el modo de terreno
+en vivo, se dibuja para cada celda visible y se anima durante el render.
+
+Las uniones entre biomas usan una única silueta ondulada por arista compartida. Una
+franja de color se desvanece gradualmente a lo largo de más de media celda y mezcla
+sus píxeles con el terreno; los remates diagonales también se degradan para evitar
+triángulos de color con un corte duro. Aluvial, estepa, salino y ribera conservan
+transiciones propias en lugar de agruparse como arena o hierba. En el agua, esa
+mezcla se pinta debajo de la hoja animada para que nunca tape la espuma ni las orillas.
 
 Retirar las antiguas entradas `suelo_arena`, `suelo_tierra` y `suelo_arcilla`
 quita sus recortes heredados, pero no modifica `tileBiome` ni el generador. El
@@ -453,5 +467,3 @@ Coste medido de una expansión (sincrónico): **19–36 ms** (antes 62–144 ms)
 y con `mapCacheDirty: false` y `cacheTerrenoLista: true` al terminar.
 Comprobado también que **no** se dispara solo: con el prólogo activo y el
 jugador a 45 celdas del borde, `testDraw.world.grow()` devuelve `null`.
-
-

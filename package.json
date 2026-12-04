@@ -30,8 +30,18 @@
       "output": "dist/portable"
     },
     "files": [
-      "**/*",
-      "!dist/**"
+      "index.html",
+      "game.js",
+      "styles.css",
+      "ui-kit.css",
+      "version.properties",
+      "package.json",
+      "*.md",
+      "docs/**/*",
+      "electron/**/*",
+      "engine/**/*",
+      "data/**/*",
+      "miniJuegos/**/*"
     ],
     "win": {
       "target": [

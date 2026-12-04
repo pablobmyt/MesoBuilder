@@ -187,14 +187,14 @@ const TEMPLATES = {
     block: { w: 5, h: 5 },
     street: 2,
     setback: 0,
-    coreRings: 0,            // plazuela central con pozo
+    coreRings: 0,            // plaza central
     rings: 1,
     perimeter: 0,
     wall: false,
     blockGap: 1,
     coreTemplate: null,
     gates: [],
-    coreBuildings: ['well'],
+    coreBuildings: [],
     maxBuildingsPerBlock: 4,
     props: true
   },
@@ -812,6 +812,15 @@ export function createSettlementPlanner(deps) {
     // Sin muralla (capital URSS) las avenidas siguen teniendo control de acceso
     const gateList = walls.gates.length ? walls.gates : (withoutWall ? geo.gates : []);
     const props = cfg.props ? buildProps(geo, epoch, rng) : [];
+    const plaza = type === 'capital'
+      ? { c: cx + geo.core.c + 1, r: cy + geo.core.r + geo.core.h - 7, w: 7, h: 7 }
+      : type === 'village'
+        ? { c: cx + geo.core.c, r: cy + geo.core.r, w: geo.core.w, h: geo.core.h }
+        : null;
+    if (plaza) {
+      plaza.centerC = plaza.c + Math.floor(plaza.w / 2);
+      plaza.centerR = plaza.r + Math.floor(plaza.h / 2);
+    }
 
     // Extensión total (incluye muralla) para reservar terreno y limpiar
     const halfC = geo.wallC;
@@ -823,6 +832,7 @@ export function createSettlementPlanner(deps) {
       cx, cy,
       core: geo.core ? { c: cx + geo.core.c, r: cy + geo.core.r, w: geo.core.w, h: geo.core.h } : null,
       coreTemplate: cfg.coreTemplate,
+      plaza,
       blocks: geo.blocks.map(b => ({ c: cx + b.c, r: cy + b.r, w: b.w, h: b.h, district: b.district, cell: b.cell })),
       buildings: buildings.map(p => ({ c: cx + p.c, r: cy + p.r, w: p.w, h: p.h, type: p.type, district: p.district })),
       streets: streets.map(s => ({ c: cx + s.c, r: cy + s.r, w: s.w, h: s.h, kind: s.kind })),
