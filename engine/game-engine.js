@@ -24433,6 +24433,45 @@ function craftItem(recipeId, qty = 1) {
 }
 
 const EQUIPPABLE_ITEMS = new Set(['stone-axe','stone-pick','stone-hoe','stone-sword','plank','stick','campfire','furnace','brick-block','beacon','axe','sword','spear','club','makarov_pm']);
+const INVENTORY_ITEM_LABELS = Object.freeze({
+  wheat: 'Cebada',
+  brick: 'Adobe',
+  stone: 'Piedra',
+  wood: 'Madera',
+  seed: 'Semilla',
+  food: 'Comida',
+  water: 'Agua',
+  wool: 'Lana',
+  coin: 'Monedas',
+  'stone-axe': 'Hacha de piedra',
+  'stone-pick': 'Pico de piedra',
+  'stone-hoe': 'Azada de piedra',
+  'stone-sword': 'Espada de piedra',
+  'brick-block': 'Bloque de adobe',
+  campfire: 'Hoguera',
+  furnace: 'Horno',
+  beacon: 'Baliza',
+  makarov_pm: 'Makarov PM',
+  makarov_ammo: 'Munición 9 mm'
+});
+const INVENTORY_CATEGORIES = Object.freeze([
+  { id: 'all', label: 'Todo' },
+  { id: 'tools', label: 'Equipo' },
+  { id: 'materials', label: 'Materiales' },
+  { id: 'consumables', label: 'Consumibles' },
+  { id: 'places', label: 'Colocables' }
+]);
+
+function inventoryItemCategory(itemId) {
+  if (isEquippableItem(itemId) && !['campfire', 'furnace', 'brick-block', 'beacon'].includes(itemId)) return 'tools';
+  if (['campfire', 'furnace', 'brick-block', 'beacon'].includes(itemId)) return 'places';
+  if (['food', 'water', 'wheat', 'berry', 'seed', 'makarov_ammo'].includes(itemId)) return 'consumables';
+  return 'materials';
+}
+
+function inventoryItemLabel(itemId) {
+  return INVENTORY_ITEM_LABELS[itemId] || String(itemId || '').replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
+}
 
 function isEquippableItem(itemId) {
   return EQUIPPABLE_ITEMS.has(String(itemId || '').toLowerCase());
@@ -24510,72 +24549,67 @@ window.craftItem = craftItem;
 function updateInventory() {
   const panelList = document.getElementById('inventory-panel-list');
   const sidebarList = document.getElementById('inventory-list');
-  const entries = Object.entries(inventory).sort((a, b) => a[0].localeCompare(b[0]));
+  const entries = Object.entries(inventory).filter(([, qty]) => Number(qty) > 0).sort((a, b) => a[0].localeCompare(b[0]));
+  const selectedCategory = INVENTORY_CATEGORIES.some(c => c.id === window._inventoryCategory)
+    ? window._inventoryCategory : 'all';
+  const query = String(window._inventoryQuery || '').trim().toLowerCase();
+  const visibleEntries = entries.filter(([itemId]) =>
+    (selectedCategory === 'all' || inventoryItemCategory(itemId) === selectedCategory) &&
+    (!query || inventoryItemLabel(itemId).toLowerCase().includes(query) || itemId.toLowerCase().includes(query))
+  );
 
   function buildGrid(target, compact = false) {
     if (!target) return;
     target.innerHTML = '';
-    if (entries.length === 0) {
-      target.innerHTML = `<div style="color:#bbb;font-size:${compact ? '12px' : '14px'}">Inventario vacío.</div>`;
+    const shownEntries = compact ? entries : visibleEntries;
+    if (shownEntries.length === 0) {
+      target.innerHTML = `<div class="inventory-empty"><span>${entries.length ? 'Sin resultados' : 'Inventario vacío'}</span><small>${entries.length ? 'Prueba otra búsqueda o categoría.' : 'Recoge objetos durante la exploración.'}</small></div>`;
       return;
     }
     const grid = document.createElement('div');
-    grid.style.display = 'grid';
-    grid.style.gridTemplateColumns = compact ? 'repeat(auto-fill, minmax(54px, 1fr))' : 'repeat(auto-fill, minmax(88px, 1fr))';
-    grid.style.gap = compact ? '8px' : '12px';
-    grid.style.alignItems = 'start';
+    grid.className = compact ? 'inventory-grid inventory-grid--compact' : 'inventory-grid';
 
-    entries.forEach(([itemId, qty]) => {
-      const slot = document.createElement('div');
-      slot.className = 'inventory-slot';
+    shownEntries.forEach(([itemId, qty]) => {
+      const equippable = isEquippableItem(itemId);
+      const slot = document.createElement('button');
+      slot.type = 'button';
+      slot.className = 'inventory-slot' + (player.equipped === itemId ? ' is-equipped' : '') + (equippable ? ' is-equippable' : '');
       slot.dataset.itemId = itemId;
+      slot.dataset.category = inventoryItemCategory(itemId);
       slot.draggable = true;
-      slot.style.position = 'relative';
-      slot.style.minHeight = compact ? '58px' : '96px';
-      slot.style.padding = compact ? '6px' : '10px';
-      slot.style.background = 'linear-gradient(180deg, rgba(40,30,18,0.96), rgba(20,14,8,0.98))';
-      slot.style.border = '1px solid rgba(255,210,122,0.18)';
-      slot.style.borderRadius = '8px';
-      slot.style.display = 'flex';
-      slot.style.flexDirection = 'column';
-      slot.style.alignItems = 'center';
-      slot.style.justifyContent = 'center';
-      slot.style.cursor = 'grab';
-      slot.title = isEquippableItem(itemId) ? `${itemId} · arrastra para equipar` : itemId;
+      slot.title = equippable ? `${inventoryItemLabel(itemId)} · clic o arrastre para equipar` : inventoryItemLabel(itemId);
 
       const iconSize = compact ? 28 : 42;
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'inventory-slot-icon';
       const cv = document.createElement('canvas');
       cv.width = iconSize; cv.height = iconSize;
       cv.style.width = iconSize + 'px'; cv.style.height = iconSize + 'px';
       drawItemIcon(cv.getContext('2d'), itemId, iconSize, iconSize);
-      slot.appendChild(cv);
+      iconWrap.appendChild(cv);
+      slot.appendChild(iconWrap);
 
-      const label = document.createElement('div');
-      label.textContent = itemId;
-      label.style.marginTop = compact ? '4px' : '8px';
-      label.style.fontSize = compact ? '10px' : '12px';
-      label.style.textAlign = 'center';
-      label.style.color = '#E8D5A3';
-      label.style.wordBreak = 'break-word';
+      const label = document.createElement('span');
+      label.className = 'inventory-slot-label';
+      label.textContent = inventoryItemLabel(itemId);
       slot.appendChild(label);
 
-      const count = document.createElement('div');
-      count.textContent = `x${qty}`;
-      count.style.position = 'absolute';
-      count.style.right = compact ? '5px' : '8px';
-      count.style.bottom = compact ? '4px' : '6px';
-      count.style.padding = '1px 6px';
-      count.style.borderRadius = '999px';
-      count.style.background = 'rgba(0,0,0,0.55)';
-      count.style.fontSize = compact ? '10px' : '11px';
-      count.style.color = '#FFF';
+      const count = document.createElement('span');
+      count.className = 'inventory-slot-count';
+      count.textContent = String(qty);
       slot.appendChild(count);
+      if (player.equipped === itemId) {
+        const badge = document.createElement('span');
+        badge.className = 'inventory-slot-badge';
+        badge.textContent = 'EQUIPADO';
+        slot.appendChild(badge);
+      }
 
       slot.addEventListener('click', () => {
-        if (isEquippableItem(itemId)) {
-          try { window.equipItem(itemId); } catch (e) {}
+        if (equippable) {
+          try { window.equipItem(itemId); updateInventory(); } catch (e) {}
         } else {
-          notify(itemId + ' seleccionado');
+          notify(inventoryItemLabel(itemId) + ' seleccionado');
         }
       });
       slot.addEventListener('dragstart', ev => {
@@ -24596,13 +24630,23 @@ function updateInventory() {
 
   buildGrid(panelList, false);
   buildGrid(sidebarList, true);
+  const itemTotal = entries.reduce((sum, [, qty]) => sum + Math.max(0, Number(qty) || 0), 0);
+  const countEl = document.getElementById('inventory-item-count');
+  const stackEl = document.getElementById('inventory-stack-count');
+  const totalEl = document.getElementById('inventory-total-count');
+  if (countEl) countEl.textContent = `${visibleEntries.length} de ${entries.length} tipos`;
+  if (stackEl) stackEl.textContent = String(entries.length);
+  if (totalEl) totalEl.textContent = String(itemTotal);
+  document.querySelectorAll('[data-inventory-filter]').forEach(button => {
+    button.classList.toggle('is-active', button.dataset.inventoryFilter === selectedCategory);
+  });
 
   const equippedLabel = document.getElementById('inventory-equip-label');
   const equippedHint = document.getElementById('inventory-equip-hint');
   const equippedIcon = document.getElementById('inventory-equip-icon');
   if (equippedLabel && equippedHint && equippedIcon) {
     const equipped = player.equipped;
-    equippedLabel.textContent = equipped || 'Nada equipado';
+    equippedLabel.textContent = equipped ? inventoryItemLabel(equipped) : 'Manos libres';
     equippedHint.textContent = equipped ? 'Arrastra otro ítem aquí para cambiarlo' : 'Arrastra aquí un arma u objeto equipable';
     equippedIcon.innerHTML = '';
     if (equipped) {
@@ -25909,29 +25953,67 @@ function createOverlayUI() {
     p.style.position = 'fixed'; p.style.left = '50%'; p.style.top = '50%'; p.style.transform = 'translate(-50%, -50%)'; p.style.zIndex = 2000;
     p.style.display = 'none';
     stylePanel(p);
-    p.style.width = '760px';
+    p.className = 'inventory-panel';
+    p.style.width = 'min(920px, 92vw)';
     p.style.maxWidth = '92vw';
-    p.style.minWidth = '560px';
-    p.style.maxHeight = '78vh';
+    p.style.minWidth = 'min(560px, 92vw)';
+    p.style.maxHeight = '84vh';
     p.innerHTML = `
-      <div id="inventory-panel-body" style="display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:16px;max-height:70vh;overflow:hidden;">
-        <div style="display:flex;flex-direction:column;min-height:0;">
-          <div style="font-size:12px;color:#bbb;margin-bottom:8px;">Haz clic para usar o arrastra un ítem al equipo o al panel de crafteo.</div>
-          <div id="inventory-panel-list" style="flex:1;overflow:auto;padding-right:6px;"></div>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:12px;">
-          <div id="inventory-equip-slot" style="min-height:164px;border:1px dashed rgba(255,210,122,0.4);border-radius:10px;padding:12px;background:rgba(255,255,255,0.03);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">
-            <div style="font-weight:700;color:var(--sand-mid);margin-bottom:8px;">Equipo</div>
-            <div id="inventory-equip-icon" style="width:56px;height:56px;display:flex;align-items:center;justify-content:center;margin-bottom:8px;"></div>
-            <div id="inventory-equip-label" style="font-size:13px;color:#fff;margin-bottom:6px;">Nada equipado</div>
-            <div id="inventory-equip-hint" style="font-size:12px;color:#bbb;">Arrastra aquí un arma u objeto equipable</div>
+      <div id="inventory-panel-body" class="inventory-layout">
+        <section class="inventory-main">
+          <div class="inventory-hero">
+            <div>
+              <span class="inventory-eyebrow">Mochila de campaña</span>
+              <h2>Inventario</h2>
+              <p>Organiza, equipa y prepara tus objetos para la siguiente salida.</p>
+            </div>
+            <div class="inventory-summary">
+              <div><strong id="inventory-stack-count">0</strong><span>tipos</span></div>
+              <div><strong id="inventory-total-count">0</strong><span>objetos</span></div>
+            </div>
           </div>
-          <button id="inventory-open-crafting" style="padding:10px 12px;border-radius:8px;border:1px solid #333;background:#222;color:#FFD27A;">Abrir crafteo</button>
-          <button id="inventory-unequip-btn" style="padding:10px 12px;border-radius:8px;border:1px solid #333;background:#341a1a;color:#FFD27A;">Desequipar</button>
-          <div style="font-size:12px;color:#bbb;line-height:1.4;">Tip: arrastra un ítem directamente sobre una receta para craftear si tienes materiales.</div>
-        </div>
+          <div class="inventory-tools">
+            <label class="inventory-search">
+              <span aria-hidden="true">⌕</span>
+              <input id="inventory-search-input" type="search" placeholder="Buscar un objeto…" autocomplete="off">
+            </label>
+            <div class="inventory-filters" aria-label="Categorías de inventario">
+              ${INVENTORY_CATEGORIES.map(c => `<button type="button" data-inventory-filter="${c.id}" class="${c.id === 'all' ? 'is-active' : ''}">${c.label}</button>`).join('')}
+            </div>
+          </div>
+          <div class="inventory-list-header">
+            <span id="inventory-item-count">0 objetos</span>
+            <span>Arrastra para equipar o filtrar recetas</span>
+          </div>
+          <div id="inventory-panel-list" class="inventory-panel-list"></div>
+        </section>
+        <aside class="inventory-side">
+          <div id="inventory-equip-slot" class="inventory-equip-card">
+            <div class="inventory-equip-kicker">Objeto equipado</div>
+            <div id="inventory-equip-icon" class="inventory-equip-icon"></div>
+            <strong id="inventory-equip-label">Manos libres</strong>
+            <span id="inventory-equip-hint">Arrastra aquí un arma u objeto equipable</span>
+            <div class="inventory-equip-drop">Soltar para equipar</div>
+          </div>
+          <div class="inventory-actions">
+            <button id="inventory-open-crafting" class="inventory-action inventory-action--primary"><span>⚒</span><span><b>Crafteo</b><small>Abrir banco de recetas</small></span></button>
+            <button id="inventory-unequip-btn" class="inventory-action"><span>↩</span><span><b>Desequipar</b><small>Volver a manos libres</small></span></button>
+          </div>
+          <div class="inventory-tip"><span>i</span><p>Arrastra un material sobre el panel de crafteo para ver únicamente las recetas que lo utilizan.</p></div>
+        </aside>
       </div>`;
     document.body.appendChild(p);
+    const search = document.getElementById('inventory-search-input');
+    if (search) search.addEventListener('input', () => {
+      window._inventoryQuery = search.value;
+      updateInventory();
+    });
+    p.querySelectorAll('[data-inventory-filter]').forEach(button => {
+      button.addEventListener('click', () => {
+        window._inventoryCategory = button.dataset.inventoryFilter;
+        updateInventory();
+      });
+    });
     const openCraftBtn = document.getElementById('inventory-open-crafting');
     if (openCraftBtn) openCraftBtn.addEventListener('click', () => { try { toggleCraftingPanel(); } catch (e) {} });
     const unequipBtn = document.getElementById('inventory-unequip-btn');
@@ -32342,19 +32424,14 @@ function drawDialoguePanel(ctx, W, H) {
   // Las OPCIONES se ENVUELVEN y el panel crece con ellas. Antes se dibujaban en
   // una sola línea a 12 px: una respuesta de más de ~90 caracteres (lo normal al
   // elegir lo que dice el personaje) se salía por la derecha y se cortaba.
-  const optFont = '600 13px ' + FUENTE_ETIQUETA;
-  const optMaxW = panW - 46;
+  const optFont = '600 12px ' + FUENTE_ETIQUETA;
   const optWrap = [];
-  let optLines = 0;
   if (hasOptions) {
-    ctx.font = optFont;
     for (const opt of dlg.options) {
-      const filas = envolverTexto(ctx, `[${opt.num}] ${opt.text}`, optMaxW, { partirPalabras: true });
-      optWrap.push({ num: opt.num, filas });
-      optLines += filas.length;
+      optWrap.push({ num: opt.num, text: String(opt.text || '') });
     }
   }
-  const optBlockH = hasOptions ? optLines * 17 + 18 : 0;   // opciones + filete
+  const optBlockH = 0;
   // ── EL TEXTO NUNCA SE CORTA ─────────────────────────────────────────────
   // Antes el panel tenía un alto FIJO y el texto se recortaba con
   // `if (ty <= maxY)`: en cuanto la frase tenía más líneas de las que cabían (o
@@ -32381,7 +32458,7 @@ function drawDialoguePanel(ctx, W, H) {
   const py = dlg._fromEntityFocus
     ? Math.max(10, Math.round(H - panH - 24))
     : Math.max(10, Math.round((H - panH) / 2));
-  const divY = py + panH - pieH - optBlockH;
+  const divY = py + panH - pieH;
   // Si el texto no cabe ni con el cuerpo mínimo, se recorta con «…»: es preferible
   // a que se monte encima de las opciones.
   let maxLineas = Math.max(1, Math.floor((divY - 6 - (py + 56)) / lineH) + 1);
@@ -32456,50 +32533,104 @@ function drawDialoguePanel(ctx, W, H) {
   
   // Render options if available
   if (hasOptions) {
-    ctx.fillStyle = theme.divider;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(px + 14, divY); ctx.lineTo(px + panW - 14, divY); ctx.stroke();
-
-    // ── OPCIONES ELEGIBLES CON EL RATÓN ────────────────────────────────
-    // Pedido del usuario: además de los números 1..9, tienen que poder
-    // pulsarse. Cada opción se apunta aquí con su rectángulo (en coordenadas
-    // del lienzo) y el `pointerdown` del canvas comprueba si el clic cae
-    // dentro. La opción bajo el cursor se resalta para que se note.
-    ctx.fillStyle = theme.option;
-    ctx.font = optFont;
-    ctx.textAlign = 'left';
+    // ── ABANICO DE RESPUESTAS ───────────────────────────────────────────────
+    // Las opciones se despliegan desde la línea de voz como decisiones físicas,
+    // no como un submenú pegado al cuadro. Cada tarjeta conserva número y clic.
     _opcionesDialogoRects = [];
     const ratonX = Number(window._mouseCanvasX);
     const ratonY = Number(window._mouseCanvasY);
-    let optY = divY + 18;
-    for (const o of optWrap) {
-      const altoOpcion = o.filas.length * 17;
-      const rect = { num: o.num, x: px + 12, y: optY - 13, w: panW - 24, h: altoOpcion + 6 };
+    const count = optWrap.length;
+    const gap = 10;
+    const sideMargin = Math.max(14, Math.min(42, W * 0.04));
+    let cardW = Math.min(224, Math.max(108, (W - sideMargin * 2 - gap * (count - 1)) / Math.max(1, count)));
+    if (count > 4) cardW = Math.min(cardW, 184);
+    const textMaxW = cardW - 48;
+    const rowsByOption = optWrap.map(o => {
+      ctx.font = optFont;
+      return envolverTexto(ctx, o.text, textMaxW, { partirPalabras: true }).slice(0, 3);
+    });
+    const cardH = Math.max(58, ...rowsByOption.map(rows => rows.length * 16 + 22));
+    const totalW = count * cardW + Math.max(0, count - 1) * gap;
+    const fanLeft = (W - Math.min(totalW, W - sideMargin * 2)) * 0.5;
+    const belowRoom = H - (py + panH);
+    const useBelow = belowRoom >= cardH + 34 || py < 90;
+    const fanOriginY = useBelow ? py + panH + 10 : py - 8;
+    const topForCard = useBelow ? fanOriginY + 18 : fanOriginY - cardH - 18;
+    const arc = Math.min(16, 7 + count * 2);
+    const centerIndex = (count - 1) * 0.5;
+
+    ctx.save();
+    ctx.strokeStyle = theme.divider;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 5]);
+    const originX = W * 0.5;
+    const originY = useBelow ? py + panH : py;
+    for (let i = 0; i < count; i++) {
+      const normalized = count > 1 ? (i - centerIndex) / centerIndex : 0;
+      const cx = fanLeft + i * (cardW + gap) + cardW * 0.5;
+      const cy = topForCard + cardH * 0.5 + (useBelow ? 1 : -1) * (Math.abs(normalized) * -arc);
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.quadraticCurveTo((originX + cx) * 0.5, originY + (useBelow ? 22 : -22), cx, cy);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.setLineDash([]);
+
+    for (let i = 0; i < count; i++) {
+      const o = optWrap[i];
+      const normalized = count > 1 ? (i - centerIndex) / centerIndex : 0;
+      const curveY = (useBelow ? -1 : 1) * Math.abs(normalized) * arc;
+      const rect = {
+        num: o.num,
+        x: Math.round(fanLeft + i * (cardW + gap)),
+        y: Math.round(topForCard + curveY),
+        w: Math.round(cardW),
+        h: Math.round(cardH)
+      };
       _opcionesDialogoRects.push(rect);
       const hover = Number.isFinite(ratonX) && Number.isFinite(ratonY) &&
         ratonX >= rect.x && ratonX <= rect.x + rect.w &&
         ratonY >= rect.y && ratonY <= rect.y + rect.h;
       _opcionDialogoHover = hover ? o.num : _opcionDialogoHover;
-      if (hover) {
-        try {
-          ctx.save();
-          ctx.fillStyle = 'rgba(227,201,140,0.20)';
-          ctx.beginPath();
-          ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 8);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255,225,166,0.45)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.restore();
-        } catch (e) {}
-        ctx.fillStyle = '#FFF3D6';
-      } else {
-        ctx.fillStyle = theme.option;
-      }
-      o.filas.forEach((fila, fi) => {
-        ctx.fillText(fila, px + 20 + (fi > 0 ? 16 : 0), optY);   // continuación sangrada
-        optY += 17;
+      ctx.save();
+      ctx.shadowColor = hover ? 'rgba(240,205,130,0.28)' : 'rgba(0,0,0,0.35)';
+      ctx.shadowBlur = hover ? 22 : 12;
+      ctx.shadowOffsetY = hover ? 1 : 5;
+      const gradient = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
+      gradient.addColorStop(0, hover ? 'rgba(52,49,39,0.99)' : 'rgba(25,27,29,0.97)');
+      gradient.addColorStop(1, hover ? theme.panel : 'rgba(10,11,12,0.97)');
+      ctx.fillStyle = gradient;
+      ctx.strokeStyle = hover ? theme.option : theme.divider;
+      ctx.lineWidth = hover ? 1.7 : 1;
+      ctx.beginPath();
+      ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 13);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowColor = 'transparent';
+
+      const badgeR = 13;
+      const badgeX = rect.x + 20, badgeY = rect.y + 22;
+      ctx.fillStyle = hover ? theme.option : theme.border;
+      ctx.beginPath(); ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#15130F';
+      ctx.font = '800 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(o.num), badgeX, badgeY + 0.5);
+
+      ctx.fillStyle = hover ? '#FFF5DD' : theme.text;
+      ctx.font = optFont;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      rowsByOption[i].forEach((fila, fi) => {
+        ctx.fillText(fila, rect.x + 42, rect.y + 19 + fi * 16);
       });
+      ctx.fillStyle = theme.footer;
+      ctx.font = '9px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('PULSA ' + o.num, rect.x + rect.w - 10, rect.y + rect.h - 9);
+      ctx.restore();
     }
   }
   
@@ -34385,6 +34516,31 @@ let _zoomCacheCleanupPending = false;
 // `try` de los manejadores del lienzo) porque lo usan funciones de fuera de ese
 // bloque; un `function` dentro de un bloque es local a ese bloque en modo estricto.
 let _dialogoTragarClicHasta = 0;
+let _dialogoPointerChoiceUntil = 0;
+function elegirOpcionDialogo(opt) {
+  if (!opt || typeof opt.action !== 'function') return false;
+  const ahora = performance.now();
+  _dialogoTragarClicHasta = ahora + 600;
+  try { opt.action(); } catch (err) { console.error('Error en la opción de diálogo:', err); }
+  return true;
+}
+function elegirOpcionDialogoDesdeEvento(e, isClick = false) {
+  try {
+    const dlg = window._activeDialogue;
+    if (!dlg || !opcionesDialogoActivas(dlg)) return false;
+    if (isClick && performance.now() < _dialogoPointerChoiceUntil) return true;
+    const ptr = getCanvasPointerPosition(e);
+    const opt = opcionDialogoEn(ptr.x, ptr.y);
+    if (!opt) return false;
+    if (!isClick) _dialogoPointerChoiceUntil = performance.now() + 400;
+    try { e.preventDefault(); } catch (err) {}
+    try { e.stopImmediatePropagation(); } catch (err) {}
+    elegirOpcionDialogo(opt);
+    return true;
+  } catch (err) { return false; }
+}
+document.addEventListener('pointerdown', e => { elegirOpcionDialogoDesdeEvento(e, false); }, true);
+document.addEventListener('click', e => { elegirOpcionDialogoDesdeEvento(e, true); }, true);
 function clicConsumidoPorDialogo() {
   try {
     if (performance.now() < _dialogoTragarClicHasta) return true;
@@ -34443,9 +34599,21 @@ canvas.addEventListener('pointerdown', e => {
     }
     e.preventDefault();
     e.stopPropagation();
-    // El `click` posterior (otro evento) también lo consume el diálogo.
-    _dialogoTragarClicHasta = performance.now() + 600;
-    try { elegida.action(); } catch (err) { console.error('Error en la opción de diálogo:', err); }
+    _dialogoPointerChoiceUntil = performance.now() + 400;
+    elegirOpcionDialogo(elegida);
+  } catch (err) {}
+}, true);
+canvas.addEventListener('click', e => {
+  try {
+    const dlg = window._activeDialogue;
+    if (!dlg || !opcionesDialogoActivas(dlg)) return;
+    if (performance.now() < _dialogoPointerChoiceUntil) return;
+    const ptr = getCanvasPointerPosition(e);
+    const elegida = opcionDialogoEn(ptr.x, ptr.y);
+    if (!elegida) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    elegirOpcionDialogo(elegida);
   } catch (err) {}
 }, true);
 // Cursor de mano sobre las opciones (para que se vea que se pueden pulsar).
@@ -34906,7 +35074,8 @@ document.addEventListener('keydown', e => {
     if (keyNum >= 1 && keyNum <= 9) {
       const selectedOpt = window._activeDialogue.options.find(o => o.num === keyNum);
       if (selectedOpt && typeof selectedOpt.action === 'function') {
-        try { selectedOpt.action(); } catch (err) { console.error('Error executing option action:', err); }
+        elegirOpcionDialogo(selectedOpt);
+        try { e.stopImmediatePropagation(); } catch (err) {}
         e.preventDefault();
         return;
       }

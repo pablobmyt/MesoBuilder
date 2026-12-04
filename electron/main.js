@@ -143,16 +143,20 @@ function findExternalIndex() {
 }
 
 function createWindow () {
+  const isPackagedRun = app.isPackaged;
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
-    frame: false,                // frameless / borderless window
-    fullscreen: true,
+    minWidth: 960,
+    minHeight: 600,
+    frame: !isPackagedRun,       // ventana normal en desarrollo
+    fullscreen: isPackagedRun,   // experiencia inmersiva sólo en el portable
+    resizable: true,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),  // inject JSON data for file:// compatibility
       devTools: !app.isPackaged,
-      additionalArguments: app.isPackaged ? ['--mesobuilder-packaged'] : [],
+      additionalArguments: isPackagedRun ? ['--mesobuilder-packaged'] : [],
       nodeIntegration: false,    // security & performance
       contextIsolation: true,    // isolate renderer context (required for contextBridge)
       sandbox: false,
