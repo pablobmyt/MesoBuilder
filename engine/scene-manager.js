@@ -58,18 +58,19 @@
       }
       this._builtForCount = entities.length;
     },
-    queryRect(minX, minY, maxX, maxY) {
+    queryRect(minX, minY, maxX, maxY, output) {
       try {
         if (this._builtForCount < 0) return null;
-        const bounds = [minX, minY, maxX, maxY].map(Number);
-        if (!bounds.every(Number.isFinite)) return null;
-        const minCol = Math.min(bounds[0], bounds[2]), maxCol = Math.max(bounds[0], bounds[2]);
-        const minRow = Math.min(bounds[1], bounds[3]), maxRow = Math.max(bounds[1], bounds[3]);
+        minX = Number(minX); minY = Number(minY); maxX = Number(maxX); maxY = Number(maxY);
+        if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
+        const minCol = Math.min(minX, maxX), maxCol = Math.max(minX, maxX);
+        const minRow = Math.min(minY, maxY), maxRow = Math.max(minY, maxY);
         const left = Math.floor(minCol / this._cellSize);
         const right = Math.floor(maxCol / this._cellSize);
         const top = Math.floor(minRow / this._cellSize);
         const bottom = Math.floor(maxRow / this._cellSize);
-        const out = [];
+        const out = Array.isArray(output) ? output : [];
+        out.length = 0;
         for (let row = top; row <= bottom; row++) {
           for (let col = left; col <= right; col++) {
             const bucket = this._grid[this._keyFor(col, row)];

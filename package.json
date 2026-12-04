@@ -5,12 +5,13 @@
   "main": "electron/main.js",
   "scripts": {
     "audit-sprites": "node tools/audit-sprites.js",
+    "dev": "node scripts/dev-server.js",
     "syntax-check": "node tools/syntax_check.js",
     "start-electron": "npx electron --js-flags=\"--max-old-space-size=4096\" .",
     "start-electron-dev": "set MESOBUILDER_EXTERNAL_PATH=%CD% && npx electron --js-flags=\"--max-old-space-size=4096\" .",
     "start-electron-dev-limpio": "node scripts/clean-dev.js --hard && set MESOBUILDER_EXTERNAL_PATH=%CD% && set MESOBUILDER_CLEAR_CACHE=1 && npx electron --js-flags=\"--max-old-space-size=4096\" .",
-    "start-electron-pro": "node scripts/clean-dev.js --dist && npm run package-win && start dist\\MesoBuilder-win32-x64\\MesoBuilder.exe",
-    "package-win": "electron-packager . MesoBuilder --platform=win32 --arch=x64 --out=dist --overwrite",
+    "start-electron-pro": "node scripts/clean-dev.js && npm run package-win && start dist\\portable\\MesoBuilder.exe",
+    "package-win": "electron-builder --win portable --x64 && node scripts/clean-portable-output.js",
     "clean-cache": "npm cache clean --force && npm cache verify",
     "pixel-editor": "node scripts/serve-pixel-editor.js",
     "editor": "node scripts/serve-entity-editor.js",
@@ -19,6 +20,29 @@
   },
   "devDependencies": {
     "electron": "^26.0.0",
-    "electron-packager": "^17.1.0"
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.pablobmyt.mesobuilder",
+    "productName": "MesoBuilder",
+    "asar": true,
+    "directories": {
+      "output": "dist/portable"
+    },
+    "files": [
+      "**/*",
+      "!dist/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "MesoBuilder.${ext}"
+    }
   }
 }

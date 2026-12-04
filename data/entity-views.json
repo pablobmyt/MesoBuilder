@@ -161,6 +161,473 @@
       "vistas": {},
       "ajusteHuella": true
     },
+    "brick": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 20,
+          "y": 118,
+          "w": 90,
+          "h": 106
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "brick-block": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 5,
+          "y": 110,
+          "w": 118,
+          "h": 94
+        },
+        "sup": {
+          "x": 5,
+          "y": 110,
+          "w": 118,
+          "h": 94
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "plank": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 220,
+          "y": 107,
+          "w": 110,
+          "h": 117
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "stick": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 330,
+          "y": 107,
+          "w": 110,
+          "h": 117
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "food": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 431,
+          "y": 121,
+          "w": 111,
+          "h": 78
+        },
+        "sup": {
+          "x": 431,
+          "y": 121,
+          "w": 111,
+          "h": 78
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "water": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 550,
+          "y": 120,
+          "w": 95,
+          "h": 82
+        },
+        "sup": {
+          "x": 550,
+          "y": 120,
+          "w": 95,
+          "h": 82
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "meat": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 654,
+          "y": 110,
+          "w": 100,
+          "h": 93
+        },
+        "sup": {
+          "x": 654,
+          "y": 110,
+          "w": 100,
+          "h": 93
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "berry": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 20,
+          "y": 265,
+          "w": 108,
+          "h": 125
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "bush": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 128,
+          "y": 265,
+          "w": 128,
+          "h": 125
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "seed": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 251,
+          "y": 266,
+          "w": 106,
+          "h": 89
+        },
+        "sup": {
+          "x": 251,
+          "y": 266,
+          "w": 106,
+          "h": 89
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "seed_maize": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 362,
+          "y": 265,
+          "w": 115,
+          "h": 97
+        },
+        "sup": {
+          "x": 362,
+          "y": 265,
+          "w": 115,
+          "h": 97
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "seed_carrot": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 489,
+          "y": 264,
+          "w": 114,
+          "h": 89
+        },
+        "sup": {
+          "x": 489,
+          "y": 264,
+          "w": 114,
+          "h": 89
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "seed_potato": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 622,
+          "y": 260,
+          "w": 122,
+          "h": 95
+        },
+        "sup": {
+          "x": 622,
+          "y": 260,
+          "w": 122,
+          "h": 95
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "stone-pick": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 11,
+          "y": 496,
+          "w": 106,
+          "h": 99
+        },
+        "sup": {
+          "x": 11,
+          "y": 496,
+          "w": 106,
+          "h": 99
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "stone-hoe": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 110,
+          "y": 495,
+          "w": 110,
+          "h": 105
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "stone-axe": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 226,
+          "y": 491,
+          "w": 100,
+          "h": 109
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "stone-sword": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 335,
+          "y": 493,
+          "w": 105,
+          "h": 107
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png",
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
+    },
+    "axe": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 440,
+          "y": 500,
+          "w": 110,
+          "h": 100
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "sword": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 550,
+          "y": 493,
+          "w": 110,
+          "h": 107
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "crudsword": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 660,
+          "y": 491,
+          "w": 97,
+          "h": 109
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "thorn": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 128,
+          "y": 643,
+          "w": 128,
+          "h": 117
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "hoof": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 256,
+          "y": 644,
+          "w": 128,
+          "h": 116
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "spear": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 384,
+          "y": 640,
+          "w": 128,
+          "h": 120
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "club": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 512,
+          "y": 640,
+          "w": 128,
+          "h": 120
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "makarov_ammo": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 640,
+          "y": 670,
+          "w": 65,
+          "h": 90
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "campfire": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 15,
+          "y": 850,
+          "w": 155,
+          "h": 188
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "furnace": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 170,
+          "y": 850,
+          "w": 170,
+          "h": 182
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "beacon": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 340,
+          "y": 850,
+          "w": 170,
+          "h": 183
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
+    "potion": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 510,
+          "y": 850,
+          "w": 170,
+          "h": 181
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Objetos.png"
+    },
     "tree4": {
       "sistema": "antiguo",
       "vistas": {},
@@ -184,7 +651,10 @@
     "tower": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
     },
     "raider": {
       "sistema": "antiguo",
@@ -275,28 +745,45 @@
       "ajusteHuella": true
     },
     "dock": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 220,
+          "y": 716,
+          "w": 416,
+          "h": 89
+        },
+        "iso": {
+          "x": 816,
+          "y": 186,
+          "w": 252,
+          "h": 204
+        }
+      },
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/Embarcadero_y_atalaya.png"
     },
     "wall_segment_v": {
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 135,
-          "y": 1747,
-          "w": 50,
-          "h": 55
+          "x": 275,
+          "y": 346,
+          "w": 94,
+          "h": 123
         },
         "iso": {
-          "x": 253,
-          "y": 90,
-          "w": 113,
-          "h": 182
+          "x": 155,
+          "y": 119,
+          "w": 83,
+          "h": 146
         }
       },
-      "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png",
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Murallas18.png",
       "animaciones": {},
       "subentidades": [
         {
@@ -305,10 +792,16 @@
           "tipo": "tramo",
           "vistas": {
             "sup": {
-              "x": 135,
-              "y": 1747,
-              "w": 50,
-              "h": 55
+              "x": 275,
+              "y": 346,
+              "w": 94,
+              "h": 123
+            },
+            "iso": {
+              "x": 155,
+              "y": 119,
+              "w": 83,
+              "h": 146
             }
           }
         },
@@ -336,46 +829,47 @@
           "tipo": "puerta_abierta",
           "vistas": {}
         }
-      ]
+      ],
+      "variantes": []
     },
     "wall_side": {
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 223,
-          "y": 87,
-          "w": 45,
-          "h": 78
+          "x": 261,
+          "y": 340,
+          "w": 118,
+          "h": 165
         },
         "iso": {
-          "x": 206,
-          "y": 801,
-          "w": 70,
-          "h": 102
+          "x": 133,
+          "y": 112,
+          "w": 118,
+          "h": 166
         }
       },
-      "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas2.png",
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Murallas18.png",
       "animaciones": {}
     },
     "wall_segment_h": {
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 153,
-          "y": 1264,
-          "w": 60,
-          "h": 106
+          "x": 142,
+          "y": 361,
+          "w": 115,
+          "h": 101
         },
         "iso": {
-          "x": 144,
-          "y": 130,
-          "w": 101,
-          "h": 136
+          "x": 8,
+          "y": 121,
+          "w": 123,
+          "h": 141
         }
       },
-      "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png",
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Murallas18.png",
       "animaciones": {},
       "subentidades": [
         {
@@ -384,10 +878,16 @@
           "tipo": "tramo",
           "vistas": {
             "sup": {
-              "x": 153,
-              "y": 1264,
-              "w": 60,
-              "h": 106
+              "x": 142,
+              "y": 361,
+              "w": 115,
+              "h": 101
+            },
+            "iso": {
+              "x": 8,
+              "y": 121,
+              "w": 123,
+              "h": 141
             }
           }
         },
@@ -415,51 +915,289 @@
           "tipo": "puerta_abierta",
           "vistas": {}
         }
-      ]
+      ],
+      "variantes": []
     },
     "wall_tower": {
       "sistema": "nuevo",
       "vistas": {
         "iso": {
-          "x": 737,
-          "y": 365,
-          "w": 110,
-          "h": 159
+          "x": 389,
+          "y": 340,
+          "w": 118,
+          "h": 165
         },
         "sup": {
-          "x": 725,
-          "y": 1488,
-          "w": 89,
-          "h": 138
+          "x": 517,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": false,
+      "hoja": "data/sheets/Murallas18.png",
+      "animaciones": {}
+    },
+    "wall_straight_iso": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 5,
+          "y": 112,
+          "w": 118,
+          "h": 166
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png",
-      "animaciones": {}
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_side_iso": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 133,
+          "y": 112,
+          "w": 118,
+          "h": 166
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_corner_45_ne": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 261,
+          "y": 112,
+          "w": 118,
+          "h": 166
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_corner_45_nw": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 389,
+          "y": 112,
+          "w": 118,
+          "h": 166
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_corner_45_se": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 517,
+          "y": 112,
+          "w": 118,
+          "h": 166
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_corner_45_sw": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 645,
+          "y": 112,
+          "w": 118,
+          "h": 166
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_join_diagonal": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 5,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_front": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 133,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "wall_side_ortho": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 261,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "tower_iso": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 389,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "tower_front": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 517,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "tower_side": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 645,
+          "y": 340,
+          "w": 118,
+          "h": 165
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "arch_gate_iso": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 5,
+          "y": 560,
+          "w": 118,
+          "h": 199
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "arch_gate_front": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 133,
+          "y": 560,
+          "w": 118,
+          "h": 199
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "fortified_gate_closed_iso": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 261,
+          "y": 560,
+          "w": 118,
+          "h": 199
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "fortified_gate_open_iso": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 389,
+          "y": 560,
+          "w": 118,
+          "h": 199
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "fortified_gate_closed_front": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 517,
+          "y": 560,
+          "w": 118,
+          "h": 199
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
+    },
+    "fortified_gate_open_front": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 645,
+          "y": 560,
+          "w": 118,
+          "h": 199
+        }
+      },
+      "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png"
     },
     "stone": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
     },
     "mesopotamian_arch": {
       "sistema": "nuevo",
       "vistas": {
         "sup": {
-          "x": 371,
-          "y": 1465,
-          "w": 199,
-          "h": 167
+          "x": 133,
+          "y": 560,
+          "w": 118,
+          "h": 199
         },
         "iso": {
-          "x": 401,
-          "y": 331,
-          "w": 193,
+          "x": 5,
+          "y": 560,
+          "w": 118,
           "h": 199
         }
       },
       "ajusteHuella": true,
-      "hoja": "data/sheets/Murallas.png",
+      "hoja": "data/sheets/Murallas18.png",
       "animaciones": {}
     },
     "cueva": {
@@ -839,7 +1577,8 @@
       "ajusteHuella": true,
       "animaciones": {},
       "subentidades": [],
-      "hoja": "data/sheets/Murallas.png"
+      "hoja": "data/sheets/Murallas.png",
+      "variantes": []
     },
     "pixel_building_isolated": {
       "sistema": "antiguo",
@@ -892,9 +1631,23 @@
       "hoja": "data/sheets/Casa_grande.png"
     },
     "mesopotamian_gate_v": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": {
+          "x": 517,
+          "y": 539,
+          "w": 118,
+          "h": 228
+        },
+        "iso": {
+          "x": 261,
+          "y": 539,
+          "w": 118,
+          "h": 228
+        }
+      },
       "ajusteHuella": true,
+      "hoja": "data/sheets/Murallas18.png",
       "animaciones": {}
     },
     "market": {
@@ -1139,7 +1892,10 @@
           "h": 82,
           "hoja": "data/sheets/Cultivos_ortogonal.png"
         }
-      }
+      },
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
     },
     "carrot1": {
       "sistema": "nuevo",
@@ -1159,7 +1915,10 @@
           "h": 82,
           "hoja": "data/sheets/Cultivos_ortogonal.png"
         }
-      }
+      },
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
     },
     "carrot2": {
       "sistema": "nuevo",
@@ -1286,7 +2045,8 @@
       "vistas": {},
       "ajusteHuella": true,
       "animaciones": {},
-      "subentidades": []
+      "subentidades": [],
+      "variantes": []
     },
     "esqueleto_humano": {
       "sistema": "antiguo",
@@ -1515,7 +2275,8 @@
       "vistas": {},
       "subentidades": [],
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "variantes": []
     },
     "house_garden": {
       "sistema": "nuevo",

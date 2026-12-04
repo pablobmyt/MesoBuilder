@@ -330,22 +330,19 @@ El origen está claro: pegar código con `>` en un shell de Windows. Conviene re
 
 | Archivo | Estado |
 |---|---|
-| `engine/death-system.js` | estaba **vacío (0 bytes)** |
 | `engine/input.js` | sólo `console.warn('…stub')` |
 | `engine/map.js` | stubs de `generateMap/isRiver/aStar…` que devuelven valores falsos |
 | `engine/renderer.js` | stub |
 | `engine/ui.js` | stub |
-| `game.js` (raíz) | shim legacy que sólo avisa |
 
 El peligro real: alguien (o el propio motor, si alguien los importa) cree que
 `engine/map.js#aStar` existe y **devuelve `[]` silenciosamente**. La implementación
 real está dentro de `game-engine.js`. Además `MANUAL.md` los describía como si
 fueran módulos con contenido (líneas 51-54), lo que reforzaba la confusión.
 
-**Hecho**: cada archivo lleva ahora una cabecera `⚠️ PLACEHOLDER — NO IMPLEMENTADO`
-que indica dónde está la implementación real, el manual se ha corregido y
-`death-system.js` documenta qué funciones habría que mover si se retoma.
-Ninguno se ha borrado (pueden ser intención de futuro), pero ya no engañan.
+**Hecho**: los stubs restantes llevan la cabecera `⚠️ PLACEHOLDER — NO IMPLEMENTADO`,
+que indica dónde está la implementación real. `death-system.js` y `game.js` se
+eliminaron porque no tenían consumidores.
 
 ---
 

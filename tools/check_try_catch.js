@@ -2,8 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const file = path.join(__dirname, '..', 'engine', 'game-engine.js');
 const txt = fs.readFileSync(file, 'utf8');
-const lines = txt.split('\n');
-
 function posToLineCol(pos) {
   let line = 1, col = 1, p = 0;
   for (; p < pos; p++) {

@@ -66,15 +66,16 @@ npm run start-electron
 
 `start-electron` abrirá la ventana de la aplicación usando Chromium incluido en Electron, y mostrará `index.html` correctamente.
 
-Para empaquetar (generar carpeta `dist` con ejecutable Windows):
+Para empaquetar un único ejecutable portable de Windows:
 
 ```powershell
 npm run package-win
 ```
 
-Notas:
-- Descargar Electron requiere ancho de banda (decenas/hundreds MB). El packaging crea un binario auto contenido.
-- Podemos cambiar a `electron-builder` para generar instaladores .exe/.msi si lo deseas.
+El único archivo para distribuir es `dist/portable/MesoBuilder.exe`. Incluye el runtime
+de Electron y la aplicación empaquetados; al ejecutarlo, la versión portable extrae sus
+archivos a una carpeta temporal y no requiere distribuir la carpeta interna de Electron
+por separado.
 
 ## Launcher: `bin\MesoBuilder.vbs`
 

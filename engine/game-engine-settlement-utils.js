@@ -134,10 +134,6 @@ export function findRuralFarmSite(extent, size, cols, rows, isAvailable) {
 const TEMPLATES = {
   capital: {
     kind: 'capital',
-    // Manzana de 7 (impar) × calle de 2: la retícula queda centrada en 0, así
-    // que las calles y la muralla son iguales en los cuatro lados. Con 7 caben
-    // una banda de 3 (casas mesopotámicas 3×3, bloques soviéticos 3×3) y otra
-    // de 2 en cada manzana.
     block: { w: 7, h: 7 },
     street: 2,
     setback: 0,
@@ -147,7 +143,7 @@ const TEMPLATES = {
                              // la ciudad se veía como una muralla alrededor de un
                              // descampado, con una sola hilera de casas pegada
                              // al muro.
-    rings: 2,                // dos coronas de manzanas: la ciudad se llena de
+    rings: 2,
                              // casas hasta la muralla en vez de dejar un anillo
                              // suelto y un vacío central.
     perimeter: 1,
@@ -172,7 +168,7 @@ const TEMPLATES = {
     street: 3,
     setback: 0,
     coreRings: 0,            // patio de armas de una celda
-    rings: 1,                // 8 manzanas alrededor
+    rings: 1,
     perimeter: 1,
     wall: true,
     blockGap: 1,
@@ -192,7 +188,7 @@ const TEMPLATES = {
     street: 2,
     setback: 0,
     coreRings: 0,            // plazuela central con pozo
-    rings: 1,                // 8 manzanas
+    rings: 1,
     perimeter: 0,
     wall: false,
     blockGap: 1,
@@ -329,7 +325,6 @@ export function createSettlementPlanner(deps) {
     const sizes = pool.map(t => ({ t, s: getSize(t) }));
     const canPlace = opts.canPlace;
     const record = opts.record;
-
     // Bandas: se separan también en VERTICAL con el mismo callejón que en
     // horizontal (antes se apilaban pegadas y dos casas de bandas contiguas
     // quedaban adosadas por el tejado). El alto se calcula para LLENAR el solar
@@ -702,7 +697,7 @@ export function createSettlementPlanner(deps) {
     // Vía procesional (capital) o patio de armas (fuerte): piezas a paso fijo
     const step = Math.max(2, Math.round(core.w / 4));
     for (let c = core.c; c < core.c + core.w; c += step) {
-      if (cfg.kind === 'military_base') {
+      if (soviet && cfg.kind === 'military_base') {
         props.push({ subtype: 'guard_booth', c, r: core.r - 1, size: 0.95 });
         props.push({ subtype: 'guard_booth', c, r: core.r + core.h, size: 0.95 });
       } else {
@@ -714,12 +709,14 @@ export function createSettlementPlanner(deps) {
     // calzada de dentro, una celda por delante del vano, en los cuatro lados:
     // antes S y E caían sobre una manzana y se descartaban, así que sólo dos
     // puertas tenían garita.
-    (geo.gates || cfg.gates || []).forEach(g => {
-      if (g.side === 'N') props.push({ subtype: 'guard_booth', c: g.at, r: -geo.wallR + 1, size: 0.95 });
-      if (g.side === 'S') props.push({ subtype: 'guard_booth', c: g.at, r: geo.wallR - 1, size: 0.95 });
-      if (g.side === 'W') props.push({ subtype: 'guard_booth', c: -geo.wallC + 1, r: g.at, size: 0.95 });
-      if (g.side === 'E') props.push({ subtype: 'guard_booth', c: geo.wallC - 1, r: g.at, size: 0.95 });
-    });
+    if (soviet) {
+      (geo.gates || cfg.gates || []).forEach(g => {
+        if (g.side === 'N') props.push({ subtype: 'guard_booth', c: g.at, r: -geo.wallR + 1, size: 0.95 });
+        if (g.side === 'S') props.push({ subtype: 'guard_booth', c: g.at, r: geo.wallR - 1, size: 0.95 });
+        if (g.side === 'W') props.push({ subtype: 'guard_booth', c: -geo.wallC + 1, r: g.at, size: 0.95 });
+        if (g.side === 'E') props.push({ subtype: 'guard_booth', c: geo.wallC - 1, r: g.at, size: 0.95 });
+      });
+    }
     // Cajas de suministros en las manzanas industriales o de almacén
     blocks.forEach(b => {
       const d = b.district;

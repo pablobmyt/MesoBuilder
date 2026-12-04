@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "MesoBuilder debug tools",
-  "savedAt": "2026-12-03T11:25:07.106Z",
+  "savedAt": "2026-12-03T21:34:06.625Z",
   "sprites": {},
   "buildings": {
     "granary": {
@@ -86,7 +86,25 @@
     "mesopotamian_house": {
       "scale": 2.47,
       "offsetX": 0.275,
-      "offsetY": -0.02
+      "offsetY": -0.02,
+      "hitbox": null
+    },
+    "ziggurat": {
+      "scale": 0.88,
+      "offsetX": -0.375,
+      "offsetY": -0.075,
+      "hitbox": null
+    },
+    "observatory": {
+      "scale": 3,
+      "offsetX": 0.135,
+      "offsetY": 0.085,
+      "hitbox": {
+        "x": 0,
+        "y": 0,
+        "w": 2.026076045487783,
+        "h": 1.2443100812903025
+      }
     }
   },
   "entities": {}

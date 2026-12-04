@@ -66,13 +66,13 @@ edificios, mira cómo producen cada día, hace crecer la población y protege lo
 | `engine/scene-manager.js` | Índice espacial (usa `window.entities`, no una copia propia) |
 | `engine/sound-manager.js` | Audio (Web Audio API) con beeps de reserva |
 | `engine/atlas-builder.js`, `engine/event-manager.js` | Atlas de árboles y eventos de juego |
-| `engine/renderer.js`, `engine/map.js`, `engine/ui.js`, `engine/input.js`, `engine/death-system.js` | ⚠️ **Placeholders vacíos / stubs que sólo hacen `console.warn`** (nadie los importa; la implementación real está en `game-engine.js`). No los uses como si existieran |
+| `engine/renderer.js`, `engine/map.js`, `engine/ui.js`, `engine/input.js` | ⚠️ **Placeholders / stubs que sólo hacen `console.warn`** (nadie los importa; la implementación real está en `game-engine.js`). No los uses como si existieran |
 | `data/entities-defs.json` | Definiciones de entidades (tipos, costes de construcción) |
 | `data/entity-pixels.json` | Sprites pixel-art (79 claves: naturaleza, edificios, objetos, mobiliario interior) |
 | `data/npc-dialogues.json` | Frases genéricas por tipo de NPC |
 | `data/interiors/` | Mapas de interior por tipo de edificio |
 | `data/sprite-adjustments.json` | *(opcional)* Ajustes visuales exportados desde el modo debug |
-| `scripts/dev-server.js` | Servidor estático para probar en navegador (`?debug=1`, `?editor=1`) |
+| `scripts/dev-server.js` | Servidor web para jugar en navegador: `npm run dev` → `http://localhost:4321/` (si está ocupado, prueba el siguiente; admite `?debug=1`, `?editor=1`) |
 
 ### Constantes importantes
 
@@ -1657,10 +1657,12 @@ entre reconstrucciones.
 #### Limpieza y documentación
 - Borrados los restos de redirecciones rotas en la raíz: `0`, `button`, `x.type`, `{` y `setJsonTextModalOpen(false)` (este último estaba **versionado en git**).
 - `guión` (guion narrativo sin extensión) → **`docs/GUION-NARRATIVO.md`**.
-- `engine/death-system.js` (0 bytes), `engine/input.js`, `engine/map.js`, `engine/renderer.js`, `engine/ui.js` y `game.js`: marcados con cabecera `⚠️ PLACEHOLDER — NO IMPLEMENTADO` (seguían pareciendo módulos reales, y el manual los describía como si tuvieran contenido).
+- `engine/input.js`, `engine/map.js`, `engine/renderer.js` y `engine/ui.js`: marcados con cabecera `⚠️ PLACEHOLDER — NO IMPLEMENTADO` (la implementación real está en el motor).
+- Eliminados `engine/death-system.js` y `game.js` por no tener consumidores.
 - `docs/AUDITORIA.md`: informe de la sesión (averías corregidas + pendientes con evidencia).
 
 #### Herramientas
+- `npm run dev`: inicia el servidor del juego en `http://localhost:4321/` (prueba los siguientes puertos si está ocupado; Ctrl+C para detenerlo).
 - `scripts/dev-server.js`: servidor estático para probar en navegador (`?debug=1`, `?editor=1`).
 - `docs/AUDITORIA.md`: informe completo con hallazgos pendientes (variantes de árbol sin sprite, colisiones de atajos H/K/G/P/Espacio, dependencias CDN de audio, archivos basura, stubs).
 

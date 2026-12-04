@@ -1034,7 +1034,6 @@ if (ART.ziggurat && Array.isArray(ART.ziggurat.art)) {
 
 // Convierte el arte a la lista [x, y, color] que espera el motor.
 function toPixels(spec, palette) {
-  const { gw, gh } = gridOf(spec);
   const pixels = [];
   for (let y = 0; y < spec.art.length; y++) {
     const row = spec.art[y];
@@ -1114,11 +1113,9 @@ function shadePixels(pixels, factor) {
 function alignIcon(def) {
   const pixels = def.pixels || [];
   if (!pixels.length) return { moved: 0, def };
-  const gw = def.gridW || def.grid || 9;
-  const gh = def.gridH || def.grid || 9;
   let maxY = 0;
   pixels.forEach(p => { if (p[1] > maxY) maxY = p[1]; });
-  const gap = gh - 1 - maxY;
+  const gap = (def.gridH || def.grid || 9) - 1 - maxY;
   if (gap <= 0) return { moved: 0, def };
   return { moved: gap, def: { ...def, pixels: pixels.map(p => [p[0], p[1] + gap, p[2]]) } };
 }
@@ -1205,7 +1202,7 @@ function main() {
   let written = 0;
   for (const [name, spec] of Object.entries(ART)) {
     const rows = normalize(spec);
-    const { gw, gh, footprintH } = gridOf(spec);
+    const { gw, gh } = gridOf(spec);
     if (rows.length !== gh) { console.log('AVISO: ' + name + ' tiene ' + rows.length + ' filas tras normalizar (se esperaban ' + gh + ')'); continue; }
     const pixels = toPixels({ ...spec, art: rows }, PALETTE);
     // El volumen 2.5D NO se graba: lo añade el motor y sólo en vista isométrica

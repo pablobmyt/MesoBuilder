@@ -31,7 +31,7 @@
 export const TERRAIN_PROFILES = {
   mesopotamia: {
     riverAmp: 12,         // meandro del río (celdas, ±)
-    riverWidthBase: 5,    // ancho base (el motor usaba RIVER_WIDTH_BASE = 5)
+    riverWidthBase: 5,
     riverWidthRand: 2,
     // Frecuencia del ruido: celdas de mundo por celda de ruido.
     // 180/7 ≈ 26 columnas por mancha de elevación (antes 3.1 → manchas de 58).
@@ -49,7 +49,7 @@ export const TERRAIN_PROFILES = {
     moistNoiseMix: 0.56,
     rivMoist: 6.5,        // radios de humedad junto al río
     hillThreshold: 0.512,
-    forestThreshold: 0.470,  // bosque ~4-5 % (antes 0,43 → 12 %)
+    forestThreshold: 0.430,
     grassThreshold: 0.360, // praderas verdes y cultivables (sin árboles: se ve el suelo)
     marshThreshold: 0.452,
     marshElevMax: 0.370,

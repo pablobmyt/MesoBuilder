@@ -4,22 +4,57 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MesoBuilder</title>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=3">
 <link rel="stylesheet" href="ui-kit.css">
 <!-- Web Audio Libraries for MIDI playback (deferred to avoid blocking render) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/tone.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/jsmidparser@0.16.1/build/index.min.js" defer></script>
 </head>
 <body class="theme-urw">
+<script>
+if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false) {
+  document.body.classList.add('product-build');
+}
+</script>
 
-<!-- SPLASH SCREEN WITH LOGO -->
-<div id="splash-screen">
-  <div class="splash-content">
-    <img src="data/logo.jpg" alt="MesoBuilder Logo" class="splash-logo">
-    <div class="splash-text">MesoBuilder</div>
-    <div class="splash-version" id="splash-version">v-.-.-</div>
-    <div class="splash-loading">Cargando...</div>
+<!-- PANTALLAS DE ARRANQUE -->
+<div id="splash-screen" role="presentation" aria-label="Secuencia de inicio">
+  <div class="splash-stage splash-stage--creator is-active" data-splash-stage="creator">
+    <img src="data/logo.jpg" alt="Pablobmyt" class="splash-logo">
   </div>
+  <div class="splash-stage splash-stage--engine" data-splash-stage="engine">
+    <div class="engine-mark" aria-hidden="true">
+      <span></span><span></span><span></span>
+    </div>
+    <div class="splash-text">MESO <small>ENGINE</small></div>
+    <div class="splash-engine-note">Motor de mundos vivos</div>
+    <div class="splash-version" id="splash-version">v-.-.-</div>
+  </div>
+  <div class="splash-stage splash-stage--legal" data-splash-stage="legal">
+    <p class="splash-legal-heading">Aviso legal</p>
+    <p class="splash-legal-copy">
+      MesoBuilder es una obra de ficción inspirada en la antigua Mesopotamia.
+      Sus personajes, lugares, culturas e instituciones pueden estar adaptados,
+      simplificados o inventados con fines de entretenimiento; el juego no
+      constituye una fuente histórica ni académica.
+    </p>
+    <p class="splash-legal-copy">
+      El código, los textos, la interfaz, las ilustraciones y demás contenidos
+      originales están protegidos por la legislación de propiedad intelectual
+      aplicable. No se autoriza su copia, modificación, redistribución ni
+      explotación comercial sin permiso, salvo los usos permitidos por ley.
+    </p>
+    <p class="splash-legal-copy">
+      Los componentes y recursos de terceros pertenecen a sus respectivos
+      titulares y se rigen por sus licencias. El juego se ofrece «tal cual»,
+      en la medida permitida por la ley. Este aviso no limita los derechos
+      irrenunciables de los usuarios.
+    </p>
+    <p class="splash-legal-copy splash-legal-copy--copyright">
+      &copy; 2026 Pablobmyt. Todos los derechos reservados.
+    </p>
+  </div>
+  <button type="button" class="splash-skip" aria-label="Saltar introducción">Pulsa Intro o haz clic para saltar</button>
 </div>
 
 <!-- Load version from properties file -->
@@ -95,7 +130,7 @@
       <button class="tool-btn" id="btn-advstats">Estadistica avanzada</button>
       <button class="tool-btn" id="btn-floatpanels">Paneles flotantes</button>
     </div>
-    <div class="tool-group">
+    <div class="tool-group developer-tools">
       <span class="tool-label">Dev</span>
       <button class="tool-btn" id="btn-dev-open-ur">Juego UR</button>
     </div>
@@ -393,9 +428,6 @@
      filete dorado al pasar el ratón, y los atajos abajo a la derecha. Todos los
      estilos viven en styles.css (bloque .mm-*). -->
 <div id="main-menu-root">
-  <canvas id="mm-backdrop" width="640" height="360" aria-hidden="true"></canvas>
-  <div id="mm-world-window" aria-hidden="true"><canvas id="menu-scene" width="320" height="320"></canvas></div>
-
   <div id="main-menu-box">
     <header class="mm-hero">
       <h1>MesoBuilder</h1>
@@ -690,17 +722,15 @@
           <div class="ui-row">
             <span class="ui-row__label">Estilo de arte</span>
             <div class="ui-row__control">
-              <div class="ui-seg" data-for="menu-art-style" role="radiogroup" aria-label="Estilo de arte">
+              <div class="ui-seg" data-for="menu-art-style" role="group" aria-label="Estilo de arte">
                 <button type="button" class="ui-seg__opt" role="radio" data-value="nuevo">Nuevo &middot; PNG</button>
-                <button type="button" class="ui-seg__opt" role="radio" data-value="clasico">Cl&aacute;sico</button>
               </div>
             </div>
-            <span id="menu-art-style-note" class="ui-value">&mdash;</span>
+            <span id="menu-art-style-note" class="ui-value">arte del PNG</span>
           </div>
-          <p class="ui-section__note" style="margin-top:8px">&laquo;Cl&aacute;sico&raquo; dibuja los sprites originales; &laquo;Nuevo&raquo; usa las vistas recortadas de los PNG. Se puede cambiar en cualquier momento.</p>
+          <p class="ui-section__note" style="margin-top:8px">Los sprites originales se retiraron. El juego usa siempre las vistas recortadas de los PNG.</p>
           <select id="menu-art-style" hidden aria-hidden="true">
             <option value="nuevo">Nuevo &middot; arte recortado del PNG</option>
-            <option value="clasico">Cl&aacute;sico &middot; sprites originales</option>
           </select>
         </section>
       </div>
@@ -1202,11 +1232,13 @@
               consoleArea.style.maxHeight = '160px'; consoleArea.style.overflow = 'auto'; consoleArea.style.padding = '8px'; consoleArea.style.borderRadius = '6px';
               consoleArea.style.fontSize = '12px'; consoleArea.style.textAlign = 'left'; consoleArea.style.whiteSpace = 'pre-wrap';
               // try to insert inside the overlay's main box
-              const inner = load.querySelector('div'); if (inner) inner.appendChild(consoleArea); else load.appendChild(consoleArea);
+              consoleArea.hidden = true;
+              const inner = load.querySelector('.game-loading-content'); if (inner) inner.appendChild(consoleArea); else load.appendChild(consoleArea);
             }
             const msg = Array.from(args).map(a => { try { if (typeof a === 'object') return JSON.stringify(a); return String(a); } catch (e) { return String(a); } }).join(' ');
             const time = (new Date()).toLocaleTimeString();
             consoleArea.textContent += `[${time}] ${level}: ${msg}\n`;
+            if (level === 'ERROR') consoleArea.hidden = false;
             consoleArea.scrollTop = consoleArea.scrollHeight;
           } catch (e) { try { orig.warn('appendToOverlay err', e); } catch (ee) {} }
         }
@@ -1224,6 +1256,7 @@
       window._showPanels = false;
       window._hudVisible = false;
       window._mesoEngineReadyReported = false;
+      window._holdReadyForStart = true;
       document.body.classList.add('meso-world-loading');
     } catch (e) {}
     try { stopMenuMusic(); } catch (e) {}
@@ -1231,71 +1264,105 @@
     // remove menu UI
     try { document.getElementById('main-menu-root').remove(); } catch (e) {}
     // show a global loading overlay while engine initializes and generates the map
+    let resetLoadingWatchdog = function() {};
     try {
       let load = document.getElementById('global-loading-overlay');
       if (!load) {
         load = document.createElement('div'); load.id = 'global-loading-overlay';
         load.style.position = 'fixed'; load.style.left = '0'; load.style.top = '0'; load.style.right = '0'; load.style.bottom = '0';
         load.style.display = 'flex'; load.style.alignItems = 'center'; load.style.justifyContent = 'center';
-        load.style.background = 'rgba(0,0,0,0.85)'; load.style.zIndex = 300000; load.style.color = '#FFD27A';
-        load.innerHTML = '<div style="text-align:center;font-family:sans-serif;color:#fff;display:flex;flex-direction:column;align-items:center;gap:12px"><div style="font-size:20px;margin-bottom:0">Cargando partida...</div><div style="width:220px;height:14px;background:#222;border-radius:8px;overflow:hidden;margin:0 auto"><div id="global-loading-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#DAA520,#FFD27A)"></div></div><div id="global-loading-msg" style="margin-top:2px;color:#ccc;font-size:13px">Preparando recursos...</div><div id="global-loading-note" style="margin-top:8px;color:#9aa;font-size:12px">Si la carga se detiene, abre la consola del navegador (F12) para ver errores.</div></div>';
+        load.style.background = '#120d08'; load.style.zIndex = 300000; load.style.color = '#FFD27A';
+        load.setAttribute('role', 'status');
+        load.setAttribute('aria-live', 'polite');
+        load.innerHTML = '<div class="game-loading-scene" aria-hidden="true"><img src="data/loading/mesopotamia-arrival.webp" alt=""><img src="data/loading/arrival-characters.png" alt=""></div><div class="game-loading-shade" aria-hidden="true"></div><div class="game-loading-content"><div class="game-loading-status" id="global-loading-msg">Cargando escena...</div><button type="button" class="game-loading-prompt" id="global-loading-prompt" hidden>Pulsa cualquier tecla para comenzar</button><div class="game-loading-note" id="global-loading-note">Preparando el mundo...</div></div>';
         document.body.appendChild(load);
       }
       load.style.display = 'flex';
+      resetLoadingWatchdog = () => {
+        if (window._engineLoaderTimeoutId) clearTimeout(window._engineLoaderTimeoutId);
+        window._engineLoaderTimeoutId = setTimeout(() => {
+          window._engineLoaderTimeoutId = null;
+          console.warn('loader: engine init stalled for 12 seconds');
+          const note = document.getElementById('global-loading-note');
+          if (note) note.textContent = 'La carga está tardando más de lo esperado. El mundo seguirá cargando; consulta la consola si no avanza.';
+        }, 12000);
+      };
       // handler from engine to hide overlay when ready (animated)
       window._onEngineReady = function() {
-        try { window._showPanels = true; window._hudVisible = true; document.body.classList.remove('meso-world-loading'); } catch (e) {}
+        try { window._showPanels = true; window._hudVisible = false; document.body.classList.add('meso-world-loading'); } catch (e) {}
         try { console.log('loader: engine reported ready (_onEngineReady)'); } catch (e) {}
         try { if (window._engineLoaderTimeoutId) { clearTimeout(window._engineLoaderTimeoutId); window._engineLoaderTimeoutId = null; } } catch (e) {}
-        try { const bar = document.getElementById('global-loading-bar'); if (bar) bar.style.transition = 'width 420ms ease'; bar.style.width = '100%'; } catch (e) {}
-        try {
-          const l = document.getElementById('global-loading-overlay'); if (l) {
-            l.style.transition = 'opacity 450ms ease, transform 450ms ease'; l.style.opacity = '1'; l.style.transform = 'scale(1)';
-            // start fade after a short delay so user sees 100% briefly
-            setTimeout(() => { try { l.style.opacity = '0'; l.style.transform = 'scale(0.98)'; setTimeout(() => { try { l.style.display = 'none'; } catch (e) {} }, 480); } catch (e) {} }, 220);
+        const status = document.getElementById('global-loading-msg');
+        const prompt = document.getElementById('global-loading-prompt');
+        const note = document.getElementById('global-loading-note');
+        if (status) status.textContent = 'Mundo listo';
+        if (note) note.textContent = '';
+
+        const l = document.getElementById('global-loading-overlay');
+        if (!l || !prompt) return;
+        const beginGame = (event) => {
+          if (event) {
+            event.preventDefault();
+            event.stopPropagation();
           }
-        } catch (e) {}
+          window.removeEventListener('keydown', beginGame, true);
+          prompt.removeEventListener('click', beginGame);
+          window._holdReadyForStart = false;
+          window._hudVisible = true;
+          window._showPanels = true;
+          window._mesoWorldLoading = false;
+          document.body.classList.remove('meso-world-loading');
+          if (typeof window._playLoadingRevealZoom === 'function') window._playLoadingRevealZoom();
+          l.classList.add('is-leaving');
+          setTimeout(() => { l.style.display = 'none'; }, 850);
+        };
+        setTimeout(() => {
+          prompt.hidden = false;
+          if (status) status.textContent = 'La aventura te espera';
+          if (note) note.textContent = '';
+          prompt.addEventListener('click', beginGame);
+          window.addEventListener('keydown', beginGame, true);
+        }, 3000);
       };
       // allow engine to report intermediate progress
       window._onEngineProgress = function(p, msg) {
-        try { console.log('loader: progress', p, msg); const bar = document.getElementById('global-loading-bar'); if (bar) { bar.style.width = Math.max(0, Math.min(100, p)) + '%'; } } catch (e) {}
+        try { console.log('loader: progress', p, msg); } catch (e) {}
         try { const m = document.getElementById('global-loading-msg'); if (m && msg) m.textContent = msg; } catch (e) {}
-        try { if (window._engineLoaderTimeoutId) { clearTimeout(window._engineLoaderTimeoutId); window._engineLoaderTimeoutId = null; } } catch (e) {}
+        resetLoadingWatchdog();
       };
     } catch (e) { /* ignore overlay errors */ }
-    // inject module script
-    const engineSrc = 'engine/game-engine.js?v=' + Date.now();
-    const s = document.createElement('script'); s.type = 'module'; s.src = engineSrc;
-    console.log('loader: appending engine script', s.src);
-    s.onload = () => { try { console.log('loader: engine script loaded (onload)'); } catch (e) {} };
-    s.onerror = (e) => { console.error('loader: failed to load engine script', e); try { const msg = document.getElementById('global-loading-msg'); if (msg) msg.textContent = 'Error cargando el motor.'; } catch (er) {} };
-    document.body.appendChild(s);
+    // Espera a que ambas ilustraciones estén decodificadas antes de iniciar el motor.
+    const loadingOverlay = document.getElementById('global-loading-overlay');
+    const loadingImages = Array.from(loadingOverlay.querySelectorAll('.game-loading-scene img'));
+    const artworkReady = Promise.all(loadingImages.map((image) => {
+      if (image.complete) {
+        return image.naturalWidth > 0 ? Promise.resolve() : Promise.reject(new Error('No se pudo cargar ' + image.src));
+      }
+      return new Promise((resolve, reject) => {
+        image.addEventListener('load', resolve, { once: true });
+        image.addEventListener('error', () => reject(new Error('No se pudo cargar ' + image.src)), { once: true });
+      });
+    }));
 
-    // fallback: if engine doesn't report progress within 12s, show a continue button and diagnostics
-    try {
-      const TO = 12000;
-      const tid = setTimeout(() => {
-        try {
-          console.warn('loader: engine init timeout after ' + TO + 'ms');
-          const l = document.getElementById('global-loading-overlay'); if (!l) return;
-          const footer = document.createElement('div'); footer.style.marginTop = '12px'; footer.style.display = 'flex'; footer.style.justifyContent = 'center'; footer.style.gap = '8px';
-          const btnCont = document.createElement('button'); btnCont.textContent = 'Forzar continuar'; btnCont.style.padding = '8px 12px'; btnCont.style.borderRadius = '6px'; btnCont.style.background = '#DAA520'; btnCont.style.border='none'; btnCont.onclick = function() {
-            try { l.style.display = 'none'; } catch (e) {}
-            console.log('loader: forced continue clicked');
-            // if engine hasn't started, allow engine to show its own internal loader by toggling externalMenu
-            try { window._externalMenu = false; } catch (e) {}
-            // attempt to call engine init functions if present
-            try { if (typeof init === 'function') { console.log('loader: calling init() fallback'); init(); } } catch (e) { console.warn('loader: init fallback failed', e); }
-          };
-          const info = document.createElement('div'); info.style.color='#ccc'; info.style.fontSize='13px'; info.style.textAlign='center'; info.textContent = 'Tiempo de espera excedido. Puedes forzar continuar o revisar la consola.';
-          footer.appendChild(btnCont); footer.appendChild(info);
-          l.appendChild(footer);
-        } catch (e) { console.error('loader timeout handler err', e); }
-      }, TO);
-      // store id so engine can clear if it reports progress
-      window._engineLoaderTimeoutId = tid;
-    } catch (e) { console.warn('loader: failed to install timeout', e); }
-    
+    artworkReady.then(() => {
+      const engineSrc = 'engine/game-engine.js?v=' + Date.now();
+      const s = document.createElement('script'); s.type = 'module'; s.src = engineSrc;
+      console.log('loader: appending engine script', s.src);
+      resetLoadingWatchdog();
+      s.onload = () => { try { console.log('loader: engine script loaded (onload)'); } catch (e) {} };
+      s.onerror = (e) => {
+        console.error('loader: failed to load engine script', e);
+        const msg = document.getElementById('global-loading-msg');
+        if (msg) msg.textContent = 'Error cargando el motor. Revisa la consola.';
+      };
+      document.body.appendChild(s);
+    }).catch((error) => {
+      console.error('loader: loading artwork failed', error);
+      const msg = document.getElementById('global-loading-msg');
+      if (msg) msg.textContent = 'No se pudo cargar la pantalla de carga. Revisa la consola.';
+    });
+
+    resetLoadingWatchdog();
   }
 
   const MAP_DESIGN_STORAGE_KEY = 'meso.pendingMapDesign';
@@ -2293,36 +2360,23 @@
     const artStyleSelect = document.getElementById('menu-art-style');
     const artStyleNote = document.getElementById('menu-art-style-note');
 
-    // ── ESTILO DE ARTE (clásico / nuevo) ──────────────────────────────────
-    // «Clásico» = los sprites de siempre (data/entity-pixels.json). «Nuevo» = las
-    // vistas recortadas de los PNG (data/entity-views.json). Los sprites clásicos
-    // no se borran nunca: esto sólo decide cuáles se dibujan. La elección manda
-    // sobre la del proyecto y se aplica en caliente si ya hay partida abierta.
+    // ── ESTILO DE ARTE ─────────────────────────────────────────────────────
+    // Las vistas recortadas son el único estilo. Se migra cualquier valor
+    // guardado de versiones anteriores para que los sprites clásicos no vuelvan.
     const ART_STYLE_KEY = 'meso.spriteStyle';
-    // MIGRACIÓN (una sola vez): hasta ahora, pulsar «Comenzar» guardaba el estilo
-    // del desplegable aunque el jugador no lo hubiera tocado nunca. Cualquier
-    // partida empezada dejó por tanto un `meso.spriteStyle` que NO es una elección
-    // de nadie y que tiene prioridad sobre el fichero del proyecto. Se borra una
-    // vez para que `data/entity-views.json` vuelva a mandar; si de verdad se había
-    // elegido un estilo, basta con volver a elegirlo en el desplegable.
     try {
-      if (!localStorage.getItem('meso.spriteStyleMigrado')) {
-        localStorage.removeItem(ART_STYLE_KEY);
-        localStorage.setItem('meso.spriteStyleMigrado', '1');
-      }
+      localStorage.setItem(ART_STYLE_KEY, 'nuevo');
+      localStorage.setItem('meso.spriteStyleMigrado', '2');
     } catch (e) {}
     function readArtStyle() {
-      try {
-        const v = localStorage.getItem(ART_STYLE_KEY);
-        return (v === 'clasico' || v === 'nuevo') ? v : (window._mesoEstiloArte === 'clasico' ? 'clasico' : 'nuevo');
-      } catch (e) { return 'nuevo'; }
+      return 'nuevo';
     }
     function paintArtStyleNote(v) {
       if (!artStyleNote) return;
-      artStyleNote.textContent = (v === 'clasico') ? 'sprites de siempre' : 'arte del PNG';
+      artStyleNote.textContent = 'arte del PNG';
     }
     function applyArtStyle(v, persist) {
-      const val = (v === 'clasico') ? 'clasico' : 'nuevo';
+      const val = 'nuevo';
       if (persist) { try { localStorage.setItem(ART_STYLE_KEY, val); } catch (e) {} }
       if (artStyleSelect) artStyleSelect.value = val;
       paintArtStyleNote(val);
@@ -2345,7 +2399,7 @@
       // del preload (un fetch a file:// está bloqueado por CORS).
       (function leerEstiloDelProyecto() {
         const aplicar = (j) => {
-          const proyecto = (j && (j.estilo === 'clasico' || j.estilo === 'nuevo')) ? j.estilo : null;
+          const proyecto = (j && j.estilo) ? 'nuevo' : null;
           if (!proyecto) return;
           window._mesoEstiloProyecto = proyecto;
           let elegido = null;
@@ -2804,15 +2858,44 @@
     } catch (e) { console.warn('showGameNotification', e); }
   };
 
-  // Remove splash screen after animation completes
-  window.addEventListener('load', () => {
+  // Secuencia breve de arranque: firma del creador, motor y menú principal.
+  (() => {
     const splashScreen = document.getElementById('splash-screen');
-    if (splashScreen) {
+    if (!splashScreen) return;
+
+    const stages = Array.prototype.slice.call(splashScreen.querySelectorAll('[data-splash-stage]'));
+    const timers = [];
+    let finished = false;
+
+    const skipWithKeyboard = (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Escape') return;
+      event.preventDefault();
+      finish();
+    };
+
+    const showStage = (name) => {
+      stages.forEach((stage) => stage.classList.toggle('is-active', stage.dataset.splashStage === name));
+    };
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      timers.forEach(clearTimeout);
+      window.removeEventListener('keydown', skipWithKeyboard);
+      splashScreen.classList.add('is-finished');
       setTimeout(() => {
         try { splashScreen.remove(); } catch (e) {}
-      }, 4000); // Remove after fadeOutSplash animation (3.5s + 0.5s buffer)
-    }
-  });
+      }, 450);
+    };
+
+    splashScreen.addEventListener('click', finish, { once: true });
+    window.addEventListener('keydown', skipWithKeyboard);
+
+    timers.push(setTimeout(() => showStage('engine'), 2800));
+    timers.push(setTimeout(() => showStage('legal'), 6200));
+    timers.push(setTimeout(() => splashScreen.classList.add('is-fading'), 15800));
+    timers.push(setTimeout(finish, 16250));
+  })();
 </script>
 <!-- Sound Manager (Web Audio API) -->
 <script src="engine/sound-manager.js"></script>

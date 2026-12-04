@@ -58,8 +58,6 @@ const NOTAS = {
   'observatory': 'observatorio (recortes: observatory_sup / observatory_iso)'
 };
 
-const docs = [];
-
 // ── 1. La librería base (data/entity-pixels.json) ───────────────────────────
 function desdeJson() {
   const ruta = path.join(RAIZ, 'data', 'entity-pixels.json');
@@ -72,6 +70,22 @@ function desdeJson() {
     origen: 'json',
     pixels: Array.isArray(lib[clave].pixels) ? lib[clave].pixels.length : null
   }));
+}
+
+function desdeVistas() {
+  const ruta = path.join(RAIZ, 'data', 'entity-views.json');
+  if (!fs.existsSync(ruta)) return [];
+  const vistas = JSON.parse(fs.readFileSync(ruta, 'utf8'));
+  return Object.keys(vistas.entidades || {})
+    .filter(clave =>
+      /^(wall_|tower_|arch_gate_|fortified_gate_)/.test(clave)
+      || /^(brick-block|plank|stick|food|water|meat|berry|bush|seed(?:_|$)|stone-|axe$|sword$|crudsword$|thorn$|hoof$|spear$|club$|makarov_ammo$|campfire$|furnace$|beacon$|potion$)/.test(clave)
+    )
+    .map(clave => ({
+      clave,
+      grupo: grupoDe(clave),
+      origen: 'vistas'
+    }));
 }
 
 // ── 2. Lo que registra el MOTOR al arrancar ─────────────────────────────────
@@ -190,6 +204,7 @@ const anadir = (entrada) => {
 
 // Primero los json y los fijos (el orden de la lista), y encima lo del motor.
 for (const x of desdeJson()) anadir(x);
+for (const x of desdeVistas()) anadir(x);
 for (const x of fijos()) { ordenManual += 1; anadir({ ...x, orden: ordenManual }); }
 const motor = await desdeMotor();
 for (const x of motor.claves) anadir(x);

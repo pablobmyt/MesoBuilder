@@ -560,7 +560,6 @@ function bitmapFor(kind, state, bucket, back, opts) {
  *   caballo y si lleva silla). El arte procedural los ignora.
  */
 export function drawAnimal(ctx, kind, x, yBase, ancho, opts = {}) {
-  const spec = SPECS[kind] || SPECS.rabbit;
   const state = opts.state || 'idle';
   const now = opts.now || Date.now();
   // Fase: si el bicho se está moviendo la marca la velocidad de la marcha; si no,

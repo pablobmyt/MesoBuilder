@@ -24,6 +24,15 @@ Cada gesto con efecto real lo comprueba antes de actuar y avisa si no se puede
 «Hablar» reutilizan el sistema de interacción que ya existía (el mismo que la
 tecla E) en vez de duplicar reglas.
 
+La tala vuelve a estar disponible al acercarse a un árbol: se puede iniciar con
+**E** o con el botón circular **Talar** de la barra de habilidades. El botón
+muestra un barrido de carga durante los dos segundos que tarda en caer el árbol.
+
+Las habilidades de la barra inferior también usan botones circulares. Tras usar
+una, el sector oscuro se va retirando según su cooldown restante (ataque, dash,
+curación, señal o llamada del perro); el atajo numérico y el botón comparten el
+mismo estado de reutilización.
+
 ## 2. Animación
 
 `characterAnimState(ent, now)` traduce el estado del personaje a desplazamientos

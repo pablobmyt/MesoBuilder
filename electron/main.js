@@ -31,6 +31,10 @@ protocol.registerSchemesAsPrivileged([
 let _projectRoot = null;
 function resolveProjectRoot() {
   if (_projectRoot) return _projectRoot;
+  if (app.isPackaged) {
+    _projectRoot = app.getAppPath();
+    return _projectRoot;
+  }
   const envPath = process.env.MESOBUILDER_EXTERNAL_PATH;
   if (envPath && fs.existsSync(path.join(envPath, 'index.html'))) {
     _projectRoot = envPath;
@@ -49,7 +53,7 @@ ipcMain.handle('mesobuilder-save-sprite-adjustments', async (_event, jsonText) =
     if (typeof jsonText !== 'string') throw new Error('El contenido no es texto JSON.');
     const payload = JSON.parse(jsonText);
     const root = resolveProjectRoot();
-    const dataDir = path.join(root, 'data');
+    const dataDir = path.join(app.isPackaged ? app.getPath('userData') : root, 'data');
     const target = path.join(dataDir, 'sprite-adjustments.json');
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(target, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
@@ -71,7 +75,12 @@ function registerLocalProtocol() {
         let filePath = decodeURIComponent((url.host || '') + url.pathname).replace(/^\/+/, '');
         if (!filePath) filePath = 'index.html';
         const raiz = resolveProjectRoot();
-        const fullPath = path.join(raiz, filePath);
+        const savedAdjustments = path.join(app.getPath('userData'), 'data', 'sprite-adjustments.json');
+        const fullPath = app.isPackaged &&
+          filePath === 'data/sprite-adjustments.json' &&
+          fs.existsSync(savedAdjustments)
+          ? savedAdjustments
+          : path.join(raiz, filePath);
         // Sin esta comprobación, un fichero que no existe (p. ej. una hoja de sprites
         // que falta) hacía que `net.fetch` reventara con ERR_FILE_NOT_FOUND y ensuciara
         // la consola con un error en vez de un 404 normal. Es un 404 y ya está.
@@ -112,6 +121,8 @@ function registerLocalProtocol() {
 }
 
 function findExternalIndex() {
+  if (app.isPackaged) return null;
+
   // Priority: environment variable MESOBUILDER_EXTERNAL_PATH
   const envPath = process.env.MESOBUILDER_EXTERNAL_PATH
   if (envPath) {
@@ -136,9 +147,12 @@ function createWindow () {
     width: 1280,
     height: 800,
     frame: false,                // frameless / borderless window
+    fullscreen: true,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),  // inject JSON data for file:// compatibility
+      devTools: !app.isPackaged,
+      additionalArguments: app.isPackaged ? ['--mesobuilder-packaged'] : [],
       nodeIntegration: false,    // security & performance
       contextIsolation: true,    // isolate renderer context (required for contextBridge)
       sandbox: false,
@@ -149,16 +163,13 @@ function createWindow () {
   // Remove the native menu bar entirely
   Menu.setApplicationMenu(null)
 
-  // Start maximized so the game fills the screen
-  win.maximize()
-
   // Prefer an external index.html when available (so packaged app can reference project files)
   const external = findExternalIndex()
   if (external) {
     console.log('Loading external index.html from', external)
     win.loadFile(external)
   } else {
-    const indexPath = path.join(__dirname, '..', 'index.html')
+    const indexPath = path.join(resolveProjectRoot(), 'index.html')
     console.log('Loading bundled index.html from', indexPath)
     win.loadFile(indexPath)
   }
@@ -168,7 +179,7 @@ function createWindow () {
     globalShortcut.register('Alt+F4', () => { app.quit() })
   } catch (e) {}
 
-  if (process.env.MESOBUILDER_DEBUG) {
+  if (!app.isPackaged && process.env.MESOBUILDER_DEBUG) {
     win.webContents.openDevTools({ mode: 'detach' })
   }
 }

@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld('__mesoPreload', {
   saveSpriteAdjustments: (jsonText) => ipcRenderer.invoke('mesobuilder-save-sprite-adjustments', jsonText),
   // Flag so the engine knows it's running in Electron with preloaded data
   isElectron: true,
+  developerToolsEnabled: !process.argv.includes('--mesobuilder-packaged'),
   // Dev mode: clear all localStorage caches on startup
   clearCache: !!(process.env.MESOBUILDER_CLEAR_CACHE)
 });

@@ -83,6 +83,12 @@ export function drawItemIcon(ctx, itemId, w = 28, h = 28) {
   const id = String(itemId || '').toLowerCase();
   ctx.clearRect(0, 0, w, h);
 
+  const sheetSprite = id + '_iso';
+  if (window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[sheetSprite]) {
+    drawRegisteredIcon(ctx, sheetSprite, w, h);
+    return;
+  }
+
   if (id === 'wheat') {
     try {
       const hudWheat = document.getElementById('icon-wheat');

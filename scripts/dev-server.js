@@ -1,7 +1,8 @@
 // scripts/dev-server.js
 // Servidor estático mínimo para abrir MesoBuilder en un navegador (auditoría / depuración).
-// Uso:  node scripts/dev-server.js [puerto]
+// Uso:  npm run dev [-- puerto]  o  node scripts/dev-server.js [puerto]
 // Por defecto: http://localhost:4321/
+// Si el puerto está ocupado, prueba los nueve siguientes.
 //
 // Permite además activar el modo editor y el modo debug por query string:
 //   http://localhost:4321/?debug=1
@@ -16,7 +17,9 @@ const fs = require('fs');
 const path = require('path');
 const { crearApiVistas } = require('./entity-views-api');
 
-const PORT = Number(process.argv[2]) || 4321;
+const INITIAL_PORT = Number(process.argv[2]) || 4321;
+const PORT_ATTEMPTS = 10;
+let port = INITIAL_PORT;
 const ROOT = path.join(__dirname, '..');
 const api = crearApiVistas(ROOT, { etiqueta: 'dev-server' });
 
@@ -71,7 +74,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
-    const cacheControl = (ext === '.js' || ext === '.mjs' || ext === '.html' || ext === '.json')
+    const cacheControl = (ext === '.js' || ext === '.mjs' || ext === '.html' || ext === '.json' || ext === '.css')
       ? 'no-cache'
       : 'public, max-age=86400';
     res.writeHead(200, {
@@ -83,11 +86,22 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log('[dev-server] MesoBuilder disponible en http://localhost:' + PORT + '/');
-  console.log('[dev-server]   nueva partida      -> http://localhost:' + PORT + '/?debug=1');
-  console.log('[dev-server]   editor de mapas   -> http://localhost:' + PORT + '/?editor=1&debug=1');
-  console.log('[dev-server]   editor de entidades-> http://localhost:' + PORT + '/tools/Support/entity-sheet-editor.html');
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE' && port < INITIAL_PORT + PORT_ATTEMPTS - 1) {
+    port++;
+    console.log('[dev-server] puerto ocupado; pruebo http://localhost:' + port + '/');
+    server.listen(port);
+    return;
+  }
+  console.error('[dev-server] no se pudo iniciar en el puerto ' + port + ': ' + error.message);
+  process.exitCode = 1;
+});
+
+server.listen(port, () => {
+  console.log('[dev-server] MesoBuilder disponible en http://localhost:' + port + '/');
+  console.log('[dev-server]   nueva partida      -> http://localhost:' + port + '/?debug=1');
+  console.log('[dev-server]   editor de mapas   -> http://localhost:' + port + '/?editor=1&debug=1');
+  console.log('[dev-server]   editor de entidades-> http://localhost:' + port + '/tools/Support/entity-sheet-editor.html');
   console.log('[dev-server] guardar del editor   -> POST /api/vistas (escribe data/entity-views.json)');
   console.log('[dev-server] raíz: ' + ROOT);
 });

@@ -186,7 +186,7 @@ export function createStandaloneEditorUtils(deps) {
     try {
       const cr = getCanvasAndRect();
       if (!cr || typeof deps.worldToScreen !== 'function') return null;
-      const { canvas, rect } = cr;
+      const { rect } = cr;
       const world = deps.worldToScreen(col, row);
       if (!world || typeof world.x !== 'number' || typeof world.y !== 'number') return null;
       // `world` ya viene en píxeles CSS (el búfer del lienzo está a resolución
@@ -221,7 +221,7 @@ export function createStandaloneEditorUtils(deps) {
     try {
       const cr = getCanvasAndRect();
       if (!cr || typeof deps.screenToWorld !== 'function') return null;
-      const { canvas, rect } = cr;
+      const { rect } = cr;
       const localCssX = Number(clientX) - rect.left;
       const localCssY = Number(clientY) - rect.top;
       if (localCssX < 0 || localCssY < 0 || localCssX > rect.width || localCssY > rect.height) return null;

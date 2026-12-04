@@ -15,8 +15,12 @@
 // El módulo es independiente del motor: recibe deps mínimas y no toca el mundo.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { ObjectPool, removeSwap } from './performance-runtime-utils.js';
+
 const MAX_PARTICLES = 420;
+const MAX_GROUND_MARKS = 240;
 const GRAVITY_DEFAULT = 0.055;
+const BLOODY_FOOTSTEPS_MS = 3000;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -49,9 +53,30 @@ export function createFx(deps) {
   const worldToScreen = (deps && typeof deps.worldToScreen === 'function') ? deps.worldToScreen : (c, r) => ({ x: c, y: r });
   const getTileSize = (deps && typeof deps.getTileSize === 'function') ? deps.getTileSize : () => 24;
   const getBiomeAt = (deps && typeof deps.getBiomeAt === 'function') ? deps.getBiomeAt : () => null;
+  const isWaterAt = (deps && typeof deps.isWaterAt === 'function') ? deps.isWaterAt : (c, r) => {
+    const biome = getBiomeAt(c, r);
+    return biome === 'water' || biome === 'deep_water';
+  };
   const getPlayer = (deps && typeof deps.getPlayer === 'function') ? deps.getPlayer : () => null;
 
   const parts = [];
+  const groundMarks = [];
+  let bloodyFeetUntil = 0;
+  const particlePool = new ObjectPool(
+    () => ({}),
+    (p) => {
+      p.x = p.y = p.vx = p.vy = 0;
+      p.g = p.drag = 0;
+      p.life = p.born = 0;
+      p.color = '';
+      p.size = 0;
+      p.kind = '';
+      p.phase = p.wobble = 0;
+      p.settled = false;
+      p.settleY = p.groundLife = null;
+    },
+    MAX_PARTICLES
+  );
   let lastNow = 0;
   // Contador acumulativo: sirve para comprobar en pruebas que un suceso genera
   // partículas aunque ya se hayan desvanecido cuando se lee el estado.
@@ -62,26 +87,26 @@ export function createFx(deps) {
   // x,y en coordenadas de mundo (mismo sistema que ent.x/ent.y).
   function spawn(x, y, opts) {
     const o = opts || {};
-    if (parts.length >= MAX_PARTICLES) parts.shift();
+    if (parts.length >= MAX_PARTICLES) removeSwap(parts, 0, p => particlePool.release(p));
     spawnedTotal++;
-    parts.push({
-      x: Number(x) || 0,
-      y: Number(y) || 0,
-      vx: Number(o.vx) || 0,
-      vy: Number(o.vy) || 0,
-      g: Number.isFinite(o.gravity) ? o.gravity : GRAVITY_DEFAULT,
-      drag: Number.isFinite(o.drag) ? o.drag : 0.985,
-      life: Math.max(60, Number(o.life) || 520),
-      born: Date.now(),
-      color: o.color || '#ffffff',
-      size: Math.max(1, Number(o.size) || 1.6),
-      kind: o.kind || 'dust',
-      phase: Math.random() * Math.PI * 2,
-      wobble: Number.isFinite(o.wobble) ? o.wobble : 0,
-      settled: false,
-      settleY: Number.isFinite(o.settleY) ? o.settleY : null,
-      groundLife: Number.isFinite(o.groundLife) ? o.groundLife : null
-    });
+    const p = particlePool.acquire();
+    p.x = Number(x) || 0;
+    p.y = Number(y) || 0;
+    p.vx = Number(o.vx) || 0;
+    p.vy = Number(o.vy) || 0;
+    p.g = Number.isFinite(o.gravity) ? o.gravity : GRAVITY_DEFAULT;
+    p.drag = Number.isFinite(o.drag) ? o.drag : 0.985;
+    p.life = Math.max(60, Number(o.life) || 520);
+    p.born = Date.now();
+    p.color = o.color || '#ffffff';
+    p.size = Math.max(1, Number(o.size) || 1.6);
+    p.kind = o.kind || 'dust';
+    p.phase = Math.random() * Math.PI * 2;
+    p.wobble = Number.isFinite(o.wobble) ? o.wobble : 0;
+    p.settled = false;
+    p.settleY = Number.isFinite(o.settleY) ? o.settleY : null;
+    p.groundLife = Number.isFinite(o.groundLife) ? o.groundLife : null;
+    parts.push(p);
   }
 
   function burst(x, y, opts) {
@@ -182,6 +207,51 @@ export function createFx(deps) {
     try {
       const o = opts || {};
       const biome = o.biome || getBiomeAt(Math.floor(col), Math.floor(row));
+      const water = o.water === true || isWaterAt(Math.floor(col), Math.floor(row));
+      const now = Date.now();
+      if (water) {
+        addGroundMark({
+          kind: 'ripple',
+          x: col,
+          y: row + 0.2,
+          born: now,
+          life: 760,
+          strength: o.sprint ? 1.25 : 1,
+          seed: Math.random() * 1000
+        });
+        burst(col, row + 0.18, {
+          count: o.sprint ? 6 : 3,
+          colors: PALETTE.water,
+          speed: o.sprint ? 0.045 : 0.028,
+          lift: 0.025,
+          life: 420,
+          size: 1.35,
+          gravity: 0.035,
+          jitter: 0.12
+        });
+        return;
+      }
+
+      for (let i = 0; i < groundMarks.length; i++) {
+        const mark = groundMarks[i];
+        if (mark.kind === 'blood_pool' && now - mark.born < mark.life &&
+            Math.hypot(mark.x - col, mark.y - row) < (mark.radius || 0.55)) {
+          bloodyFeetUntil = now + BLOODY_FOOTSTEPS_MS;
+          break;
+        }
+      }
+      const bloody = now < bloodyFeetUntil;
+      addGroundMark({
+        kind: bloody ? 'bloody_footprint' : 'footprint',
+        x: col + (o.offsetX || 0),
+        y: row + 0.16,
+        born: now,
+        life: bloody ? 5200 : 7000,
+        dir: o.dir || (getPlayer() && getPlayer().dir) || 'down',
+        side: o.side || 1,
+        seed: Math.random() * 1000,
+        color: bloody ? '#702020' : footprintColor(biome)
+      });
       const colors = BIOME_DUST[biome] || PALETTE.dust;
       burst(col + (o.offsetX || 0), row + 0.28, {
         count: o.sprint ? 4 : 2,
@@ -193,6 +263,47 @@ export function createFx(deps) {
         jitter: 0.12
       });
     } catch (e) {}
+  }
+
+  function onBloodSpill(ent, opts) {
+    try {
+      if (!ent) return;
+      const o = opts || {};
+      const now = Date.now();
+      const x = Number.isFinite(ent.x) ? ent.x : Number(ent.col) + 0.5;
+      const y = Number.isFinite(ent.y) ? ent.y : Number(ent.row) + 0.5;
+      addGroundMark({
+        kind: 'blood_pool',
+        x,
+        y: y + 0.1,
+        born: now,
+        life: Math.max(1000, Number(o.life) || 45000),
+        radius: Math.max(0.32, Number(o.radius) || 0.58),
+        seed: Math.random() * 1000
+      });
+      burst(x, y + 0.05, {
+        count: o.large ? 18 : 12,
+        colors: PALETTE.blood,
+        speed: 0.045,
+        lift: 0.025,
+        life: 780,
+        size: 1.8,
+        gravity: 0.04,
+        jitter: 0.45
+      });
+    } catch (e) {}
+  }
+
+  function footprintColor(biome) {
+    if (biome === 'forest' || biome === 'grass' || biome === 'marsh' || biome === 'riparian') return '#35492b';
+    if (biome === 'sand' || biome === 'alluvial' || biome === 'steppe') return '#735f3f';
+    if (biome === 'road' || biome === 'concrete_road' || biome === 'canal_road') return '#5b554a';
+    return '#625a4d';
+  }
+
+  function addGroundMark(mark) {
+    if (groundMarks.length >= MAX_GROUND_MARKS) groundMarks.splice(0, groundMarks.length - MAX_GROUND_MARKS + 1);
+    groundMarks.push(mark);
   }
 
   // Caída ambiental muy leve: se genera una sola hoja por intervalo global,
@@ -273,7 +384,10 @@ export function createFx(deps) {
         p.kind = 'leaf_ground';
         p.life = p.groundLife || 90000;
       }
-      if (t - p.born >= p.life) { parts.splice(i, 1); continue; }
+      if (t - p.born >= p.life) {
+        removeSwap(parts, i, expired => particlePool.release(expired));
+        continue;
+      }
 
       if (p.kind === 'leaf_ground' && px !== null && py !== null) {
         const dx = p.x - px;
@@ -301,6 +415,95 @@ export function createFx(deps) {
         if (p.settleY !== null) p.y = p.settleY;
       }
     }
+    for (let i = groundMarks.length - 1; i >= 0; i--) {
+      if (t - groundMarks[i].born >= groundMarks[i].life) groundMarks.splice(i, 1);
+    }
+    if (t >= bloodyFeetUntil) bloodyFeetUntil = 0;
+  }
+
+  function drawGround(ctx, W, H) {
+    if (!ctx || !groundMarks.length) return;
+    const tile = getTileSize();
+    const now = Date.now();
+    ctx.save();
+    for (let i = 0; i < groundMarks.length; i++) {
+      const mark = groundMarks[i];
+      const age = Math.max(0, (now - mark.born) / mark.life);
+      if (age >= 1) continue;
+      let sc;
+      try { sc = worldToScreen(mark.x, mark.y); } catch (e) { continue; }
+      if (!sc || sc.x < -48 || sc.x > W + 48 || sc.y < -48 || sc.y > H + 48) continue;
+
+      if (mark.kind === 'ripple') {
+        const progress = age;
+        const radiusX = Math.max(3, tile * (0.12 + progress * 0.42) * (mark.strength || 1));
+        const radiusY = Math.max(1.5, radiusX * 0.34);
+        ctx.globalAlpha = Math.max(0, (1 - progress) * 0.72);
+        ctx.strokeStyle = '#d8f1ff';
+        ctx.lineWidth = Math.max(1, tile * 0.035);
+        ctx.beginPath();
+        ctx.ellipse(sc.x, sc.y, radiusX, radiusY, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        if (progress < 0.7) {
+          ctx.globalAlpha = Math.max(0, (0.7 - progress) * 0.5);
+          ctx.beginPath();
+          ctx.ellipse(sc.x, sc.y, radiusX * 0.68, radiusY * 0.68, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        continue;
+      }
+
+      if (mark.kind === 'blood_pool') {
+        const radius = Math.max(4, tile * (mark.radius || 0.58));
+        const fade = age < 0.72 ? 0.72 : 0.72 * (1 - (age - 0.72) / 0.28);
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = '#681b1b';
+        const seed = mark.seed || 0;
+        for (let j = 0; j < 9; j++) {
+          const angle = j * 2.399 + seed;
+          const spread = radius * (0.18 + ((j * 37 + seed) % 41) / 100);
+          const dx = Math.cos(angle) * spread;
+          const dy = Math.sin(angle) * spread * 0.45;
+          const size = radius * (0.34 + ((j * 19) % 25) / 100);
+          ctx.beginPath();
+          ctx.ellipse(sc.x + dx, sc.y + dy, size, size * 0.42, angle * 0.13, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = fade * 0.55;
+        ctx.fillStyle = '#9c3030';
+        ctx.beginPath();
+        ctx.ellipse(sc.x - radius * 0.08, sc.y - radius * 0.05, radius * 0.48, radius * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+
+      const bloody = mark.kind === 'bloody_footprint';
+      const fade = Math.max(0, 1 - age);
+      ctx.globalAlpha = fade * (bloody ? 0.78 : 0.42);
+      ctx.fillStyle = mark.color || '#625a4d';
+      let angle = 0;
+      const dir = String(mark.dir || 'down');
+      if (dir === 'left' || dir === 'right' || dir === 'up' || dir === 'down') {
+        const vectors = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+        const v = vectors[dir];
+        let to = worldToScreen(mark.x + v[0], mark.y + v[1]);
+        angle = Math.atan2(to.y - sc.y, to.x - sc.x) - Math.PI / 2;
+      }
+      const length = Math.max(2.5, tile * (bloody ? 0.16 : 0.14));
+      const width = Math.max(1.5, tile * 0.075);
+      ctx.save();
+      ctx.translate(sc.x, sc.y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.ellipse(0, length * 0.08, width, length, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, -length * 0.95, width * 0.7, length * 0.46, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   function draw(ctx, W, H) {
@@ -334,14 +537,22 @@ export function createFx(deps) {
     ctx.restore();
   }
 
-  function clear() { parts.length = 0; }
+  function clear() {
+    for (let i = 0; i < parts.length; i++) particlePool.release(parts[i]);
+    parts.length = 0;
+    groundMarks.length = 0;
+    bloodyFeetUntil = 0;
+  }
 
   return {
-    spawn, burst, update, draw, clear,
+    spawn, burst, update, draw, drawGround, clear,
     shake, shakeOffset,
-    onWeaponHit, onChopStart, onChopped, onPickup, onFootstep,
+    onWeaponHit, onChopStart, onChopped, onPickup, onFootstep, onBloodSpill,
     onAmbientTree,
     get count() { return parts.length; },
+    get groundCount() { return groundMarks.length; },
+    get bloodyFeetRemaining() { return Math.max(0, bloodyFeetUntil - Date.now()); },
+    get pooled() { return particlePool.size; },
     get spawnedTotal() { return spawnedTotal; },
     palette: PALETTE
   };

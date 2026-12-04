@@ -175,3 +175,32 @@ HUD se retira solo:
   personaje y acerca el zoom a 1,5x como mínimo (`ZOOM_IR_A_JUGADOR`); al volver el
   zoom, el HUD reaparece por el mismo umbral.
 
+## 7. Persecución, equipo y destinos personales
+
+* El nivel de búsqueda usa cinco estrellas y sólo aparece mientras haya gente
+  persiguiendo al jugador. El contador visual lee `_wantedLevel` (0–5) y se
+  actualiza al cambiar el nivel y al reducirse con el tiempo.
+* El objeto equipado se muestra con su icono en una tarjeta compacta sobre el
+  minimapa, además del hueco de equipo de la barra inferior. La munición acompaña
+  al icono cuando se lleva la pistola.
+* La guía rápida ya no se dibuja sobre la partida; el manual completo sigue
+  disponible con `F1`.
+* Con `M`, un clic en el mapa cenital marca un destino. El minimapa dibuja la ruta
+  caminable desde la posición exacta del jugador, simplificada a sus cambios de
+  dirección y con pequeños indicadores en los giros. Se recalcula al cambiar de
+  celda. Al marcar una ruta, el minimapa acerca el entorno, mantiene al jugador
+  centrado y rota el mapa para que la dirección de avance quede hacia arriba; sin
+  navegación activa conserva la vista general. El minimapa queda abajo a la
+  izquierda, con marco oscuro recortado, terreno semitransparente y edificios
+  como formas geométricas simplificadas. La ruta se pinta como una banda GPS rosa
+  translúcida, debajo de la flecha del jugador, con una línea central más visible.
+  El clic derecho quita el marcador. Marcar un punto sólo guía: no mueve al
+  personaje automáticamente. Si no hay destino personal, el objetivo narrativo
+  conserva su propia ruta dorada por terreno transitable. La caja de instrucciones
+  aparece encima del minimapa para no taparlo.
+* El mapa cenital ofrece un panel ampliado con terreno de alta resolución sin
+  cuadrícula, zoom con rueda y controles, marcas iconográficas para asentamientos
+  y edificios notables, y una lista desplazable de lugares. Al seleccionar un
+  lugar se traza una ruta caminable hasta él. El marco del minimapa se cierra con
+  un borde tenue completo.
+

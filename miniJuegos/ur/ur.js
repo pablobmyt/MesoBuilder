@@ -55,15 +55,6 @@
     return lastRoll;
   }
 
-  function canEnterPiece(player, pieceIndex, rollValue){
-    const piece = players[player].pieces[pieceIndex];
-    if (piece.pos !== null || piece.atHome) return false;
-    // Golondrina enters with 2
-    if (piece.type === 0) return (rollValue === 2) || (lastRoll && lastRoll.primary===2 && !lastRoll.yn && lastRoll.value===2);
-    // others require converted roll matching entry start (5/6/7/10)
-    return (rollValue === ENTRY_MAP[piece.type]+1) || (lastRoll && lastRoll.yn && lastRoll.value === ENTRY_MAP[piece.type]+1);
-  }
-
   function possibleMovesForPlayer(player, rollValue){
     const moves = [];
     const pl = players[player];

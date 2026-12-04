@@ -1,7 +1,7 @@
 {
-  "generado": "2026-12-01T18:15:42.163Z",
+  "generado": "2026-12-03T22:04:03.450Z",
   "nota": "Generado por tools/build-entity-index.mjs. Es la lista que enseña el editor de entidades (npm run editor).",
-  "total": 122,
+  "total": 168,
   "grupos": [
     {
       "nombre": "Suelos (baldosas)",
@@ -13,7 +13,7 @@
     },
     {
       "nombre": "Cultivos (fases de crecimiento)",
-      "cuantos": 17
+      "cuantos": 18
     },
     {
       "nombre": "Cadáveres y tumbas",
@@ -29,7 +29,7 @@
     },
     {
       "nombre": "Edificios",
-      "cuantos": 43
+      "cuantos": 55
     },
     {
       "nombre": "URSS",
@@ -37,11 +37,11 @@
     },
     {
       "nombre": "Iconos e interfaz",
-      "cuantos": 1
+      "cuantos": 2
     },
     {
       "nombre": "Otros / decoración",
-      "cuantos": 2
+      "cuantos": 34
     }
   ],
   "problemas": [],
@@ -3638,6 +3638,12 @@
       }
     },
     {
+      "clave": "bush",
+      "grupo": "Cultivos (fases de crecimiento)",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
       "clave": "wheat",
       "grupo": "Cultivos (fases de crecimiento)",
       "origen": "json",
@@ -6901,6 +6907,60 @@
       "nota": ""
     },
     {
+      "clave": "tower_front",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "tower_iso",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "tower_side",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_corner_45_ne",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_corner_45_nw",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_corner_45_se",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_corner_45_sw",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_front",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_join_diagonal",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
       "clave": "wall_segment_h",
       "grupo": "Edificios",
       "origen": "json",
@@ -6919,6 +6979,24 @@
       "grupo": "Edificios",
       "origen": "json",
       "pixels": 2560,
+      "nota": ""
+    },
+    {
+      "clave": "wall_side_iso",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_side_ortho",
+      "grupo": "Edificios",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "wall_straight_iso",
+      "grupo": "Edificios",
+      "origen": "vistas",
       "nota": ""
     },
     {
@@ -7041,10 +7119,64 @@
       "nota": ""
     },
     {
+      "clave": "makarov_ammo",
+      "grupo": "Iconos e interfaz",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
       "clave": "makarov_pm",
       "grupo": "Iconos e interfaz",
       "origen": "json",
       "pixels": 1791,
+      "nota": ""
+    },
+    {
+      "clave": "arch_gate_front",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "arch_gate_iso",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "axe",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "beacon",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "berry",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "brick-block",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "campfire",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "club",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
       "nota": ""
     },
     {
@@ -7055,10 +7187,154 @@
       "nota": ""
     },
     {
+      "clave": "crudsword",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "food",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "fortified_gate_closed_front",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "fortified_gate_closed_iso",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "fortified_gate_open_front",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "fortified_gate_open_iso",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "furnace",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "hoof",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
       "clave": "lamp_post",
       "grupo": "Otros / decoración",
       "origen": "json",
       "pixels": 896,
+      "nota": ""
+    },
+    {
+      "clave": "meat",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "plank",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "potion",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "seed",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "seed_carrot",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "seed_maize",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "seed_potato",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "spear",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "stick",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "stone-axe",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "stone-hoe",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "stone-pick",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "stone-sword",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "sword",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "thorn",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
+      "nota": ""
+    },
+    {
+      "clave": "water",
+      "grupo": "Otros / decoración",
+      "origen": "vistas",
       "nota": ""
     }
   ]

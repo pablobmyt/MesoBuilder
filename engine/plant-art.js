@@ -100,7 +100,7 @@ function tallos() {
   leaf(l, 3, 6, -1, 2, pal.leaf, pal.stemLo);
   const b = stalk(l, 5, 8, 7, 1, pal);
   leaf(l, 5, 7, 1, 2, pal.leaf, pal.stemLo);
-  const c = stalk(l, 7, 8, 4, 0, pal);
+  stalk(l, 7, 8, 4, 0, pal);
   leaf(l, 7, 6, 1, 1, pal.leaf, pal.stemLo);
   put(l, a.x, a.y - 1, pal.stem);
   put(l, b.x, b.y - 1, pal.stem);

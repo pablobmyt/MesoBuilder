@@ -46,6 +46,8 @@ function normalizeHitbox(v) {
 }
 
 export function createDebugTools(deps) {
+  const developerToolsEnabled = !window.__mesoPreload || window.__mesoPreload.developerToolsEnabled !== false;
+
   // ── Estado interno ────────────────────────────────────────────────────────
   const state = {
     enabled: false,
@@ -162,10 +164,6 @@ export function createDebugTools(deps) {
     try { if (Array.isArray(graves)) cols.push({ name: 'graves', list: graves }); } catch (e) {}
     try { if (Array.isArray(window._ENEMIES)) cols.push({ name: 'enemies', list: window._ENEMIES }); } catch (e) {}
     return cols;
-  }
-  function collectionFor(ref) {
-    for (const c of activeCollections()) { if (c.list.indexOf(ref) >= 0) return c.name; }
-    return 'entities';
   }
   function listOf(name) {
     const found = activeCollections().find(c => c.name === name);
@@ -497,7 +495,6 @@ export function createDebugTools(deps) {
       downloadJSON();
       return;
     }
-    const payload = exportJSON();
     persist();
     Promise.resolve(window.__mesoPreload.saveSpriteAdjustments(exportJSON()))
       .then(result => {
@@ -979,14 +976,6 @@ export function createDebugTools(deps) {
     syncGlobals();
     persist();
     refreshPanelLive();
-    try { deps.render(); } catch (e) {}
-  }
-
-  function setEntitySprite(ref, key) {
-    if (!ref) return;
-    if (!key) { if (ref._dbg) delete ref._dbg.sprite; }
-    else ensureEntityDbg(ref).sprite = key;
-    refreshPanel();
     try { deps.render(); } catch (e) {}
   }
 
@@ -2041,6 +2030,11 @@ export function createDebugTools(deps) {
       loadPersisted();
       loadFromFile().then(() => { invalidateSpriteKeys(); }).catch(() => {});
     } catch (e) {}
+
+    if (!developerToolsEnabled) {
+      try { syncGlobals(); } catch (e) {}
+      return api;
+    }
 
     try {
       window.addEventListener('keydown', onKeyDown, true);

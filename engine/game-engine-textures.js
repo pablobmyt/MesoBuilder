@@ -400,7 +400,6 @@ export function createTextures(deps = {}) {
   // Roderas: dos líneas más oscuras a lo largo del camino. Sólo cuando la
   // celda es un tramo recto (si no, un cruce tendría roderas cruzadas).
   function drawRuts(ctx, x, y, w, h, axis, kind) {
-    const K = KINDS[kind] || KINDS.dirt;
     const px = Math.round(x), py = Math.round(y);
     const pw = Math.round(w), ph = Math.round(h);
     ctx.globalAlpha = 0.16;
@@ -553,8 +552,64 @@ export function createTextures(deps = {}) {
       }
     }
 
-    // Esquinas: sin esto quedan picos duros de una celda donde el agua (o el
-    // bosque) gira en diagonal.
+    const cornerData = [
+      { name: 'ne', a: neigh.n, b: neigh.e, diag: neigh.ne, cx: bx + bw, cy: by, sx: -1, sy: 1 },
+      { name: 'se', a: neigh.s, b: neigh.e, diag: neigh.se, cx: bx + bw, cy: by + bh, sx: -1, sy: -1 },
+      { name: 'sw', a: neigh.s, b: neigh.w, diag: neigh.sw, cx: bx, cy: by + bh, sx: 1, sy: -1 },
+      { name: 'nw', a: neigh.n, b: neigh.w, diag: neigh.nw, cx: bx, cy: by, sx: 1, sy: 1 }
+    ];
+    const cornerTriangle = (corner, kind, inset, inner) => {
+      if (!kind || kind === selfKind || kind === 'none' || kind === 'road') return;
+      const colors = MY_KIND_COLORS[kind] || MY_KIND_COLORS.sand;
+      const span = Math.max(3, Math.round(inset));
+      const x1 = corner.cx + corner.sx * span;
+      const y1 = corner.cy + corner.sy * span;
+      ctx.save();
+      ctx.globalAlpha = 0.98;
+      ctx.fillStyle = colors[0];
+      ctx.beginPath();
+      ctx.moveTo(corner.cx, corner.cy);
+      ctx.lineTo(x1, corner.cy);
+      ctx.lineTo(corner.cx, y1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.clip();
+
+      ctx.globalAlpha = 0.9;
+      for (let i = 0; i < span * 2.6; i++) {
+        const t1 = R();
+        const t2 = R() * (1 - t1);
+        const px0 = Math.round(corner.cx + corner.sx * t1 * span);
+        const py0 = Math.round(corner.cy + corner.sy * t2 * span);
+        ctx.fillStyle = colors[(R() * colors.length) | 0];
+        ctx.fillRect(px0, py0, 1 + (R() > 0.65 ? 1 : 0), 1);
+      }
+      ctx.restore();
+
+      const along = 0.95;
+      ctx.strokeStyle = kind === 'water' ? 'rgba(225,247,250,0.72)' : 'rgba(245,235,190,0.48)';
+      ctx.lineWidth = Math.max(1, s * 0.045);
+      ctx.beginPath();
+      ctx.moveTo(corner.cx + corner.sx * span * along, corner.cy);
+      ctx.lineTo(corner.cx, corner.cy + corner.sy * span * along);
+      ctx.stroke();
+    };
+
+    // Convexo: los dos lados son del vecino; la frontera corta la celda a 45°.
+    // Cóncavo: el pico diagonal de otro bioma entra entre dos lados propios.
+    for (const corner of cornerData) {
+      const foreignA = corner.a && corner.a !== selfKind;
+      const foreignB = corner.b && corner.b !== selfKind;
+      const diagonalForeign = corner.diag && corner.diag !== selfKind;
+      if (foreignA && foreignB && corner.a === corner.b) {
+        cornerTriangle(corner, corner.a, s * 0.48, false);
+      } else if (!foreignA && !foreignB && diagonalForeign) {
+        cornerTriangle(corner, corner.diag, s * 0.5, true);
+      }
+    }
+
+    // Píxeles residuales suavizan el cambio sin convertir la diagonal en un
+    // borde mecánico de 90 grados.
     const corners = [
       [neigh.nw, bx, by, 1, 1], [neigh.ne, bx + bw - 1, by, -1, 1],
       [neigh.sw, bx, by + bh - 1, 1, -1], [neigh.se, bx + bw - 1, by + bh - 1, -1, -1]
@@ -579,10 +634,6 @@ export function createTextures(deps = {}) {
     ctx.imageSmoothingEnabled = smooth;
     return true;
   }
-
-  // Colores de referencia por categoría (para el dither de frontera)
-  const MY_KIND_COLORS_UNUSED = null;
-
 
   // Capa de detalle del bioma (transparente): se pinta encima del color base.
   function detailBucket(w, h) {

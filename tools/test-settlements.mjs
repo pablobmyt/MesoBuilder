@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createSettlementPlanner, findRuralFarmSite, SPECIAL_LIMITS } from '../engine/game-engine-settlement-utils.js';
 
 const sizes = {
-  house_small: [2, 2], house: [3, 3], hut: [2, 2], reed_hut: [2, 2],
+  house_small: [2, 2], house: [2, 2], hut: [2, 2], reed_hut: [2, 2],
   house_garden: [3, 3], mesopotamian_house: [3, 3],
-  mesopotamian_villa_detailed: [5, 5], temple: [4, 4], mesopotamian_baths: [3, 2],
+  mesopotamian_villa_detailed: [3, 3], temple: [2, 2], mesopotamian_baths: [3, 2],
   pottery: [2, 2], market: [4, 3], granary: [3, 3], longhouse: [5, 2],
   well: [1, 1], tower: [1, 1], soviet_block: [3, 3], soviet_superblock: [5, 5],
   party_hq: [5, 5], state_clinic: [3, 2], state_warehouse: [3, 3], factory: [5, 4]

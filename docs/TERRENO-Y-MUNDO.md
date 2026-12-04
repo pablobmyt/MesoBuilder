@@ -45,10 +45,11 @@ una **función pura de (columna, fila) + semilla**, así que:
 
 El río es `center(fila) = base + amp * (0.78·sin(0.045·fila) + 0.22·sin(0.131·fila))`
 (antes un paseo aleatorio, que no se podía evaluar en filas que aún no existían).
-Los seis biomas de siempre salen de dos campos: elevación → `hills`; humedad →
-`forest` / `marsh` / `saline` / `steppe` / `alluvial`, más la franja `riparian`
-pegada al agua. Los umbrales son los del editor (`mesopotamia`, `urss`,
-`medieval`).
+Los biomas salen de dos campos: elevación → `hills`; humedad → `forest` /
+`marsh` / `saline` / `steppe` / `grass` / `alluvial`, más la franja `riparian`
+pegada al agua. El color base del suelo respeta cada bioma (la textura es sólo
+un detalle superpuesto), para que la variedad generada también se vea en ambas
+vistas. Los umbrales son los del editor (`mesopotamia`, `urss`, `medieval`).
 
 ## 3. El mundo que crece
 

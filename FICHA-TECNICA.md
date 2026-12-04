@@ -41,10 +41,10 @@ const CONSTRUIR_EN_JUEGO = MODO_COLONIA; // se construye sin entrar en modo edic
 | Render | **Canvas 2D** puro | `imageSmoothingEnabled = false`; vistas `ortho` (por defecto) e `iso` con volumen 2.5D generado en el motor |
 | UI | HTML + CSS escritos a mano | ~2.570 líneas en [`styles.css`](styles.css); HUD pintado además sobre canvas |
 | Audio | **Web Audio API** ([`engine/sound-manager.js`](engine/sound-manager.js)) | `Tone.js` + `jsmidparser` por CDN para MIDI; fallback a beeps si falta el asset |
-| Escritorio | **Electron 26** + `electron-packager` | Ventana frameless, `contextIsolation: true`, `sandbox: false`, `backgroundThrottling: false` |
+| Escritorio | **Electron 26** + `electron-builder` | `.exe` portable único con runtime y aplicación empaquetados; ventana fullscreen y herramientas Dev sólo en desarrollo |
 | Datos | **JSON plano** | `data/*.json`; `entity-pixels.json` pesa ~8 MB |
 | Persistencia de partida | `localStorage` | Prefijo de claves `meso.` |
-| Build | **Ninguno** | El código se ejecuta tal cual; solo hay paso de empaquetado (`package-win`) |
+| Build | **Ninguno** | El código se ejecuta tal cual; `package-win` lo empaqueta en `app.asar` dentro de un ejecutable portable |
 | Testing | **No hay framework** | Validación con `node --check`, arranque real y APIs de introspección (`MESO_DEBUG`, `MESO_COLONIA`, `MESO_CRECIDA`) |
 
 **Ausencias deliberadas:** no hay bundler, transpilador, linter configurado, framework de UI,
@@ -102,8 +102,8 @@ puertas), `structures`, `story`, `fx`, `icons`, `debug`.
 [`event-manager.js`](engine/event-manager.js), [`atlas-builder.js`](engine/atlas-builder.js),
 [`building-volume.js`](engine/building-volume.js).
 
-> ⚠️ **Stubs:** `renderer.js`, `map.js`, `ui.js`, `input.js`, `death-system.js` solo hacen
-> `console.warn` — la implementación real está en `game-engine.js`. `game.js` es un shim legacy.
+> ⚠️ **Stubs:** `renderer.js`, `map.js`, `ui.js` e `input.js` solo hacen
+> `console.warn` — la implementación real está en `game-engine.js`.
 
 ### 3.3 Puente navegador ↔ Electron
 
@@ -125,7 +125,6 @@ Se resuelve con **tres capas redundantes** (todas necesarias en algún escenario
 MesoBuilder/
 ├── index.html              Menú, splash y bootstrap del juego
 ├── styles.css              Temas, HUD y paneles
-├── game.js                 Shim legacy (no usar)
 ├── package.json            Scripts npm (Electron + herramientas)
 ├── version.properties      Versión mostrada en el splash
 ├── MANUAL.md               Manual de jugador y desarrollo (~98 KB)
@@ -196,8 +195,8 @@ engine/*-art.js
 | `start-electron` | Arranca el juego en Electron |
 | `start-electron-dev` | Electron apuntando al proyecto actual (`MESOBUILDER_EXTERNAL_PATH`) |
 | `start-electron-dev-limpio` | Igual, limpiando cachés y `localStorage` |
-| `start-electron-pro` | Limpia, empaqueta y lanza el build |
-| `package-win` | Genera `dist/MesoBuilder-win32-x64` |
+| `start-electron-pro` | Empaqueta y lanza `dist/portable/MesoBuilder.exe` |
+| `package-win` | Genera un único `.exe` portable en `dist/portable` (runtime Electron y `app.asar` incluidos) |
 | `editor` | Servidor + editor de entidades (puerto 4321+) |
 | `pixel-editor` | Servidor del editor de píxeles |
 | `docs-index` / `entity-index` | Regeneran los índices |
@@ -224,7 +223,7 @@ engine/*-art.js
 | Arranque con caché de terreno (~1,0–1,5 s) | [`TODO.md`](TODO.md), [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md) |
 | Crecimiento de mundo por bandas (~52 ms por banda) | [`docs/EDIFICIOS-VOLUMEN-Y-CRECIMIENTO.md`](docs/EDIFICIOS-VOLUMEN-Y-CRECIMIENTO.md) §4 |
 | Falta de sonidos para acciones (plan `engine/sfx.js`) | [`TODO.md`](TODO.md) |
-| Stubs vacíos (`renderer`, `map`, `ui`, `input`, `death-system`) | `MANUAL.md` §2 |
+| Stubs vacíos (`renderer`, `map`, `ui`, `input`) | `MANUAL.md` §2 |
 
 ---
 

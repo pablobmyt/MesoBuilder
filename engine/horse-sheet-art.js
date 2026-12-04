@@ -418,9 +418,6 @@ export function horseSheetFrame(estado, opts) {
  */
 export function horseSheetProvider(kind, state, bucket, back, opts) {
   if (kind !== 'horse') return null;
-  try {
-    if (localStorage.getItem('meso.spriteStyle') === 'clasico') return null;
-  } catch (e) { /* sin localStorage: se usa la hoja */ }
   const o = opts || {};
   return horseSheetFrame(state, {
     dir: _dirDe(o, back),

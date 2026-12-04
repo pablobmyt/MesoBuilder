@@ -8,6 +8,37 @@
 > `world.repaintRegion`).
 > Docs relacionadas: `docs/TERRENO-Y-MUNDO.md`, `docs/INTERIORES.md`.
 
+## Actualización del pipeline de frame (2026-12-03)
+
+- `gameLoop()` es ahora el único punto que programa `requestAnimationFrame`;
+  `updateFrame(dt)` actualiza temporales antes de `render(frame)`.
+- El reloj usa el timestamp monotónico de `requestAnimationFrame`, limita los
+  saltos a 50 ms y estabiliza la física de humo/impactos respecto a los FPS.
+- Partículas FX, humo, proyectiles y textos flotantes reutilizan `ObjectPool`.
+  Las bajas usan eliminación por intercambio y no conservan objetos fuera de
+  pantalla.
+- `SceneManager.queryRect()` acepta un buffer de salida reutilizable; la cola de
+  entidades visibles y la consulta espacial no crean arrays temporales en cada
+  frame.
+- El horizonte de montañas se rasteriza una vez en `OffscreenCanvas` (con
+  fallback a canvas normal) y se invalida sólo cuando cambia el heightmap.
+- La precarga de sprites y sus fuentes se completa antes de iniciar el bucle.
+- Los edificios nunca sustituyen su arte por cajas al alejar la cámara. En LOD
+  lejano se mantiene el sprite y se omiten sólo sombra/animación; el dibujo sale
+  directamente de la hoja original o del bitmap precargado.
+- El overview lejano vuelve a representar exactamente el mapa de biomas del
+  mundo (una muestra por celda), sin una textura sintética debajo que pueda
+  mezclar o tapar el terreno real. La caché completa conserva caminos,
+  transiciones y detalle.
+- Las huellas de casa, templo y villa coinciden con el tamaño del sprite
+  registrado; los ríos base tienen entre 8 y 12 celdas de ancho según época.
+
+### Diagnóstico rápido
+
+Activar el HUD de rendimiento muestra FPS, draw calls, entidades visibles y
+partículas activas/reutilizables. `_perfSections` sigue midiendo las secciones
+individuales del frame.
+
 ## 1. El síntoma
 
 «Cuando pongo un cultivo con la azada, el juego pega un bajón de FPS brutal.»
