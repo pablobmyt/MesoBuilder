@@ -570,6 +570,9 @@ export function createTextures(deps = {}) {
       const dirtTiles = patterns('dirt', Math.max(pw, ph));
       const dirtTile = dirtTiles && dirtTiles[hash % dirtTiles.length];
       const dirtPattern = dirtTile && ctx.createPattern(dirtTile, 'repeat');
+      if (dirtPattern && typeof dirtPattern.setTransform === 'function') {
+        dirtPattern.setTransform({ a: 1, b: 0, c: 0, d: 1, e: px, f: py });
+      }
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       const connected = ['n', 'e', 's', 'w'].filter(side => ports && ports[side]);
@@ -966,16 +969,28 @@ export function createTextures(deps = {}) {
       }
 
       ctx.save();
+      ctx.beginPath();
+      if (side === 'n') {
+        ctx.moveTo(bx, by);
+        for (const [lx, ly] of line) ctx.lineTo(lx, ly);
+        ctx.lineTo(bx + bw, by);
+      } else {
+        ctx.moveTo(bx, by);
+        for (const [lx, ly] of line) ctx.lineTo(lx, ly);
+        ctx.lineTo(bx, by + bh);
+      }
+      ctx.closePath();
+      ctx.clip();
       const palette = opts.urss ? BIOME_BLEND_COLOR.urss : BIOME_BLEND_COLOR.mesopotamia;
       const color = palette[kind] || colors[0];
       const rgb = color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
       const edgeGradient = side === 'n'
         ? ctx.createLinearGradient(0, by, 0, by + band)
         : ctx.createLinearGradient(bx, 0, bx + band, 0);
-      edgeGradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.94)`);
-      edgeGradient.addColorStop(0.16, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.7)`);
-      edgeGradient.addColorStop(0.3, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.16)`);
-      edgeGradient.addColorStop(0.46, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.015)`);
+      edgeGradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.82)`);
+      edgeGradient.addColorStop(0.16, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.58)`);
+      edgeGradient.addColorStop(0.3, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.22)`);
+      edgeGradient.addColorStop(0.46, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.025)`);
       edgeGradient.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
       ctx.fillStyle = edgeGradient;
       ctx.fillRect(bx, by, bw, bh);
@@ -1007,11 +1022,15 @@ export function createTextures(deps = {}) {
       ctx.restore();
     }
 
+    const cornerCol = Number.isFinite(opts.col) ? Math.trunc(opts.col) : 0;
+    const cornerRow = Number.isFinite(opts.row) ? Math.trunc(opts.row) : 0;
     for (const [cx, cy, kind, sx, sy] of corners) {
       const colors = MY_KIND_COLORS[kind] || MY_KIND_COLORS.sand;
-      const cornerSeed = Math.imul(Math.round(cx) + 4097, 73856093)
-        ^ Math.imul(Math.round(cy) + 8191, 19349663);
-      const radius = band * (0.55 + mulberry32(cornerSeed >>> 0)() * 0.18);
+      const cornerSeed = Math.imul(cornerCol + 4097, 73856093)
+        ^ Math.imul(cornerRow + 8191, 19349663)
+        ^ Math.imul(sx + 2, 83492791)
+        ^ Math.imul(sy + 2, 2654435761);
+      const radius = band * (0.38 + mulberry32(cornerSeed >>> 0)() * 0.12);
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -1023,8 +1042,8 @@ export function createTextures(deps = {}) {
       const color = palette[kind] || colors[0];
       const rgb = color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
       const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-      gradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.82)`);
-      gradient.addColorStop(0.72, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.42)`);
+      gradient.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.62)`);
+      gradient.addColorStop(0.72, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.24)`);
       gradient.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
       ctx.fillStyle = gradient;
       ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);

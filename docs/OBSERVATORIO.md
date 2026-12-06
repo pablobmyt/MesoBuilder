@@ -74,7 +74,8 @@ al lado del jugador.
 4. El **relato se escribe letra a letra** (con el cursor del escriba parpadeando).
 5. Los **datos de la tablilla** van cayendo de uno en uno.
 6. Al terminar queda **registrada**: `UR.GU.LA · «El León»` pasa a `●` en el registro
-   y la primera observación de cada figura da **+8 de experiencia**.
+   y suma progreso al registro. En el modo historia legado daba **+8 de experiencia**;
+   la colonia actual conserva el registro, pero no entrega experiencia de personaje.
 
 El registro estelar («REGISTRO · 3/9») se guarda en
 `localStorage['meso.observatorio.estrellas']` y sobrevive a cerrar el juego. La

@@ -18,18 +18,22 @@
 
 Sin protagonista con nombre, sin profecía y sin diálogos que cuenten una historia: **el
 mundo es el contenido** y lo que cuenta es lo que el jugador construye.
+La apariencia del colono se puede personalizar; su nombre no se solicita ni se muestra.
 
 ## 2. Bucle
 
 | Escala | Bucle | Duración |
 |---|---|---|
 | **Corto** | Ver un hueco → colocar un edificio → la producción sube → vuelvo a mirar | 20-60 s |
-| **Día** | El sol se pone y sale: se recolecta la producción y, cada 6 días, **sube el río** | 120 s reales (`DAY_SECONDS`) |
+| **Día** | El sol se pone y sale: se recolecta la producción y, cada 6 días, **sube el río** | 900 s reales (`DAY_SECONDS`) |
 | **Sesión** | Aldea → Villa → Ciudad → Capital; cada hito desbloquea edificios y el agua aprieta más | 30-60 min |
 
 **Recursos:** cebada (comida) y adobe (construcción), más **población**, que es la
 puntuación de la partida. La población es **capacidad** (lo que alojan tus casas) y crece
 hacia ella +3/día mientras haya cebada; cada habitante come 0,25 de cebada al día.
+Si se supera la capacidad (por ejemplo, al demoler viviendas o cargar una partida
+antigua), hasta 3 habitantes al día se marchan incluso con comida; sin cebada,
+la población cae un 5 % diario (mínimo 1).
 
 **Regla de oro del bucle:** todo lo que el jugador hace debe poder medirse en esas tres
 cifras o en "cabe/cabe menos".
@@ -105,6 +109,8 @@ Con `NARRATIVA = false`:
 * **La crecida** cada 6 días (aviso, 2 días de agua, parcelas perdidas, diques con edificios)
   + limpieza del agua si la partida se guardó a medias.
 * **Construir y demoler en partida**, con costes, sin pasar por modo edición.
+* **Ritmo y aforo coherentes**: día de 120 s; la población sobre el aforo se ajusta
+  gradualmente y los guardados antiguos no se reinterpretan como edificios del jugador.
 * **Objetivos encadenados** (`OBJETIVOS_COLONIA`, 7 pasos): Asienta tu aldea → Aloja a tu gente
   → Villa → Levanta un dique → Aguanta la primera crecida → Ciudad → Capital. El panel muestra
   «▸ objetivo actual» + «Objetivo X de 7»; al cumplir uno avisa, suena y explica el siguiente.
@@ -124,8 +130,8 @@ Con `NARRATIVA = false`:
    atacan al jugador (el dique ya frena el agua, pero no a un hombre). Alternativa más barata:
    que la amenaza siga siendo el río y los lobos de noche.
 4. **Guardado por celdas no vacías + semilla** (hoy ~900 KB en cada autoguardado).
-5. **Limpieza**: barra de habilidades (Dash/Heal/Beacon), 9 acciones de turno, oleadas sueltas
-   (`startEnemyWaves`), minijuego UR y sigilo como sistema.
+5. **Limpieza del código congelado**: lógica de Dash/Heal/Beacon (ya fuera del HUD de colonia),
+   9 acciones de turno, oleadas sueltas (`startEnemyWaves`), minijuego UR y sigilo como sistema.
 
 ### Qué NO se hace (para no volver al caos)
 

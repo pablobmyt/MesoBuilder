@@ -102,12 +102,12 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     <div class="res-group">
       <div class="res-item">
         <canvas class="res-icon" id="icon-wheat" width="18" height="18"></canvas>
-        <span id="label-res-wheat">Trigo:</span>
+        <span id="label-res-wheat">Cebada:</span>
         <span class="res-val" id="res-wheat">50</span>
       </div>
       <div class="res-item">
         <canvas class="res-icon" id="icon-brick" width="18" height="18"></canvas>
-        <span id="label-res-brick">Ladrillos:</span>
+        <span id="label-res-brick">Adobe:</span>
         <span class="res-val" id="res-brick">40</span>
       </div>
       <div class="res-item">
@@ -152,7 +152,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-house" width="22" height="22"></canvas>
           <div>
             <span class="bname">Casa</span>
-            <span class="bcost">&#x1F9F1; 5 &#x1F33E; 2</span>
+            <span class="bcost">5 adobe · 2 cebada</span>
           </div>
         </button>
 
@@ -160,7 +160,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" width="22" height="22"></canvas>
           <div>
             <span class="bname">Villa mesopotámica</span>
-            <span class="bcost">&#x1F9F1; 24 &#x1F33E; 8</span>
+            <span class="bcost">24 adobe · 8 cebada</span>
           </div>
         </button>
 
@@ -168,7 +168,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-farm" width="22" height="22"></canvas>
           <div>
             <span class="bname">Granja</span>
-            <span class="bcost">&#x1F33E; 3 &#x1F9F1; 1</span>
+            <span class="bcost">3 cebada · 1 adobe</span>
           </div>
         </button>
 
@@ -176,7 +176,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-temple" width="22" height="22"></canvas>
           <div>
             <span class="bname">Templo</span>
-            <span class="bcost">&#x1F9F1; 15 &#x1F33E; 5</span>
+            <span class="bcost">15 adobe · 5 cebada</span>
           </div>
         </button>
 
@@ -184,7 +184,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-market" width="22" height="22"></canvas>
           <div>
             <span class="bname">Mercado</span>
-            <span class="bcost">&#x1F9F1; 8 &#x1F33E; 4</span>
+            <span class="bcost">8 adobe · 4 cebada</span>
           </div>
         </button>
 
@@ -192,7 +192,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-granary" width="22" height="22"></canvas>
           <div>
             <span class="bname">Granero</span>
-            <span class="bcost">&#x1F9F1; 6 &#x1F33E; 0</span>
+            <span class="bcost">6 adobe · 0 cebada</span>
           </div>
         </button>
 
@@ -200,7 +200,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-ziggurat" width="22" height="22"></canvas>
           <div>
             <span class="bname">Zigurat</span>
-            <span class="bcost">&#x1F9F1; 30 &#x1F33E; 10</span>
+            <span class="bcost">30 adobe · 10 cebada</span>
           </div>
         </button>
 
@@ -208,7 +208,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-road" width="22" height="22"></canvas>
           <div>
             <span class="bname">Camino</span>
-            <span class="bcost">&#x1F9F1; 0 &#x1F33E; 0</span>
+            <span class="bcost">Gratis</span>
           </div>
         </button>
 
@@ -219,7 +219,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-observatory" width="22" height="22"></canvas>
           <div>
             <span class="bname">Observatorio</span>
-            <span class="bcost">&#x1F9F1; 26 &#x1F33E; 8</span>
+            <span class="bcost">26 adobe · 8 cebada</span>
           </div>
         </button>
 
@@ -230,7 +230,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <canvas class="bicon" id="icon-wall" width="22" height="22"></canvas>
           <div>
             <span class="bname">Muro (dique)</span>
-            <span class="bcost">&#x1F9F1; 3 &#x1F33E; 0</span>
+            <span class="bcost">3 adobe · 0 cebada</span>
           </div>
         </button>
 
@@ -246,8 +246,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       <div class="panel-section">
         <div class="panel-title" id="panel-title-production">Producción / Día</div>
         <div style="font-size:0.65rem;color:var(--ui-dim);line-height:1.8;">
-          <div>&#x1F33E; <span id="prod-wheat">+0</span> <span id="prod-label-wheat">trigo</span></div>
-          <div>&#x1F9F1; <span id="prod-brick">+0</span> <span id="prod-label-brick">ladrillos</span></div>
+          <div><span id="prod-wheat">+0</span> <span id="prod-label-wheat">cebada</span></div>
+          <div><span id="prod-brick">+0</span> <span id="prod-label-brick">adobe</span></div>
           <div>&#x1F464; <span id="prod-pop">+0</span> <span id="prod-label-pop">población</span></div>
         </div>
       </div>
@@ -269,8 +269,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         <canvas id="char-portrait" width="54" height="54"></canvas>
         <button id="btn-center-player" class="tool-btn" title="Centrar cámara en jugador">Ir a jugador</button>
         <div class="char-name-block">
-          <div class="char-name" id="char-name">Ur-Nammu</div>
-          <div class="char-title" id="char-title">Rey de Sumer</div>
+          <div class="char-name" id="char-name"></div>
+          <div class="char-title" id="char-title">Colono</div>
           <div class="char-level">NIV. <span id="char-lv">1</span></div>
         </div>
       </div>
@@ -323,10 +323,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       </div>
         <div class="modal-panel hidden" id="panel-custom">
         <div class="custom-row">
-          <label class="custom-label">Nombre</label>
-          <input id="char-name-input" class="custom-input" type="text" maxlength="14" placeholder="Tu nombre">
-        </div>
-        <div class="custom-row">
           <label class="custom-label">Clase</label>
           <select id="char-class" class="custom-input"></select>
         </div>
@@ -353,7 +349,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         <div class="custom-preview-panel">
           <div class="custom-preview-header">
             <div>
-              <div class="custom-preview-name" id="char-custom-preview-name">Habitante</div>
               <div class="custom-preview-title" id="char-custom-preview-title">Maestro de obras</div>
             </div>
             <div class="custom-preview-outfit" id="char-custom-preview-outfit">Túnica</div>
@@ -431,7 +426,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   <div id="main-menu-box">
     <header class="mm-hero">
       <h1>MesoBuilder</h1>
-      <p class="mm-tagline">Funda tu ciudad junto al r&iacute;o, p&aacute;cela y defi&eacute;ndela</p>
+      <p class="mm-tagline">Funda una aldea junto al río. Cultiva, construye y resiste las crecidas.</p>
     </header>
 
     <nav class="mm-actions" aria-label="Acciones del menú">
@@ -471,6 +466,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Navegar</span>
         <span><kbd>Intro</kbd> Seleccionar</span>
         <span><kbd>Esc</kbd> Salir</span>
+        <span><span class="controller-key controller-key--xbox">A</span> / <span class="controller-key controller-key--ps">×</span> Seleccionar</span>
+        <span><span class="controller-key controller-key--xbox">B</span> / <span class="controller-key controller-key--ps">○</span> Volver</span>
       </div>
     </footer>
   </div>
@@ -485,7 +482,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       <header class="ui-screen__head">
         <div>
           <h3 id="ng-title" class="ui-screen__title">Nueva partida</h3>
-          <p class="ui-screen__sub">Una colonia junto al r&iacute;o. Decide qui&eacute;n la gobierna y c&oacute;mo ser&aacute; el mundo.</p>
+          <p class="ui-screen__sub">Una colonia junto al r&iacute;o. Personaliza el aspecto del colono y el mundo.</p>
         </div>
         <button type="button" id="menu-start-close" class="ui-btn ui-btn--icon" aria-label="Cerrar">&times;</button>
       </header>
@@ -502,10 +499,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         <!-- I · Personaje -->
         <section id="menu-panel-character" class="ng-panel is-active" data-panel="character" data-display="grid" style="display:grid">
           <div class="ng-char-fields">
-            <div id="menu-char-name-wrap" class="ui-field-wrap">
-              <label class="ui-field__label" for="menu-char-name">Nombre del gobernante</label>
-              <input id="menu-char-name" class="ui-field" type="text" maxlength="14" placeholder="Tu nombre" autocomplete="off">
-            </div>
             <div class="ui-section ui-section--tight">
               <h4 class="ui-section__title">Apariencia</h4>
               <div id="menu-char-presets" class="ui-chiprow"></div>
@@ -521,7 +514,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             </div>
           </div>
           <aside class="ng-portrait ui-plate">
-            <div id="menu-preview-name" class="ng-portrait__name">Gobernante</div>
             <div id="menu-preview-title" class="ng-portrait__title">Maestro de obras</div>
             <canvas id="menu-char-canvas" width="112" height="112"></canvas>
             <div class="ui-dirbtns">
@@ -638,7 +630,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
               </button>
               <button type="button" id="menu-mode-story" class="ui-card is-blocked" data-mode="story" role="radio" disabled aria-disabled="true">
                 <span class="ui-card__name">Historia</span>
-                <span class="ui-card__desc">Adapa y el guion narrativo. Congelado hasta cerrar el bucle de colonia.</span>
+                <span class="ui-card__desc">Guion narrativo. Congelado hasta cerrar el bucle de colonia.</span>
                 <span class="ui-badge">No disponible</span>
               </button>
             </div>
@@ -663,7 +655,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <div class="ui-section">
             <h4 class="ui-section__title">As&iacute; empezar&aacute; tu mundo</h4>
             <div class="ui-summary">
-              <div class="ui-summary__row"><span class="ui-summary__key">Gobernante</span><span class="ui-summary__val" id="ng-sum-name">&mdash;</span></div>
               <div class="ui-summary__row"><span class="ui-summary__key">Preset</span><span class="ui-summary__val" id="ng-sum-preset">&mdash;</span></div>
               <div class="ui-summary__row"><span class="ui-summary__key">Poblaci&oacute;n</span><span class="ui-summary__val" id="ng-sum-npc">&mdash;</span></div>
               <div class="ui-summary__row"><span class="ui-summary__key">Fauna</span><span class="ui-summary__val" id="ng-sum-animals">&mdash;</span></div>
@@ -693,11 +684,17 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       <header class="ui-screen__head">
         <div>
           <h3 id="st-title" class="ui-screen__title">Ajustes</h3>
-          <p class="ui-screen__sub">Audio y aspecto. Se aplican al instante y se guardan solos.</p>
+          <p class="ui-screen__sub">Audio, aspecto y controles. Se aplican al instante.</p>
         </div>
         <button type="button" id="settings-close" class="ui-btn ui-btn--icon" aria-label="Cerrar">&times;</button>
       </header>
       <div class="ui-screen__body ui-scroll">
+        <nav class="settings-tabs" role="tablist" aria-label="Pestañas de ajustes">
+          <button type="button" id="settings-tab-audio" class="settings-tab is-active" role="tab" aria-selected="true" aria-controls="settings-panel-audio" data-settings-tab="audio">Audio</button>
+          <button type="button" id="settings-tab-appearance" class="settings-tab" role="tab" aria-selected="false" aria-controls="settings-panel-appearance" data-settings-tab="appearance">Aspecto</button>
+          <button type="button" id="settings-tab-controller" class="settings-tab" role="tab" aria-selected="false" aria-controls="settings-panel-controller" data-settings-tab="controller">Mando</button>
+        </nav>
+        <div id="settings-panel-audio" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-audio" data-settings-panel="audio">
         <section class="ui-section">
           <h4 class="ui-section__title">Audio</h4>
           <div class="ui-row">
@@ -717,6 +714,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           </div>
           <p class="ui-section__note" style="margin-top:8px">La m&uacute;sica est&aacute; desactivada de momento durante el desarrollo.</p>
         </section>
+        </div>
+        <div id="settings-panel-appearance" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-panel="appearance" hidden>
         <section class="ui-section">
           <h4 class="ui-section__title">Aspecto</h4>
           <div class="ui-row">
@@ -733,6 +732,22 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             <option value="nuevo">Nuevo &middot; arte recortado del PNG</option>
           </select>
         </section>
+        </div>
+        <div id="settings-panel-controller" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-controller" data-settings-panel="controller" hidden>
+          <section class="ui-section">
+            <h4 class="ui-section__title">Mando</h4>
+            <p class="ui-section__note">Conecta un mando para detectar automáticamente sus iconos y asignar botones. En menús: cruceta o stick para navegar, seleccionar y volver.</p>
+            <div class="ui-row controller-platform-row">
+              <span class="ui-row__label">Iconos detectados</span>
+              <span id="controller-connection-status" class="ui-value" aria-live="polite">Buscando mando…</span>
+            </div>
+            <div id="controller-bindings" class="controller-bindings"></div>
+            <div class="ui-btnrow controller-actions">
+              <button type="button" id="controller-reset" class="ui-btn ui-btn--sm">Restablecer controles</button>
+            </div>
+            <p id="controller-message" class="ui-section__note controller-message" aria-live="polite">Las asignaciones se guardan en este dispositivo.</p>
+          </section>
+        </div>
       </div>
       <footer class="ui-screen__foot">
         <p class="ui-screen__hint">Los ajustes se guardan en este dispositivo.</p>
@@ -1262,6 +1277,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     try { stopMenuMusic(); } catch (e) {}
     if (opts && opts.forceNew) localStorage.setItem('meso.forceNew','1');
     // remove menu UI
+    const settingsModal = document.getElementById('settings-modal');
+    if (settingsModal) document.body.appendChild(settingsModal);
     try { document.getElementById('main-menu-root').remove(); } catch (e) {}
     // show a global loading overlay while engine initializes and generates the map
     let resetLoadingWatchdog = function() {};
@@ -1601,12 +1618,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const dn = document.getElementById('menu-density-npcs');
       const da = document.getElementById('menu-density-animals');
       const dv = document.getElementById('menu-density-vegetation');
-      const nameInput = document.getElementById('menu-char-name');
-      const mc = window._menuChar || {};
       const meta = (typeof getPendingMapDesignMeta === 'function') ? getPendingMapDesignMeta() : null;
-      const name = (nameInput && nameInput.value.trim()) || mc.name || 'Gobernante';
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-      set('ng-sum-name', mc.title ? name + ' \u00b7 ' + mc.title : name);
       set('ng-sum-preset', NG_PRESET_LABELS[(preset && preset.value) || 'balanced'] || 'Personalizado');
       set('ng-sum-npc', ngDensityWord(dn && dn.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((dn && dn.value) || '1.0'));
       set('ng-sum-animals', ngDensityWord(da && da.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((da && da.value) || '1.0'));
@@ -1674,20 +1687,543 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     modal.style.display = 'none';
   }
 
-  function openSettings() {
+  const CONTROLLER_SETTINGS_KEY = 'meso.controllerSettings';
+  const CONTROLLER_ACTIONS = [
+    { id: 'jump', label: 'Saltar', keyboard: 'Espacio', defaultButton: 0 },
+    { id: 'interact', label: 'Interactuar', keyboard: 'E', defaultButton: 1 },
+    { id: 'attack', label: 'Golpear', keyboard: '1', defaultButton: 2 },
+    { id: 'dog', label: 'Llamar al perro', keyboard: '5', defaultButton: 3 },
+    { id: 'actions', label: 'Abrir acciones', keyboard: 'V', defaultButton: 4 },
+    { id: 'sprint', label: 'Correr', keyboard: 'Mayús', defaultButton: 5 },
+    { id: 'pause', label: 'Pausa / volver', keyboard: 'Esc', defaultButton: 9 }
+  ];
+  const CONTROLLER_BUTTON_LABELS = {
+    xbox: ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'VIEW', 'MENU', 'LS', 'RS', '↑', '↓', '←', '→'],
+    playstation: ['×', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'CREATE', 'OPTIONS', 'L3', 'R3', '↑', '↓', '←', '→']
+  };
+  function readControllerSettings() {
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(CONTROLLER_SETTINGS_KEY) || 'null'); }
+    catch (error) { console.warn('[mando] No se pudieron leer las asignaciones guardadas:', error); }
+    const savedBindings = stored && stored.bindings && typeof stored.bindings === 'object' ? stored.bindings : {};
+    const bindings = {};
+    CONTROLLER_ACTIONS.forEach(action => {
+      const value = Number(savedBindings[action.id]);
+      bindings[action.id] = Number.isInteger(value) && value >= 0 && value <= 31 ? value : action.defaultButton;
+    });
+    return {
+      platform: stored && stored.platform === 'playstation' ? 'playstation' : 'xbox',
+      bindings
+    };
+  }
+  const controllerSettings = readControllerSettings();
+  window.MESO_CONTROLLER_SETTINGS = controllerSettings;
+  window.MESO_CONTROLLER_BUTTON_LABELS = CONTROLLER_BUTTON_LABELS;
+  window.MESO_CONTROLLER_ACTIONS = CONTROLLER_ACTIONS;
+  document.documentElement.dataset.controllerPlatform = controllerSettings.platform;
+
+  function detectControllerPlatform(gamepad) {
+    const id = String(gamepad && gamepad.id || '').toLowerCase();
+    if (/(playstation|dualshock|dualsense|sony|054c|ps[345])/.test(id)) return 'playstation';
+    if (/(xbox|xinput|microsoft|045e)/.test(id)) return 'xbox';
+    return null;
+  }
+
+  function syncControllerPlatform(gamepad) {
+    const detected = detectControllerPlatform(gamepad);
+    if (!detected || detected === controllerSettings.platform) return;
+    controllerSettings.platform = detected;
+    document.documentElement.dataset.controllerPlatform = detected;
+    renderControllerBindings();
+    persistControllerSettings('Iconos adaptados automáticamente al mando detectado.');
+  }
+
+  function connectedGamepad() {
+    if (!navigator.getGamepads) return null;
+    const pads = navigator.getGamepads();
+    for (let i = 0; pads && i < pads.length; i++) if (pads[i]) return pads[i];
+    return null;
+  }
+
+  function controllerButtonLabel(index, platform) {
+    const labels = CONTROLLER_BUTTON_LABELS[platform] || CONTROLLER_BUTTON_LABELS.xbox;
+    return labels[index] || `BTN ${index + 1}`;
+  }
+
+  function appendControllerGlyph(parent, platform, index) {
+    const item = document.createElement('span');
+    item.className = 'controller-glyph-pair';
+    const platformLabel = document.createElement('span');
+    platformLabel.className = 'controller-glyph-platform';
+    platformLabel.textContent = platform === 'playstation' ? 'PS5' : 'Xbox';
+    const glyph = document.createElement('span');
+    const isWide = controllerButtonLabel(index, platform).length > 2;
+    glyph.className = 'controller-key controller-key--' + (platform === 'playstation' ? 'ps' : 'xbox') + (isWide ? ' controller-key--wide' : '');
+    glyph.textContent = controllerButtonLabel(index, platform);
+    item.appendChild(platformLabel);
+    item.appendChild(glyph);
+    parent.appendChild(item);
+  }
+
+  function renderControllerBindings() {
+    const container = document.getElementById('controller-bindings');
+    if (!container) return;
+    container.innerHTML = '';
+    CONTROLLER_ACTIONS.forEach(action => {
+      const index = controllerSettings.bindings[action.id];
+      const row = document.createElement('div');
+      row.className = 'controller-binding-row';
+      const copy = document.createElement('div');
+      const name = document.createElement('strong');
+      name.className = 'controller-binding-name';
+      name.textContent = action.label;
+      const hint = document.createElement('span');
+      hint.className = 'controller-binding-hint';
+      hint.textContent = 'Teclado: ' + action.keyboard;
+      copy.appendChild(name);
+      copy.appendChild(hint);
+      const glyphs = document.createElement('div');
+      glyphs.className = 'controller-binding-glyphs';
+      appendControllerGlyph(glyphs, controllerSettings.platform, index);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ui-btn ui-btn--sm';
+      button.dataset.controllerBind = action.id;
+      button.textContent = controllerCaptureTarget === action.id ? 'Pulsa un botón…' : 'Asignar';
+      button.setAttribute('aria-label', 'Asignar botón para ' + action.label);
+      row.appendChild(copy);
+      row.appendChild(glyphs);
+      row.appendChild(button);
+      container.appendChild(row);
+    });
+  }
+
+  function setControllerMessage(message) {
+    const target = document.getElementById('controller-message');
+    if (target) target.textContent = message;
+  }
+
+  function persistControllerSettings(message = 'Las asignaciones se guardan en este dispositivo.') {
+    window.MESO_CONTROLLER_SETTINGS = {
+      platform: controllerSettings.platform,
+      bindings: { ...controllerSettings.bindings }
+    };
+    try {
+      localStorage.setItem(CONTROLLER_SETTINGS_KEY, JSON.stringify(window.MESO_CONTROLLER_SETTINGS));
+      setControllerMessage(message);
+    } catch (error) {
+      setControllerMessage('No se pudieron guardar las asignaciones: ' + (error && error.message ? error.message : error));
+    }
+    window.dispatchEvent(new Event('meso:controller-settings-change'));
+  }
+
+  function updateControllerConnectionStatus() {
+    const status = document.getElementById('controller-connection-status');
+    if (!status) return;
+    if (!navigator.getGamepads) {
+      status.textContent = 'Este navegador no admite mandos.';
+      return;
+    }
+    const gamepad = connectedGamepad();
+    if (!gamepad) {
+      status.textContent = 'Sin mando conectado; se conservan los últimos iconos detectados.';
+      return;
+    }
+    syncControllerPlatform(gamepad);
+    status.textContent = detectControllerPlatform(gamepad)
+      ? 'Iconos detectados: ' + (controllerSettings.platform === 'playstation' ? 'PlayStation' : 'Xbox')
+      : 'Mando conectado; tipo no identificado, se conservan los últimos iconos.';
+  }
+
+  let controllerCaptureTarget = null;
+  let controllerCaptureBaseline = [];
+  let controllerCaptureFrame = 0;
+  function finishControllerCapture(message) {
+    controllerCaptureTarget = null;
+    controllerCaptureBaseline = [];
+    window._mesoControllerCapturing = false;
+    if (controllerCaptureFrame) cancelAnimationFrame(controllerCaptureFrame);
+    controllerCaptureFrame = 0;
+    if (message) setControllerMessage(message);
+    renderControllerBindings();
+  }
+
+  function pollControllerCapture() {
+    if (!controllerCaptureTarget) return;
+    const gamepad = connectedGamepad();
+    if (!gamepad) {
+      controllerCaptureBaseline = [];
+      setControllerMessage('Mando desconectado. Conéctalo para continuar.');
+      controllerCaptureFrame = requestAnimationFrame(pollControllerCapture);
+      return;
+    }
+    const pressed = Array.from(gamepad.buttons, button => !!(button && (button.pressed || button.value > 0.5)));
+    if (!controllerCaptureBaseline.length) {
+      controllerCaptureBaseline = pressed;
+      controllerCaptureFrame = requestAnimationFrame(pollControllerCapture);
+      return;
+    }
+    const index = pressed.findIndex((isPressed, buttonIndex) => isPressed && !controllerCaptureBaseline[buttonIndex]);
+    if (index >= 0) {
+      const duplicate = CONTROLLER_ACTIONS.find(action => action.id !== controllerCaptureTarget && controllerSettings.bindings[action.id] === index);
+      if (duplicate) {
+        setControllerMessage('Ese botón ya está asignado a «' + duplicate.label + '». Pulsa otro.');
+      } else {
+        controllerSettings.bindings[controllerCaptureTarget] = index;
+        persistControllerSettings();
+        finishControllerCapture('Asignación guardada.');
+        return;
+      }
+    }
+    controllerCaptureBaseline = pressed;
+    controllerCaptureFrame = requestAnimationFrame(pollControllerCapture);
+  }
+
+  function beginControllerCapture(actionId) {
+    if (!navigator.getGamepads) {
+      setControllerMessage('Este navegador no admite la API de mandos.');
+      return;
+    }
+    if (!connectedGamepad()) {
+      setControllerMessage('Conecta un mando antes de asignar un botón.');
+      updateControllerConnectionStatus();
+      return;
+    }
+    controllerCaptureTarget = actionId;
+    window._mesoControllerCapturing = true;
+    controllerCaptureBaseline = [];
+    setControllerMessage('Pulsa el botón que quieres asignar. Pulsa Esc para cancelar.');
+    renderControllerBindings();
+    controllerCaptureFrame = requestAnimationFrame(pollControllerCapture);
+  }
+
+  function activateSettingsTab(name) {
+    document.querySelectorAll('[data-settings-tab]').forEach(button => {
+      const active = button.dataset.settingsTab === name;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+      button.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll('[data-settings-panel]').forEach(panel => {
+      panel.hidden = panel.dataset.settingsPanel !== name;
+    });
+    if (name === 'controller') updateControllerConnectionStatus();
+  }
+
+  document.querySelectorAll('[data-settings-tab]').forEach(button => {
+    button.addEventListener('click', () => activateSettingsTab(button.dataset.settingsTab));
+  });
+  document.querySelector('.settings-tabs').addEventListener('keydown', event => {
+    const tabs = Array.from(document.querySelectorAll('[data-settings-tab]'));
+    const index = tabs.indexOf(event.target);
+    if (index < 0) return;
+    let next = index;
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    activateSettingsTab(tabs[next].dataset.settingsTab);
+    tabs[next].focus();
+  });
+  document.getElementById('controller-bindings').addEventListener('click', event => {
+    const button = event.target.closest('[data-controller-bind]');
+    if (!button) return;
+    const actionId = button.dataset.controllerBind;
+    if (controllerCaptureTarget === actionId) finishControllerCapture('Asignación cancelada.');
+    else beginControllerCapture(actionId);
+  });
+  document.getElementById('controller-reset').addEventListener('click', () => {
+    CONTROLLER_ACTIONS.forEach(action => { controllerSettings.bindings[action.id] = action.defaultButton; });
+    finishControllerCapture('');
+    persistControllerSettings();
+    setControllerMessage('Controles predeterminados restaurados.');
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && controllerCaptureTarget) {
+      finishControllerCapture('Asignación cancelada.');
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('gamepadconnected', updateControllerConnectionStatus);
+  window.addEventListener('gamepaddisconnected', updateControllerConnectionStatus);
+  syncControllerPlatform(connectedGamepad());
+  renderControllerBindings();
+  updateControllerConnectionStatus();
+
+  const CONTROLLER_UI_FOCUSABLE = 'button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], [role="button"], [tabindex]:not([tabindex="-1"])';
+  let controllerUiGamepadIndex = -1;
+  let previousControllerUiButtons = [];
+  let controllerUiRoot = null;
+  let controllerUiDirection = '';
+  let controllerUiRepeatAt = 0;
+  let controllerUiReadWarningShown = false;
+  let controllerUiRaf = 0;
+  let controllerUiPollTimer = 0;
+
+  function scheduleControllerUiFrame(delay = 0) {
+    if (delay > 0) {
+      if (controllerUiRaf || controllerUiPollTimer) return;
+      controllerUiPollTimer = setTimeout(() => {
+        controllerUiPollTimer = 0;
+        controllerUiRaf = requestAnimationFrame(controllerUiFrame);
+      }, delay);
+      return;
+    }
+    if (controllerUiPollTimer) {
+      clearTimeout(controllerUiPollTimer);
+      controllerUiPollTimer = 0;
+    }
+    if (!controllerUiRaf) controllerUiRaf = requestAnimationFrame(controllerUiFrame);
+  }
+
+  function controllerUiVisible(element) {
+    if (!element || !element.isConnected || element.hidden) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' && element.getClientRects().length > 0;
+  }
+
+  function getControllerUiRoot() {
+    const splash = document.getElementById('splash-screen');
+    if (controllerUiVisible(splash)) return splash;
+    const modal = Array.from(document.querySelectorAll('.ui-overlay, [role="dialog"][aria-modal="true"]')).filter(controllerUiVisible).pop();
+    if (modal) return modal;
+    const pauseMenu = document.getElementById('pause-menu');
+    if (pauseMenu && pauseMenu.classList.contains('visible') && controllerUiVisible(pauseMenu)) return pauseMenu;
+    const startMenu = document.getElementById('main-menu-overlay');
+    if (controllerUiVisible(startMenu)) return startMenu;
+    const dropdown = Array.from(document.querySelectorAll('.meso-menu')).reverse().find(controllerUiVisible);
+    if (dropdown) return dropdown;
+    const mainMenu = document.getElementById('main-menu-root');
+    if (controllerUiVisible(mainMenu)) return mainMenu;
+    const loadingPrompt = document.getElementById('global-loading-prompt');
+    if (controllerUiVisible(loadingPrompt)) return loadingPrompt.closest('#global-loading-overlay') || loadingPrompt;
+    return null;
+  }
+
+  function controllerUiFocusables(root) {
+    return Array.from(root.querySelectorAll(CONTROLLER_UI_FOCUSABLE)).filter(element =>
+      controllerUiVisible(element) && element.getAttribute('aria-disabled') !== 'true');
+  }
+
+  function moveControllerUiFocus(root, direction) {
+    const active = document.activeElement;
+    if (direction === 'left' || direction === 'right') {
+      const tablist = active && active.closest && active.closest('[role="tablist"]');
+      if (tablist) {
+        const tabs = Array.from(tablist.querySelectorAll('[role="tab"]')).filter(controllerUiVisible);
+        const index = tabs.indexOf(active);
+        if (index >= 0 && tabs.length > 1) {
+          const next = tabs[(index + (direction === 'right' ? 1 : -1) + tabs.length) % tabs.length];
+          next.focus({ preventScroll: true });
+          next.click();
+          return;
+        }
+      }
+      const group = active && active.closest && active.closest('[role="group"], .ui-seg');
+      if (group) {
+        const choices = Array.from(group.querySelectorAll('[role="radio"], .ui-seg__opt')).filter(controllerUiVisible);
+        const index = choices.indexOf(active);
+        if (index >= 0 && choices.length > 1) {
+          const next = choices[(index + (direction === 'right' ? 1 : -1) + choices.length) % choices.length];
+          next.focus({ preventScroll: true });
+          next.click();
+          return;
+        }
+      }
+      if (active && active.matches && active.matches('input[type="range"]')) {
+        const step = active.step === 'any' ? 1 : (Number(active.step) || 1);
+        const min = Number(active.min) || 0;
+        const max = Number(active.max) || 100;
+        active.value = String(Math.max(min, Math.min(max, Number(active.value) + (direction === 'right' ? step : -step))));
+        active.dispatchEvent(new Event('input', { bubbles: true }));
+        active.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
+      if (active && active.tagName === 'SELECT') {
+        const nextIndex = active.selectedIndex + (direction === 'right' ? 1 : -1);
+        if (nextIndex >= 0 && nextIndex < active.options.length) {
+          active.selectedIndex = nextIndex;
+          active.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      return;
+    }
+
+    const focusables = controllerUiFocusables(root);
+    if (!focusables.length) return;
+    const index = focusables.indexOf(active);
+    const step = direction === 'down' ? 1 : -1;
+    const nextIndex = index < 0
+      ? (step > 0 ? 0 : focusables.length - 1)
+      : (index + step + focusables.length) % focusables.length;
+    focusables[nextIndex].focus({ preventScroll: true });
+  }
+
+  function activateControllerUi(root) {
+    if (root.id === 'splash-screen') {
+      root.click();
+      return;
+    }
+    if (root.id === 'global-loading-overlay') {
+      const prompt = root.querySelector('#global-loading-prompt');
+      if (prompt && controllerUiVisible(prompt)) prompt.click();
+      return;
+    }
+    const focusables = controllerUiFocusables(root);
+    const active = focusables.find(element => element === document.activeElement || element.contains(document.activeElement));
+    if (active) active.click();
+    else if (focusables.length) focusables[0].focus({ preventScroll: true });
+  }
+
+  function cancelControllerUi(root) {
+    if (root.id === 'splash-screen') {
+      root.click();
+      return;
+    }
+    if (root.id === 'pause-menu') {
+      const resume = root.querySelector('#pm-continuar');
+      if (resume) resume.click();
+      return;
+    }
+    if (root.classList.contains('meso-menu')) {
+      root.style.display = 'none';
+      if (root.previousElementSibling) root.previousElementSibling.focus({ preventScroll: true });
+      return;
+    }
+    if (root.matches('.ui-overlay, [role="dialog"][aria-modal="true"]')) {
+      const escapeDown = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+      const escapeUp = new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+      document.dispatchEvent(escapeDown);
+      document.dispatchEvent(escapeUp);
+      return;
+    }
+    const back = root.querySelector('[data-controller-back], [aria-label="Cerrar"], button[id*="cancel"]');
+    if (back) back.click();
+  }
+
+  function readControllerUiDirection(gamepad, buttons) {
+    if (buttons[12]) return 'up';
+    if (buttons[13]) return 'down';
+    if (buttons[14]) return 'left';
+    if (buttons[15]) return 'right';
+    const axes = gamepad.axes || [];
+    const x = Number(axes[0]) || 0;
+    const y = Number(axes[1]) || 0;
+    if (Math.max(Math.abs(x), Math.abs(y)) < 0.55) return '';
+    return Math.abs(y) >= Math.abs(x) ? (y > 0 ? 'down' : 'up') : (x > 0 ? 'right' : 'left');
+  }
+
+  function controllerUiFrame() {
+    controllerUiRaf = 0;
+    const root = getControllerUiRoot();
+    window._mesoControllerUiActive = !!root;
+    let gamepad = null;
+    try { gamepad = connectedGamepad(); }
+    catch (error) {
+      if (!controllerUiReadWarningShown) {
+        console.warn('[mando] No se pudo leer el mando para navegar la interfaz:', error);
+        controllerUiReadWarningShown = true;
+      }
+    }
+    if (!gamepad || document.hidden || !document.hasFocus()) {
+      controllerUiGamepadIndex = -1;
+      previousControllerUiButtons = [];
+      controllerUiRoot = null;
+      controllerUiDirection = '';
+      scheduleControllerUiFrame(500);
+      return;
+    }
+    syncControllerPlatform(gamepad);
+
+    const buttons = Array.from(gamepad.buttons, button => !!(button && (button.pressed || button.value > 0.5)));
+    if (gamepad.index !== controllerUiGamepadIndex) {
+      controllerUiGamepadIndex = gamepad.index;
+      previousControllerUiButtons = buttons;
+      controllerUiRoot = null;
+    }
+    if (root !== controllerUiRoot) {
+      controllerUiRoot = root;
+      controllerUiDirection = '';
+      controllerUiRepeatAt = 0;
+      if (root) {
+        const focusables = controllerUiFocusables(root);
+        if (!root.contains(document.activeElement) && focusables.length) focusables[0].focus({ preventScroll: true });
+      }
+      previousControllerUiButtons = buttons;
+      scheduleControllerUiFrame();
+      return;
+    }
+    if (!root) {
+      controllerUiDirection = '';
+      previousControllerUiButtons = buttons;
+      scheduleControllerUiFrame();
+      return;
+    }
+    const focusables = controllerUiFocusables(root);
+    if (!root.contains(document.activeElement) && focusables.length) focusables[0].focus({ preventScroll: true });
+    if (window._mesoControllerCapturing) {
+      previousControllerUiButtons = buttons;
+      scheduleControllerUiFrame();
+      return;
+    }
+
+    const now = performance.now();
+    const direction = readControllerUiDirection(gamepad, buttons);
+    if (!direction) {
+      controllerUiDirection = '';
+      controllerUiRepeatAt = 0;
+    } else if (direction !== controllerUiDirection || now >= controllerUiRepeatAt) {
+      const directionChanged = direction !== controllerUiDirection;
+      controllerUiDirection = direction;
+      controllerUiRepeatAt = now + (directionChanged ? 300 : 145);
+      moveControllerUiFocus(root, direction);
+    }
+
+    const bindings = window.MESO_CONTROLLER_SETTINGS && window.MESO_CONTROLLER_SETTINGS.bindings || {};
+    const confirmIndex = Number.isInteger(bindings.jump) ? bindings.jump : 0;
+    const cancelIndex = Number.isInteger(bindings.interact) ? bindings.interact : 1;
+    const pauseIndex = Number.isInteger(bindings.pause) ? bindings.pause : 9;
+    const justPressed = index => !!buttons[index] && !previousControllerUiButtons[index];
+    if (justPressed(confirmIndex)) activateControllerUi(root);
+    if (justPressed(cancelIndex) || justPressed(pauseIndex)) cancelControllerUi(root);
+
+    previousControllerUiButtons = buttons;
+    scheduleControllerUiFrame();
+  }
+  window.addEventListener('gamepadconnected', () => scheduleControllerUiFrame());
+  window.addEventListener('gamepaddisconnected', () => {
+    controllerUiGamepadIndex = -1;
+    previousControllerUiButtons = [];
+    controllerUiRoot = null;
+    controllerUiDirection = '';
+    scheduleControllerUiFrame(500);
+  });
+  window.addEventListener('focus', () => scheduleControllerUiFrame());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) scheduleControllerUiFrame();
+  });
+  scheduleControllerUiFrame();
+
+  function openSettings(tabName) {
     const modal = document.getElementById('settings-modal');
     if (!modal) return;
     closeNewGame();
+    if (tabName) activateSettingsTab(tabName);
     modal.style.display = 'flex';
     modal.classList.add('is-open');
     try { syncUiKitControls(modal); } catch (e) {}
     const first = document.getElementById('settings-close');
     if (first) first.focus({ preventScroll: true });
   }
+  window.openMesoSettings = openSettings;
 
   function closeSettings() {
     const modal = document.getElementById('settings-modal');
     if (!modal) return;
+    if (controllerCaptureTarget) finishControllerCapture('Asignación cancelada.');
     modal.classList.remove('is-open');
     modal.style.display = 'none';
   }
@@ -1994,7 +2530,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           window._menuChar.title = a.title;
           window._menuChar.outfit = a.outfit;
           window._menuChar.palette = { ...a.palette };
-          window._menuChar.name = a.name;
         }
       } else if (window._menuChar && window._menuChar.preset === 'adapa') {
         // Al volver a libre no dejamos puesto el personaje del guion: se elige el
@@ -2005,7 +2540,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           window._menuChar.title = def.title;
           window._menuChar.outfit = def.outfit;
           window._menuChar.palette = { ...def.palette };
-          window._menuChar.name = def.name;
         }
       }
 
@@ -2021,7 +2555,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           note = document.createElement('div');
           note.id = 'menu-story-note';
           note.className = 'mm-story-note';
-          note.innerHTML = '<b>Adapa</b> · Cazador de Kidu-Lam' +
+          note.innerHTML = '<b>Historia</b> · Cazador de Kidu-Lam' +
             '<small>El guion fija al protagonista y la época: la aldea de Kidu-Lam quemada, el aviso del anciano Kishdu y el viaje a Nínagara. Los actos siguientes cambian de época por sí solos. Para crear tu propio gobernante, elige <b>Modo libre</b>.</small>';
           charPanel.appendChild(note);
         }
@@ -2074,7 +2608,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     }
 
     const _defaultPreset = getDefaultMenuPreset();
-    window._menuChar = { name:'', preset:_defaultPreset.id, title:_defaultPreset.title, outfit:_defaultPreset.outfit, dir:'down', palette:{ ..._defaultPreset.palette } };
+    window._menuChar = { preset:_defaultPreset.id, title:_defaultPreset.title, outfit:_defaultPreset.outfit, dir:'down', palette:{ ..._defaultPreset.palette } };
 
     function drawMenuPixels(ctx, palette, x, y, scale, opts) {
       opts = opts || {};
@@ -2137,16 +2671,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       if (!canvas) return;
       const mc = window._menuChar;
       drawMenuPortrait(canvas, { outfit: mc.outfit, dir: mc.dir, frame: Math.floor(Date.now() / 220) % 2, palette: mc.palette });
-      const nameInput = document.getElementById('menu-char-name');
-      const epoch = getMenuEpoch();
-      const presets = getMenuPresets();
-      const chosen = presets.find(p => p.id === mc.preset) || presets[0];
-      const fixedUrssName = (epoch === 'urss' && chosen) ? chosen.name : '';
-      const displayName = fixedUrssName || (nameInput && nameInput.value.trim()) || mc.name || 'Gobernante';
-      const nameEl = document.getElementById('menu-preview-name');
       const titleEl = document.getElementById('menu-preview-title');
       const outfitEl = document.getElementById('menu-preview-outfit');
-      if (nameEl) nameEl.textContent = displayName;
       if (titleEl) titleEl.textContent = mc.title;
       if (outfitEl) outfitEl.textContent = (MENU_OUTFITS[mc.outfit] && MENU_OUTFITS[mc.outfit].name) || mc.outfit;
     }
@@ -2158,18 +2684,15 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       presets.forEach(p => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.textContent = p.name;
+        btn.textContent = p.title || p.name;
         const isActive = window._menuChar.preset === p.id;
         btn.className = 'ui-chip' + (isActive ? ' is-active' : '');
         btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
         btn.addEventListener('click', () => {
-          const ni = document.getElementById('menu-char-name');
           window._menuChar.preset = p.id;
           window._menuChar.title = p.title;
           window._menuChar.outfit = p.outfit;
           window._menuChar.palette = { ...p.palette };
-          const epochNow = getMenuEpoch();
-          if (ni && (epochNow === 'urss' || !ni.value.trim())) { ni.value = p.name; window._menuChar.name = p.name; }
           if (window._syncMenuCharacterUiForEpoch) window._syncMenuCharacterUiForEpoch();
           renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); updateMenuPreview();
         });
@@ -2243,14 +2766,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       try {
         const epochNow = getMenuEpoch();
         const isUrss = epochNow === 'urss';
-        const nameWrap = document.getElementById('menu-char-name-wrap');
-        const nameInput = document.getElementById('menu-char-name');
         const intro = document.getElementById('menu-urss-intro');
         const randomBtn = document.getElementById('menu-char-random');
         const resetBtn = document.getElementById('menu-char-reset');
         const colors = document.getElementById('menu-color-rows');
         const outfits = document.getElementById('menu-char-outfits');
-        if (nameWrap) nameWrap.style.display = isUrss ? 'none' : 'block';
         if (randomBtn) randomBtn.style.display = isUrss ? 'none' : 'inline-block';
         if (resetBtn) resetBtn.style.display = isUrss ? 'none' : 'inline-block';
         if (colors) { colors.style.opacity = isUrss ? '0.45' : '1'; colors.style.pointerEvents = isUrss ? 'none' : 'auto'; }
@@ -2263,18 +2783,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           window._menuChar.title = chosen.title;
           window._menuChar.outfit = chosen.outfit;
           window._menuChar.palette = { ...chosen.palette };
-          window._menuChar.name = chosen.name;
-          if (nameInput) {
-            nameInput.value = chosen.name;
-            nameInput.readOnly = true;
-            nameInput.disabled = true;
-          }
           if (intro) {
             intro.style.display = 'block';
-            intro.textContent = `${chosen.name}, ${chosen.title}. Novozarya atraviesa un invierno severo: los suministros se congelan, las rutas colapsan y el comité local te encomienda mantener vivo el pueblo. Tu historia comienza con una orden simple: reorganizar el distrito antes de la gran tormenta.`;
+            intro.textContent = `${chosen.title}. Novozarya atraviesa un invierno severo: los suministros se congelan, las rutas colapsan y el comité local te encomienda mantener vivo el pueblo. Tu historia comienza con una orden simple: reorganizar el distrito antes de la gran tormenta.`;
           }
         } else {
-          if (nameInput) { nameInput.readOnly = false; nameInput.disabled = false; }
           if (intro) intro.style.display = 'none';
         }
         updateMenuPreview();
@@ -2289,8 +2802,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             if (saved.palette) window._menuChar.palette = { ...saved.palette };
             if (saved.preset) window._menuChar.preset = saved.preset;
             if (saved.title) window._menuChar.title = saved.title;
-            const ni = document.getElementById('menu-char-name');
-            if (ni && saved.name) ni.value = saved.name;
           }
         } catch (e) {}
         renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits();
@@ -2305,8 +2816,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             updateMenuPreview();
           });
         });
-        const ni = document.getElementById('menu-char-name');
-        if (ni) ni.addEventListener('input', () => updateMenuPreview());
         if (window._menuPreviewInterval) clearInterval(window._menuPreviewInterval);
         window._menuPreviewInterval = setInterval(() => {
           const modal = document.getElementById('menu-startup-modal');
@@ -2350,7 +2859,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     const labelAudioMaster = document.getElementById('label-audio-master');
     const labelAudioMusic = document.getElementById('label-audio-music');
     const presetSelect = document.getElementById('menu-density-preset');
-    const charNameInput = document.getElementById('menu-char-name');
     const randomCharBtn = document.getElementById('menu-char-random');
     const resetCharBtn = document.getElementById('menu-char-reset');
     const mapDesignFileInput = document.getElementById('menu-map-design-file');
@@ -2557,19 +3065,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       });
     }
 
-    try {
-      const savedMC = JSON.parse(localStorage.getItem('meso.menuChar') || 'null');
-      if (savedMC && charNameInput && savedMC.name) charNameInput.value = savedMC.name;
-      else if (charNameInput) charNameInput.value = localStorage.getItem('meso.playerName') || '';
-    } catch (e) {}
-
     if (randomCharBtn) {
       randomCharBtn.addEventListener('click', () => {
         if (!window._menuChar) return;
         const epochNow = (epochSelect && epochSelect.value) || localStorage.getItem('meso.currentEpoch') || 'mesopotamia';
-        const MNAMES = epochNow === 'urss'
-          ? ['Konstantin','Gavril','Arkady','Irina','Nadezhda','Viktor','Sergei','Natalia','Boris','Zoya']
-          : ['Iktan','Nahuel','Luma','Tariq','Aixa','Naira','Koa','Mara','Enbilulu','Kishar'];
         const MSKINS = ['#C8956C','#CFA07A','#D2A178','#B7835E'];
         const MHAIRS = ['#2C1A0A','#3D2510','#1A1208','#5A3A1A'];
         const MCLOTHS = epochNow === 'urss'
@@ -2580,7 +3079,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           : ['#DAA520','#C8A84B','#E8D5A3','#F5ECD7'];
         const MOUTFITS = ['tunic','robe','shawl','armor','worker'];
         const rnd = arr => arr[Math.floor(Math.random() * arr.length)];
-        if (charNameInput && !charNameInput.value.trim()) { charNameInput.value = rnd(MNAMES); window._menuChar.name = charNameInput.value; }
         window._menuChar.outfit = rnd(MOUTFITS);
         window._menuChar.palette = { skin: rnd(MSKINS), hair: rnd(MHAIRS), cloth: rnd(MCLOTHS), trim: rnd(MTRIMS) };
         window._menuChar.preset = 'custom';
@@ -2590,7 +3088,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
     if (resetCharBtn) {
       resetCharBtn.addEventListener('click', () => {
-        if (charNameInput) charNameInput.value = '';
         const epochNow = (epochSelect && epochSelect.value) || localStorage.getItem('meso.currentEpoch') || 'mesopotamia';
         const presets = (epochNow === 'urss')
           ? [{ id:'builder', title:'Reformista Campesino', outfit:'worker', palette:{ skin:'#D2A178', hair:'#2C1A0A', cloth:'#B94A3A', trim:'#E8D5A3' } }]
@@ -2637,16 +3134,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       // desplegable, manda el `estilo` del proyecto (ver `leerEstiloDelProyecto`).
       // Guardarlo aquí convertía el valor por defecto del menú en una «elección del
       // jugador» que pisaba el fichero para siempre.
-      const selectedEpoch = (epochSelect && epochSelect.value) ? epochSelect.value : (localStorage.getItem('meso.currentEpoch') || 'mesopotamia');
-      const name = (selectedEpoch === 'urss')
-        ? ((window._menuChar && window._menuChar.name) || ((charNameInput || {}).value || ''))
-        : ((charNameInput || {}).value || '');
-      try { if (name) localStorage.setItem('meso.playerName', name); } catch (e) {}
       // save full character data for engine to read
       try {
         const mc = window._menuChar || {};
         let menuCharData = {
-          name: name || mc.name || '',
           preset: mc.preset || 'builder',
           title: mc.title || 'Maestro de obras',
           outfit: mc.outfit || 'tunic',
@@ -2657,7 +3148,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           const sharedArt = window.MesoCharacterArt || null;
           const a = sharedArt && sharedArt.PRESET_ADAPA;
           menuCharData = {
-            name: (a && a.name) || 'Adapa',
             preset: (a && a.id) || 'adapa',
             title: (a && a.title) || 'Cazador de Kidu-Lam',
             outfit: (a && a.outfit) || 'shawl',
@@ -2706,7 +3196,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           s.style.borderRadius='6px';
           
           const label = document.createElement('div'); 
-          label.textContent = (meta && meta.player && meta.player.name) ? ('Jugador: ' + meta.player.name) : 'Partida guardada';
+          label.textContent = 'Partida guardada';
           const epoch = (meta && meta.epoch) || 'mesopotamia';
           
           // Add epoch indicator

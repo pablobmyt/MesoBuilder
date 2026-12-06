@@ -472,7 +472,7 @@ function actualizarHudDeColonia() {
 function ocultarChromeNoColonia() {
   if (!MODO_COLONIA) return;
   try {
-    ['btn-editmode', 'btn-actions-open', 'res-float'].forEach(id => {
+    ['btn-editmode', 'btn-actions-open', 'res-float', 'char-card'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
@@ -786,25 +786,37 @@ import { icono as iconoUI, ICONOS as ICONOS_UI, dibujarIcono } from './icons.js'
 
 const canvas  = document.getElementById('gameCanvas');
 const ctx     = canvas.getContext('2d');
-// Instrumentation: wrap common Canvas rendering methods to count calls
-try {
-  (function(){
-    const proto = (typeof CanvasRenderingContext2D !== 'undefined') ? CanvasRenderingContext2D.prototype : null;
-    if (proto && !proto.__meso_instrumented) {
-      const _orig_drawImage = proto.drawImage;
-      proto.drawImage = function(...args) {
-        try { window._drawImageCalls = (window._drawImageCalls || 0) + 1; } catch (e) {}
-        return _orig_drawImage.apply(this, args);
-      };
-      const _orig_fillRect = proto.fillRect;
-      proto.fillRect = function(...args) {
-        try { window._fillRectCalls = (window._fillRectCalls || 0) + 1; } catch (e) {}
-        return _orig_fillRect.apply(this, args);
-      };
-      proto.__meso_instrumented = true;
-    }
-  })();
-} catch (e) {}
+let _canvasInstrumentation = null;
+function setCanvasInstrumentation(enabled) {
+  const proto = (typeof CanvasRenderingContext2D !== 'undefined') ? CanvasRenderingContext2D.prototype : null;
+  if (!proto) return;
+  if (enabled) {
+    if (_canvasInstrumentation) return;
+    const drawImage = proto.drawImage;
+    const fillRect = proto.fillRect;
+    const wrappedDrawImage = function(...args) {
+      window._drawImageCalls = (window._drawImageCalls || 0) + 1;
+      return drawImage.apply(this, args);
+    };
+    const wrappedFillRect = function(...args) {
+      window._fillRectCalls = (window._fillRectCalls || 0) + 1;
+      return fillRect.apply(this, args);
+    };
+    proto.drawImage = wrappedDrawImage;
+    proto.fillRect = wrappedFillRect;
+    _canvasInstrumentation = { proto, drawImage, fillRect, wrappedDrawImage, wrappedFillRect };
+    return;
+  }
+  if (!_canvasInstrumentation) return;
+  const instrumentation = _canvasInstrumentation;
+  if (instrumentation.proto.drawImage === instrumentation.wrappedDrawImage) {
+    instrumentation.proto.drawImage = instrumentation.drawImage;
+  }
+  if (instrumentation.proto.fillRect === instrumentation.wrappedFillRect) {
+    instrumentation.proto.fillRect = instrumentation.fillRect;
+  }
+  _canvasInstrumentation = null;
+}
 
 // create a top-layer DOM overlay for selection marquee so it is visible above panels
 try {
@@ -1011,6 +1023,9 @@ let mapCacheIso = null;      // terrain cache for isometric view   (zoom=1 base)
 let mapCacheDirty = true;
 let _terrainOverviewCanvas = null;
 let _terrainOverviewDirty = true;
+let _terrainOverviewRevision = 0;
+let _terrainOverviewBuildToken = 0;
+let _terrainOverviewBuilding = false;
 const TERRAIN_OVERVIEW_CELL_PX = 8;
 // Banda nueva durante expansión incremental. La caché antigua se conserva
 // desplazada y sólo esta región se dibuja con el detalle real.
@@ -1022,10 +1037,15 @@ let _pendingCacheGrow = null;
 let _rebuildMapTimer = null;
 let _rebuildMapAsyncRunning = false;
 preloadWaterSheet().catch(error => console.warn('[agua] ' + error.message));
+function markTerrainOverviewDirty() {
+  _terrainOverviewDirty = true;
+  _terrainOverviewRevision++;
+}
+
 try {
   window.addEventListener('meso:water-sprite-ready', () => {
     mapCacheDirty = true;
-    _terrainOverviewDirty = true;
+    markTerrainOverviewDirty();
     rebuildMapCacheDebounced(0);
   }, { once: true });
 } catch (e) {}
@@ -1422,25 +1442,15 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
       } else {
         const kind = biome === 'concrete_road' ? 'concrete' : pathKindAt(c, r);
         const axis = bridgeAxisAt(c, r);
-        const paved = isImportantPathTerrainCell(c, r);
-        const ports = {
-          n: isPathCell(c, r - 1), e: isPathCell(c + 1, r),
-          s: isPathCell(c, r + 1), w: isPathCell(c - 1, r)
-        };
         if (axis) {
           textures.drawBridgeCell(g, px, py, tw, th, axis, seed, 'wood', texOpts);
-        } else if (paved) {
+        } else {
           textures.drawPathTile(g, px, py, tw, th, kind, seed, texOpts);
           const closed = {
-            n: !ports.n, e: !ports.e, s: !ports.s, w: !ports.w
+            n: !isPathCell(c, r - 1), e: !isPathCell(c + 1, r),
+            s: !isPathCell(c, r + 1), w: !isPathCell(c - 1, r)
           };
           textures.drawCurbs(g, px, py, tw, th, closed, kind, texOpts);
-        } else {
-          const groundBiome = pathGroundBiomeAt(c, r);
-          drawWindingPathGround(g, px, py, tw, th, groundBiome, seed, iso);
-          textures.drawWindingPathTile(g, px, py, tw, th, ports, seed, getGroundBaseColor(groundBiome), {
-            ...texOpts, skipGroundFill: true
-          });
         }
       }
     } else if (biome !== 'water') {
@@ -1468,59 +1478,119 @@ function isoTerrainCacheGeometry(cols, rows) {
   return { proj, minX, minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
 }
 
+function paintTerrainOverviewCell(g, c, r, cellPx) {
+  const biome = isWaterPaintCell(c, r)
+    ? 'water'
+    : (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
+  const ox = c * cellPx, oy = r * cellPx;
+  const seed = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663)) >>> 0;
+  const road = biome === 'road' || biome === 'concrete_road' || biome === 'canal_road';
+  g.fillStyle = getGroundBaseColor(biome);
+  g.fillRect(ox, oy, cellPx, cellPx);
+  if (road) {
+    g.fillStyle = 'rgba(255,255,255,0.13)';
+    g.fillRect(ox + 1, oy + 1, 3, 2);
+    g.fillRect(ox + 5, oy + 5, 2, 1);
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    g.fillRect(ox, oy + 4, cellPx, 1);
+    g.fillRect(ox + 4, oy, 1, cellPx);
+  } else if (biome === 'water' || biome === 'deep_water') {
+    g.fillStyle = 'rgba(190,235,255,0.28)';
+    g.fillRect(ox + (seed & 1), oy + 2, 5, 1);
+    g.fillStyle = 'rgba(20,70,120,0.20)';
+    g.fillRect(ox + ((seed >>> 3) & 2), oy + 6, 4, 1);
+  } else {
+    g.fillStyle = 'rgba(255,255,255,0.11)';
+    g.fillRect(ox + (seed & 7), oy + ((seed >>> 3) & 7), 1, 1);
+    g.fillStyle = 'rgba(60,45,20,0.10)';
+    g.fillRect(ox + ((seed >>> 5) & 7), oy + ((seed >>> 9) & 7), 2, 1);
+  }
+}
+
 function rebuildTerrainOverview() {
   try {
-    if (!_terrainOverviewCanvas) _terrainOverviewCanvas = document.createElement('canvas');
+    _terrainOverviewBuildToken++;
+    _terrainOverviewBuilding = false;
     const cellPx = TERRAIN_OVERVIEW_CELL_PX;
-    const worldW = COLS;
-    const worldH = ROWS;
-    const w = worldW * cellPx;
-    const h = worldH * cellPx;
-    if (_terrainOverviewCanvas.width !== w || _terrainOverviewCanvas.height !== h) {
-      _terrainOverviewCanvas.width = w;
-      _terrainOverviewCanvas.height = h;
+    const worldW = COLS, worldH = ROWS;
+    const w = worldW * cellPx, h = worldH * cellPx;
+    const canvas = _terrainOverviewCanvas || document.createElement('canvas');
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
     }
-    _terrainOverviewCanvas._cellPixels = cellPx;
-    const g = _terrainOverviewCanvas.getContext('2d');
+    canvas._cellPixels = cellPx;
+    const g = canvas.getContext('2d');
     g.imageSmoothingEnabled = false;
     g.clearRect(0, 0, w, h);
-    for (let cy = 0; cy < worldH; cy++) {
-      const r = cy;
-      for (let cx = 0; cx < worldW; cx++) {
-        const c = cx;
-        const biome = isWaterPaintCell(c, r)
-          ? 'water'
-          : (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
-        const ox = cx * cellPx, oy = cy * cellPx;
-        const seed = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663)) >>> 0;
-        const road = biome === 'road' || biome === 'concrete_road' || biome === 'canal_road';
-        g.fillStyle = getGroundBaseColor(biome);
-        g.fillRect(ox, oy, cellPx, cellPx);
-        if (road) {
-          g.fillStyle = 'rgba(255,255,255,0.13)';
-          g.fillRect(ox + 1, oy + 1, 3, 2);
-          g.fillRect(ox + 5, oy + 5, 2, 1);
-          g.fillStyle = 'rgba(0,0,0,0.12)';
-          g.fillRect(ox, oy + 4, cellPx, 1);
-          g.fillRect(ox + 4, oy, 1, cellPx);
-        } else if (biome === 'water' || biome === 'deep_water') {
-          g.fillStyle = 'rgba(190,235,255,0.28)';
-          g.fillRect(ox + (seed & 1), oy + 2, 5, 1);
-          g.fillStyle = 'rgba(20,70,120,0.20)';
-          g.fillRect(ox + ((seed >>> 3) & 2), oy + 6, 4, 1);
-        } else {
-          g.fillStyle = 'rgba(255,255,255,0.11)';
-          g.fillRect(ox + (seed & 7), oy + ((seed >>> 3) & 7), 1, 1);
-          g.fillStyle = 'rgba(60,45,20,0.10)';
-          g.fillRect(ox + ((seed >>> 5) & 7), oy + ((seed >>> 9) & 7), 2, 1);
-        }
-      }
+    for (let r = 0; r < worldH; r++) {
+      for (let c = 0; c < worldW; c++) paintTerrainOverviewCell(g, c, r, cellPx);
     }
+    _terrainOverviewCanvas = canvas;
     _terrainOverviewDirty = false;
     return true;
   } catch (e) {
+    console.warn('[terreno] no se pudo reconstruir el overview', e);
     return false;
   }
+}
+
+function scheduleTerrainOverviewRebuild() {
+  if (_terrainOverviewBuilding) return;
+  const cols = COLS, rows = ROWS;
+  if (cols <= 0 || rows <= 0) return;
+  const cellPx = TERRAIN_OVERVIEW_CELL_PX;
+  let canvas, g;
+  try {
+    canvas = document.createElement('canvas');
+    canvas.width = cols * cellPx;
+    canvas.height = rows * cellPx;
+    canvas._cellPixels = cellPx;
+    g = canvas.getContext('2d');
+    if (!g) throw new Error('No se pudo crear el contexto 2D');
+    g.imageSmoothingEnabled = false;
+  } catch (e) {
+    console.warn('[terreno] no se pudo iniciar el overview incremental', e);
+    return;
+  }
+  _terrainOverviewBuilding = true;
+  const token = ++_terrainOverviewBuildToken;
+  const revision = _terrainOverviewRevision;
+  const total = cols * rows;
+  let index = 0;
+
+  const buildBatch = () => {
+    if (token !== _terrainOverviewBuildToken) return;
+    if (zoom >= 0.82 || window.currentInterior) {
+      _terrainOverviewBuilding = false;
+      return;
+    }
+    if (cols !== COLS || rows !== ROWS || revision !== _terrainOverviewRevision) {
+      _terrainOverviewBuilding = false;
+      scheduleTerrainOverviewRebuild();
+      return;
+    }
+    try {
+      const start = performance.now();
+      do {
+        const c = index % cols;
+        const r = Math.floor(index / cols);
+        paintTerrainOverviewCell(g, c, r, cellPx);
+        index++;
+      } while (index < total && performance.now() - start < 2.5);
+      if (index < total) {
+        setTimeout(buildBatch, 0);
+        return;
+      }
+      _terrainOverviewCanvas = canvas;
+      _terrainOverviewDirty = false;
+      _terrainOverviewBuilding = false;
+    } catch (e) {
+      _terrainOverviewBuilding = false;
+      console.warn('[terreno] falló la construcción incremental del overview', e);
+    }
+  };
+  setTimeout(buildBatch, 0);
 }
 
 function drawTerrainOverview(targetCtx, W, H, force = false) {
@@ -1528,10 +1598,12 @@ function drawTerrainOverview(targetCtx, W, H, force = false) {
   const cellPx = TERRAIN_OVERVIEW_CELL_PX;
   const expectedW = COLS * cellPx;
   const expectedH = ROWS * cellPx;
-  if (_terrainOverviewDirty || !_terrainOverviewCanvas ||
-      _terrainOverviewCanvas.width !== expectedW ||
-      _terrainOverviewCanvas.height !== expectedH) {
-    if (!rebuildTerrainOverview()) return false;
+  const overviewMatchesWorld = !!_terrainOverviewCanvas &&
+    _terrainOverviewCanvas.width === expectedW &&
+    _terrainOverviewCanvas.height === expectedH;
+  if (_terrainOverviewDirty || !overviewMatchesWorld) {
+    scheduleTerrainOverviewRebuild();
+    if (!overviewMatchesWorld) return false;
   }
   targetCtx.save();
   targetCtx.imageSmoothingEnabled = false;
@@ -1565,7 +1637,7 @@ function drawTerrainOverview(targetCtx, W, H, force = false) {
 // rombos del isométrico se solapan con los vecinos).
 function repaintTerrainRegion(c0, r0, c1, r1) {
   try {
-    _terrainOverviewDirty = true;
+    markTerrainOverviewDirty();
     const mc0 = Math.max(0, Math.floor(c0) - 1), mc1 = Math.min(COLS - 1, Math.ceil(c1) + 1);
     const mr0 = Math.max(0, Math.floor(r0) - 1), mr1 = Math.min(ROWS - 1, Math.ceil(r1) + 1);
     if (mc1 < mc0 || mr1 < mr0) return false;
@@ -2286,7 +2358,7 @@ const GRAPHICS_CONFIG = {
 // que quedan POR DELANTE del jugador se vuelven a pintar encima para que la
 // oclusión siga funcionando (ver `_ocluirTrasSprites`).
 const PIXELADO = {
-  activo: true,
+  activo: false,
   bloque: 2,        // lado del bloque en píxeles: 2 = leve · 3-4 = marcado
   maxBloques: 1400  // tope del búfer intermedio (no gastar memoria en 4K)
 };
@@ -3131,7 +3203,7 @@ function saveAppState() {
     // Save minimal grid and biomes (sparse) to reduce size: store full arrays for simplicity
     const state = {
       panels,
-      player: { x: player.x, y: player.y, col: player.col, row: player.row, name: player.name, palette: player.palette, outfit: player.outfit, presetId: player.presetId, equipped: player.equipped || null },
+      player: { x: player.x, y: player.y, col: player.col, row: player.row, palette: player.palette, outfit: player.outfit, presetId: player.presetId, equipped: player.equipped || null },
       char: (typeof char !== 'undefined') ? char : null,
       res: (typeof res !== 'undefined') ? res : null,
       inventory: (inventory && typeof inventory === 'object') ? { ...inventory } : {},
@@ -3338,7 +3410,6 @@ function loadAppState() {
     } catch (e) { console.warn('grid restore skipped due to malformed data', e); }
     if (s.player && typeof s.player.x === 'number') {
       player.x = s.player.x; player.y = s.player.y; player.col = Math.floor(s.player.x); player.row = Math.floor(s.player.y);
-      try { if (s.player.name) player.name = s.player.name; } catch (e) {}
       try { if (s.player.palette) player.palette = s.player.palette; } catch (e) {}
       try { if (s.player.outfit) player.outfit = s.player.outfit; } catch (e) {}
       try { if (s.player.presetId) player.presetId = s.player.presetId; } catch (e) {}
@@ -3668,8 +3739,8 @@ const PALETTE_OPTIONS = {
 const player = {
   col: 14,
   row: 12,
-  name: 'Ur-Nammu',
-  title: 'Rey de Sumer',
+  name: '',
+  title: 'Colono',
   kind: 'player',
   palette: DEFAULT_PALETTE,
   outfit: 'tunic',
@@ -4714,11 +4785,15 @@ const observatory = createObservatory({
   sfx: (nombre) => { try { sfx(nombre); } catch (e) {} },
   getHora: () => dayHour,
   getEpoch: () => window._currentEpoch || 'mesopotamia',
-  // Recompensa por registrar una constelación nueva: es observación, no batalla,
-  // así que da experiencia y una línea de diario; nada de recursos materiales.
+  // La observación no entrega materiales; la experiencia sólo pertenece al modo legado.
   recompensa: (c, info) => {
-    try { gainXP(8); } catch (e) {}
-    try { addLog('Observas ' + c.mul + ' («' + c.nombre + '»): +8 experiencia (' + info.total + '/' + info.constelaciones + ').'); } catch (e) {}
+    try {
+      if (MODO_COLONIA) addLog('Observas ' + c.mul + ' («' + c.nombre + '»): ' + info.total + '/' + info.constelaciones + ' constelaciones.');
+      else {
+        gainXP(8);
+        addLog('Observas ' + c.mul + ' («' + c.nombre + '»): +8 experiencia (' + info.total + '/' + info.constelaciones + ').');
+      }
+    } catch (e) {}
   }
 });
 try { window.MESO_OBSERVATORIO = observatory; } catch (e) {}
@@ -4744,73 +4819,6 @@ function isPathCell(c, r) {
   return false;
 }
 
-function pathGroundBiomeAt(c, r) {
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
-  for (let radius = 1; radius <= 8; radius++) {
-    const counts = new Map();
-    for (const [dc, dr] of dirs) {
-      const biome = tileBiome[r + dr * radius] && tileBiome[r + dr * radius][c + dc * radius];
-      if (!biome || biome === 'road' || biome === 'concrete_road' || biome === 'canal_road' ||
-          biome === 'water' || biome === 'deep_water') continue;
-      counts.set(biome, (counts.get(biome) || 0) + 1);
-    }
-    if (counts.size) {
-      return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
-    }
-  }
-  return 'alluvial';
-}
-
-function drawWindingPathGround(target, x, y, w, h, biome, seed, iso) {
-  target.save();
-  target.beginPath();
-  if (iso) {
-    target.moveTo(x, y);
-    target.lineTo(x + w / 2, y + h / 2);
-    target.lineTo(x, y + h);
-    target.lineTo(x - w / 2, y + h / 2);
-  } else {
-    target.rect(x, y, w, h);
-  }
-  target.closePath();
-  target.clip();
-  target.fillStyle = getGroundBaseColor(biome);
-  target.fillRect(iso ? x - w : x, y, iso ? w * 2 : w, h);
-  textures.drawDetailTile(target, x, y, w, h, biome, seed, iso ? { iso: true } : {});
-  target.restore();
-}
-
-function isPlazaTerrainCell(c, r) {
-  try {
-    return (window._VILLAGES || []).some(village => {
-      const plaza = village && village.plaza;
-      return plaza
-        && c >= plaza.c && c < plaza.c + plaza.w
-        && r >= plaza.r && r < plaza.r + plaza.h;
-    });
-  } catch (e) {
-    return false;
-  }
-}
-
-const PAVED_LANDMARK_TYPES = new Set([
-  'ziggurat', 'temple', 'mesopotamian_temple', 'observatory', 'market',
-  'mesopotamian_baths', 'mesopotamian_arch', 'mesopotamian_gate_v',
-  'soviet_monument', 'party_hq', 'steel_foundry', 'checkpoint_gate'
-]);
-
-function isImportantPathTerrainCell(c, r) {
-  if (isPlazaTerrainCell(c, r)) return true;
-  for (let dr = -1; dr <= 1; dr++) {
-    for (let dc = -1; dc <= 1; dc++) {
-      const cell = grid[r + dr] && grid[r + dr][c + dc];
-      const type = typeof cell === 'string' ? cell : (cell && cell.type);
-      if (type && PAVED_LANDMARK_TYPES.has(type)) return true;
-    }
-  }
-  return false;
-}
-
 // Material del firme de una celda: hormigón en la época soviética, losa de
 // piedra caliza en Mesopotamia.
 function pathKindAt(c, r) {
@@ -4824,7 +4832,7 @@ function pathKindAt(c, r) {
   return ((window._currentEpoch || 'mesopotamia') === 'urss') ? 'concrete' : 'stone';
 }
 
-// Dibuja una celda de camino como sendero, salvo plazas y puentes.
+// Todas las celdas de camino usan pavimento; los puentes conservan sus tablones.
 function drawPathCell(c, r, x, y, w, h, opts = {}) {
   const kind = opts.kind || pathKindAt(c, r);
   const iso = !!opts.iso;
@@ -4849,28 +4857,16 @@ function drawPathCell(c, r, x, y, w, h, opts = {}) {
     s: !isPathCell(c, r + 1),
     w: !isPathCell(c - 1, r)
   };
-  if (isImportantPathTerrainCell(c, r)) {
-    if (!textures.drawPathTile(ctx, x, y, w, h, kind, variant, { iso })) {
-      ctx.fillStyle = kind === 'concrete' ? '#8B8F97' : '#C9B286';
-      if (iso) ctx.fillRect(x - w * 0.5, y, w, h * 0.5);
-      else ctx.fillRect(x, y, w, h);
-      return;
-    }
-    textures.drawCurbs(ctx, x, y, w, h, closed, kind, { iso });
-    const horiz = isPathCell(c - 1, r) && isPathCell(c + 1, r) && !isPathCell(c, r - 1) && !isPathCell(c, r + 1);
-    const vert = isPathCell(c, r - 1) && isPathCell(c, r + 1) && !isPathCell(c - 1, r) && !isPathCell(c + 1, r);
-    if (horiz || vert) textures.drawRuts(ctx, x, y, w, h, horiz ? 'h' : 'v', kind);
+  if (!textures.drawPathTile(ctx, x, y, w, h, kind, variant, { iso })) {
+    ctx.fillStyle = kind === 'concrete' ? '#8B8F97' : '#C9B286';
+    if (iso) ctx.fillRect(x - w * 0.5, y, w, h * 0.5);
+    else ctx.fillRect(x, y, w, h);
     return;
   }
-
-  const ports = {
-    n: !closed.n, e: !closed.e, s: !closed.s, w: !closed.w
-  };
-  const groundBiome = pathGroundBiomeAt(c, r);
-  drawWindingPathGround(ctx, x, y, w, h, groundBiome, variant, iso);
-  textures.drawWindingPathTile(
-    ctx, x, y, w, h, ports, variant, getGroundBaseColor(groundBiome), { iso, skipGroundFill: true }
-  );
+  textures.drawCurbs(ctx, x, y, w, h, closed, kind, { iso });
+  const horiz = isPathCell(c - 1, r) && isPathCell(c + 1, r) && !isPathCell(c, r - 1) && !isPathCell(c, r + 1);
+  const vert = isPathCell(c, r - 1) && isPathCell(c, r + 1) && !isPathCell(c - 1, r) && !isPathCell(c + 1, r);
+  if (horiz || vert) textures.drawRuts(ctx, x, y, w, h, horiz ? 'h' : 'v', kind);
 }
 
 // ¿Está libre el rectángulo donde va a ir el asentamiento?
@@ -6303,7 +6299,7 @@ function expandWorld(dir, band) {
     // Los nuevos límites se publican ANTES de generar la banda.
     COLS = newCols;
     ROWS = newRows;
-    _terrainOverviewDirty = true;
+    markTerrainOverviewDirty();
     worldShiftFog(dc, dr, oldCols, oldRows);
     worldShiftEverything(dc, dr, oldCols, oldRows);
     // Red de seguridad: si algún tipo de celda no se hubiera desplazado bien, la
@@ -7424,6 +7420,16 @@ try { debugTools.init(); } catch (e) { console.warn('debugTools init failed', e)
 
 // Input & movement state (missing globals causing runtime errors)
 let keyState = {};
+let keyboardKeyState = {};
+let gamepadKeyState = {};
+function refreshMovementKey(code) {
+  keyState[code] = !!(keyboardKeyState[code] || gamepadKeyState[code]);
+}
+function clearMovementInputState() {
+  keyState = {};
+  keyboardKeyState = {};
+  gamepadKeyState = {};
+}
 let movePath = null;   // current A* path (array of nodes) or null
 let moveTarget = null; // simple x/y target when not using path
 
@@ -7682,6 +7688,17 @@ function plantCropAt(c, r, tipo) {
   } catch (e) { return false; }
 }
 
+function mensajeParcelasMaduras(cantidad) {
+  const recurso = String(getResourceDisplay('wheat').label).toLowerCase();
+  if (cantidad === 1) return `Una parcela de ${recurso} está madura: písala para cosecharla.`;
+  return `${cantidad} parcelas de ${recurso} están maduras: pisa una para cosecharla.`;
+}
+
+function etiquetaCultivoMaduro() {
+  const recurso = getResourceDisplay('wheat').label;
+  return `${recurso} ${String(recurso).toLowerCase() === 'cebada' ? 'madura' : 'maduro'}`;
+}
+
 // Adelanta el reloj de los cultivos (se llama al cerrar el dia).
 function advanceCrops() {
   try {
@@ -7697,7 +7714,7 @@ function advanceCrops() {
     window._cropsReady = maduras;
     if (maduras > 0 && !window._cropsReadyAvisado) {
       window._cropsReadyAvisado = true;
-      notify(`${getResourceDisplay(epoch === 'urss' ? 'wheat' : 'wheat').label} maduro en ${maduras} parcela(s): písala para cosechar.`, { focus: _focoPrimerCultivoMaduro() });
+      notify(mensajeParcelasMaduras(maduras), { focus: _focoPrimerCultivoMaduro() });
     }
     if (maduras === 0) window._cropsReadyAvisado = false;
     return maduras;
@@ -7749,14 +7766,14 @@ function tickCropsRealTime(nowMs, opts = {}) {
         maduras++;
         const parts = String(key).split(',');
         const c = Number(parts[0]), r = Number(parts[1]);
-        try { spawnFloatingText(c + 0.5, r + 0.35, getResourceDisplay('wheat').label + ' maduro', { color: '#E8D98A', force: true }); } catch (e) {}
+        try { spawnFloatingText(c + 0.5, r + 0.35, etiquetaCultivoMaduro(), { color: '#E8D98A', force: true }); } catch (e) {}
       }
     });
     if (avanzadas > 0) { try { sfx('grow', { volume: 0.55 }); } catch (e) {} }
     window._cropsReady = maduras;
     if (maduras > 0 && !window._cropsReadyAvisado) {
       window._cropsReadyAvisado = true;
-      notify(`${getResourceDisplay('wheat').label} maduro en ${maduras} parcela(s): písala para cosechar.`, { focus: _focoPrimerCultivoMaduro() });
+      notify(mensajeParcelasMaduras(maduras), { focus: _focoPrimerCultivoMaduro() });
     }
     return avanzadas;
   } catch (e) { return 0; }
@@ -8945,7 +8962,7 @@ function maybeSubtleProtagonistComment(context = 'shot') {
     if (!pool || !pool.length) return;
     if (Math.random() > 0.22) return;
     const line = pool[Math.floor(Math.random() * pool.length)];
-    addLog(`Ur-Nammu: ${line}`);
+    addLog(`El colono: ${line}`);
   } catch (e) {}
 }
 
@@ -9814,6 +9831,7 @@ let _perfHudOn = (() => {
     return params.get('debug') === '1';
   } catch (e) { return false; }
 })();
+setCanvasInstrumentation(_perfHudOn);
 const _perfFrames = new Float32Array(120);
 let _perfIdx = 0, _perfFilled = 0;
 
@@ -9829,6 +9847,7 @@ function perfStats() {
 function togglePerfHud(force) {
   _perfHudOn = (force === undefined) ? !_perfHudOn : !!force;
   try { window._perfHudOn = _perfHudOn; } catch (e) {}
+  setCanvasInstrumentation(_perfHudOn);
   // El recuadro DOM de arriba a la derecha se enseña con el MISMO interruptor:
   // en una partida normal no tiene por qué haber un contador de FPS en pantalla.
   try {
@@ -15027,23 +15046,23 @@ function spawnVillageInner(baseCol, baseRow, opts) {
         elder.isStoryNPC = true;
         elder._storyLines = (epochNow === 'urss')
           ? [
-              'Adapa... menos mal que sigues en pie.',
+              'Menos mal que sigues en pie.',
               'Las bandas del norte incendiaron los almacenes anoche. Queda poco abastecimiento.',
               'Pero hay algo más urgente. Hemos interceptado avisos en radio y en los canales.',
               'En cuarenta días, una crecida romperá la red de suministro del valle.',
               'Debes viajar al norte, a Novozarya, centro del distrito.',
               'Busca a la comisaria local y entrégale este mensaje: "La crecida llega. Activen el plan."',
-              'No pierdas tiempo. El futuro de nuestra gente está en tus manos, Adapa.',
+              'No pierdas tiempo. El futuro de nuestra gente está en tus manos.',
               '[ Misión: Viaja a Novozarya y habla con la Comisaria del distrito ]'
             ]
           : [
-              'Adapa... menos mal que sigues vivo.',
+              'Menos mal que sigues vivo.',
               'Los raiders de Gutium quemaron los graneros anoche. Casi no quedan provisiones.',
               'Pero hay algo más urgente. He leído los presagios en las estrellas y en el cauce del río.',
               'En cuarenta días, el Río Ob Nord se congelará completamente. La ventisca histórica bloqueará la región, como en los relatos de los abuelos cuando el frío devoraba pueblos enteros.',
               'Debes viajar al norte, a Nínagara, la ciudad del rey Ur-Nammu.',
               'Busca a la sacerdotisa del templo. Entrégale este mensaje: "Los ríos hablan. El tiempo llega."',
-              'No pierdas tiempo. El futuro de nuestra gente está en tus manos, Adapa.',
+              'No pierdas tiempo. El futuro de nuestra gente está en tus manos.',
               '[ Misión: Viaja a Nínagara y habla con la Sacerdotisa del Templo ]'
             ];
       }
@@ -15866,7 +15885,7 @@ function generateMapInner(mapType, opts) {
     ? (((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0) || 1)
     : (window._TERRAIN_SEED | 0);
   window._TERRAIN_SEED = terrainSeed;
-  _terrainOverviewDirty = true;
+  markTerrainOverviewDirty();
   window._RIVERS = [{ base: RIVER_A_BASE }, { base: RIVER_B_BASE }];
   const terrainCfg = { seed: terrainSeed, epoch: epochForTerrain, rivers: window._RIVERS };
   const meandA = [], meandB = [];
@@ -18421,7 +18440,7 @@ function endCartWelcomeScene() {
 // valle es el Éufrates).
 function cartSceneLines() {
   const epoch = window._currentEpoch || 'mesopotamia';
-  const quien = (window.player && window.player.name) ? window.player.name : 'Adapa';
+  const quien = (window.player && window.player.name) ? window.player.name : 'El colono';
   if (epoch === 'urss') {
     return [
       'Novozarya, otoño de 1926.',
@@ -24138,8 +24157,10 @@ function applyDailyProduction() {
     // gente: crece poco a poco hacia ella y sólo mientras haya cebada. Sin
     // cebada se marcha gente del asentamiento.
     _coloniaCapacidad = dPop;
+    const excesoCapacidad = Math.max(0, res.pop - _coloniaCapacidad);
     const crecimiento = Math.max(0, Math.min(3, _coloniaCapacidad - res.pop));
     if ((res.wheat + dWheat) <= 0 && res.pop > 0) dPop = -Math.max(1, Math.round(res.pop * 0.05));
+    else if (excesoCapacidad > 0) dPop = -Math.min(3, excesoCapacidad);
     else dPop = crecimiento;
   }
 
@@ -24194,6 +24215,7 @@ function applyDailyProduction() {
 }
 
 function gainXP(amount) {
+  if (MODO_COLONIA) return;
   char.xp += amount;
   while (char.xp >= char.xpNext) {
     char.xp -= char.xpNext;
@@ -24206,7 +24228,7 @@ function gainXP(amount) {
     const k = keys[Math.floor(Math.random()*keys.length)];
     char.special[k] = Math.min(10, char.special[k]+1);
     addLog(`¡Nivel ${char.level} alcanzado! ${k} aumentó.`);
-    notify(`¡Nivel ${char.level}! Ur-Nammu crece en poder.`);
+    notify(`¡Nivel ${char.level}! Has crecido en poder.`);
     try { sfx('levelUp'); } catch (e) {}
   }
   updateCharCard();
@@ -24698,7 +24720,7 @@ function updateProduction() {
 function updateCharCard() {
   const nameEl = document.getElementById('char-name');
   const titleEl = document.getElementById('char-title');
-  if (nameEl) nameEl.textContent = player.name;
+  if (nameEl) nameEl.textContent = player.name || '';
   if (titleEl) titleEl.textContent = player.title;
   document.getElementById('char-lv').textContent = char.level;
   const hpPct = (char.hp / char.maxHp * 100).toFixed(0);
@@ -24869,7 +24891,7 @@ function performAction(actionId) {
   if (editMode) { notify('Acciones deshabilitadas en modo edición'); return; }
   const action = ACTIONS.find(a => a.id === actionId);
   if (!action) return;
-  if (!spendAp(action.cost)) return;
+  if (!(MODO_COLONIA && actionId === 'attack') && !spendAp(action.cost)) return;
 
   if (actionId === 'explore') {
     const roll = Math.random();
@@ -25432,7 +25454,6 @@ try { window.drawObjectiveArrow = drawObjectiveArrow; } catch (e) {}
 let selectedPresetId = null;
 let selectedMode = 'preset';
 const customState = {
-  name: '',
   classId: 'builder',
   outfit: 'tunic',
   palette: { ...DEFAULT_PALETTE }
@@ -25449,17 +25470,15 @@ function refreshPlayerPortrait() {
 function syncCustomPreviewMeta() {
   const cls = CHARACTER_CLASSES.find(c => c.id === customState.classId) || CHARACTER_CLASSES[0];
   const outfit = CHARACTER_OUTFITS[customState.outfit] || CHARACTER_OUTFITS.tunic;
-  const nameEl = document.getElementById('char-custom-preview-name');
   const titleEl = document.getElementById('char-custom-preview-title');
   const outfitEl = document.getElementById('char-custom-preview-outfit');
-  if (nameEl) nameEl.textContent = customState.name || 'Habitante';
   if (titleEl) titleEl.textContent = cls.title;
   if (outfitEl) outfitEl.textContent = outfit.name;
 }
 
 function applyCustomPreviewToPlayer() {
   const cls = CHARACTER_CLASSES.find(c => c.id === customState.classId) || CHARACTER_CLASSES[0];
-  player.name = customState.name || 'Habitante';
+  player.name = '';
   player.title = cls.title;
   player.palette = { ...customState.palette };
   player.outfit = customState.outfit || 'tunic';
@@ -25479,7 +25498,7 @@ function applyClassBonus(classId) {
 
 function applyCharacterPreset(preset) {
   if (!preset) return;
-  player.name = preset.name;
+  player.name = '';
   player.title = preset.title;
   player.palette = { ...preset.palette };
   player.outfit = preset.outfit || 'tunic';
@@ -25490,7 +25509,7 @@ function applyCharacterPreset(preset) {
 }
 
 function applyCustomCharacter(state) {
-  player.name = state.name || 'Habitante';
+  player.name = '';
   player.palette = { ...state.palette };
   player.outfit = state.outfit || 'tunic';
   player.presetId = 'custom';
@@ -25513,13 +25532,9 @@ function renderCharacterOptions() {
     canvas.width = 28;
     canvas.height = 28;
     const info = document.createElement('div');
-    const name = document.createElement('div');
     const title = document.createElement('div');
-    name.className = 'char-info-name';
     title.className = 'char-info-title';
-    name.textContent = preset.name;
     title.textContent = preset.title;
-    info.appendChild(name);
     info.appendChild(title);
     btn.appendChild(canvas);
     btn.appendChild(info);
@@ -25599,15 +25614,7 @@ function updateCustomPreview() {
 }
 
 function renderCustomOptions() {
-  const nameInput = document.getElementById('char-name-input');
   const classSelect = document.getElementById('char-class');
-  if (nameInput) {
-    nameInput.value = customState.name;
-    nameInput.addEventListener('input', e => {
-      customState.name = e.target.value;
-      updateCustomPreview();
-    });
-  }
   if (classSelect) {
     classSelect.innerHTML = '';
     CHARACTER_CLASSES.forEach(cls => {
@@ -25687,7 +25694,7 @@ function setupCharacterSelection() {
   const hasSavedPos = !!localStorage.getItem('meso.playerPos');
   const hasAppState = !!localStorage.getItem(APP_STATE_KEY);
   // If a full app state exists, it likely already restored player info via loadAppState(),
-  // so avoid overwriting the restored `player.name` here. Only auto-apply default preset
+  // so avoid overwriting the restored player appearance here. Only auto-apply default preset
   // when there's a legacy saved position but no full app state and no saved selection.
   if (hasSavedPos && !savedPreset && !savedCustom && !savedMode) {
     if (hasAppState) {
@@ -25706,7 +25713,6 @@ function setupCharacterSelection() {
   if (savedMode === 'custom' && savedCustom) {
     try {
       const data = JSON.parse(savedCustom);
-      customState.name = data.name || customState.name;
       customState.classId = data.classId || customState.classId;
       customState.outfit = data.outfit || customState.outfit;
       customState.palette = { ...customState.palette, ...data.palette };
@@ -26051,7 +26057,7 @@ function ensureBottomHudDock() {
     dock.style.zIndex = '3900';
     dock.style.pointerEvents = 'none';
     dock.classList.add('bottom-hud-dock');
-    dock.innerHTML = '<button id="bottom-hud-reveal" class="bottom-hud-reveal" aria-label="Mostrar habilidades" title="Habilidades">⌃</button>';
+    dock.innerHTML = '<button id="bottom-hud-reveal" class="bottom-hud-reveal" aria-label="Mostrar acciones" title="Acciones">⌃</button>';
     const show = () => dock.classList.add('dock-open');
     dock.addEventListener('mouseenter', show);
     dock.addEventListener('focusin', show);
@@ -26115,10 +26121,10 @@ function createAbilityBarAndMissions() {
   const abilities = [
     { id: 'attack', label: 'Golpear', key: '1', cooldown: 800, last: 0, desc: 'Atacar con arma o puño' },
     { id: 'dash', label: 'Dash', key: '2', cooldown: 5000, last: 0, desc: 'Avanza rápidamente' },
-    { id: 'heal', label: 'Heal', key: '3', cooldown: 12000, last: 0, desc: 'Cura HP' },
-    { id: 'beacon', label: 'Beacon', key: '4', cooldown: 15000, last: 0, desc: 'Coloca señal' },
+    { id: 'heal', label: 'Curar', key: '3', cooldown: 12000, last: 0, desc: 'Cura HP' },
+    { id: 'beacon', label: 'Señal', key: '4', cooldown: 15000, last: 0, desc: 'Coloca señal' },
     { id: 'call-dog', label: 'Perro', key: '5', cooldown: 3500, last: 0, desc: 'Llama a tu perro' }
-  ];
+  ].filter(ab => !MODO_COLONIA || !['dash', 'heal', 'beacon'].includes(ab.id));
   const ABILITY_ICONS = {
     attack: 'golpear',
     dash: 'dash',
@@ -26126,6 +26132,20 @@ function createAbilityBarAndMissions() {
     beacon: 'beacon',
     'call-dog': 'perro'
   };
+  function controllerPrompt(actionId) {
+    const settings = window.MESO_CONTROLLER_SETTINGS;
+    const labels = window.MESO_CONTROLLER_BUTTON_LABELS;
+    const index = settings && settings.bindings && settings.bindings[actionId];
+    const platform = settings && settings.platform === 'playstation' ? 'playstation' : 'xbox';
+    const label = Number.isInteger(index) && labels && labels[platform] ? (labels[platform][index] || `BTN ${index + 1}`) : '';
+    if (!label) return { html: '', description: '' };
+    const platformName = platform === 'playstation' ? 'PS5' : 'Xbox';
+    const platformClass = platform === 'playstation' ? 'controller-key--ps' : 'controller-key--xbox';
+    return {
+      html: `<span class="gamepad-prompt" aria-label="${platformName} ${label}"><span class="controller-key ${platformClass}">${label}</span></span>`,
+      description: `${platformName} ${label}`
+    };
+  }
   function startCircularCooldown(button, duration) {
     if (!button || !duration) return;
     const overlay = button.querySelector('.cd');
@@ -26168,9 +26188,12 @@ function createAbilityBarAndMissions() {
     const slot = document.createElement('button');
     slot.type = 'button';
     slot.className = 'ability-slot'; slot.dataset.idx = idx;
-    slot.setAttribute('aria-label', `${ab.label} (${ab.key})`);
-    slot.title = `${ab.label} · ${ab.cooldown / 1000}s`;
-    slot.innerHTML = `<span class="ability-slot__icon">${iconoUI(ABILITY_ICONS[ab.id] || 'golpear', { size: 19 })}</span><span class="ability-slot__name">${ab.label}</span><kbd>${ab.key}</kbd><span class="cd" aria-hidden="true" hidden></span>`;
+    const controllerAction = ab.id === 'call-dog' ? 'dog' : ab.id;
+    const controllerHint = controllerPrompt(controllerAction);
+    const controllerDescription = controllerHint.description;
+    slot.setAttribute('aria-label', `${ab.label} (${ab.key})${controllerDescription ? ' · ' + controllerDescription : ''}`);
+    slot.title = `${ab.label} · teclado ${ab.key}${controllerDescription ? ' · ' + controllerDescription : ''} · ${ab.cooldown / 1000}s`;
+    slot.innerHTML = `<span class="ability-slot__icon">${iconoUI(ABILITY_ICONS[ab.id] || 'golpear', { size: 19 })}</span><span class="ability-slot__name">${ab.label}</span><span class="ability-input-hints"><kbd>${ab.key}</kbd>${controllerHint.html}</span><span class="cd" aria-hidden="true" hidden></span>`;
     slot.addEventListener('click', () => useAbility(idx));
     bar.appendChild(slot);
   });
@@ -26181,7 +26204,7 @@ function createAbilityBarAndMissions() {
   treeChopButton.setAttribute('aria-label', 'Talar árbol (E)');
   treeChopButton.title = 'Talar árbol · E';
   treeChopButton.hidden = true;
-  treeChopButton.innerHTML = `<span class="ability-slot__icon">${iconoUI('hacha', { size: 19 })}</span><span class="ability-slot__name">Talar</span><kbd>E</kbd><span class="cd" aria-hidden="true" hidden></span>`;
+  treeChopButton.innerHTML = `<span class="ability-slot__icon">${iconoUI('hacha', { size: 19 })}</span><span class="ability-slot__name">Talar</span><span class="ability-input-hints"><kbd>E</kbd>${controllerPrompt('interact').html}</span><span class="cd" aria-hidden="true" hidden></span>`;
   treeChopButton.addEventListener('click', () => {
     const target = window._interactionTarget;
     if (!target || target.kind !== 'tree' || !target.ref || !beginTreeChop(target.ref)) return;
@@ -26189,6 +26212,29 @@ function createAbilityBarAndMissions() {
   });
   window.startTreeChopCooldown = () => startCircularCooldown(treeChopButton, 2000);
   bar.appendChild(treeChopButton);
+
+  function refreshControllerPrompts() {
+    const updatePrompt = (slot, actionId, key) => {
+      if (!slot) return;
+      const hints = slot.querySelector('.ability-input-hints');
+      if (!hints) return;
+      const existing = hints.querySelector('.gamepad-prompt');
+      if (existing) existing.remove();
+      const prompt = controllerPrompt(actionId);
+      if (prompt.html) hints.insertAdjacentHTML('beforeend', prompt.html);
+      const description = prompt.description;
+      slot.setAttribute('aria-label', `${slot.querySelector('.ability-slot__name').textContent} (${key})${description ? ' · ' + description : ''}`);
+      if (slot !== treeChopButton) {
+        const ability = abilities[Number(slot.dataset.idx)];
+        if (ability) slot.title = `${ability.label} · teclado ${key}${description ? ' · ' + description : ''} · ${ability.cooldown / 1000}s`;
+      }
+    };
+    abilities.forEach((ability, index) => {
+      updatePrompt(bar.querySelector(`.ability-slot[data-idx="${index}"]`), ability.id === 'call-dog' ? 'dog' : ability.id, ability.key);
+    });
+    updatePrompt(treeChopButton, 'interact', 'E');
+  }
+  window.addEventListener('meso:controller-settings-change', refreshControllerPrompts);
 
   // update equipped UI helper
   function updateEquippedUI() {
@@ -26516,6 +26562,21 @@ function createMenuBar() {
   // Settings menu
   const setBtn = document.createElement('button'); setBtn.textContent = 'Ajustes'; setBtn.style.cssText = MENU_BTN_CSS; setBtn.className = 'meso-menu-btn';
   setMenu = document.createElement('div'); setMenu.style.position='absolute'; setMenu.style.top='34px'; setMenu.style.left='170px'; setMenu.style.background='rgba(18,18,18,0.98)'; setMenu.style.border='1px solid #333'; setMenu.style.display='none'; setMenu.style.padding='8px'; setMenu.className = 'meso-menu';
+  const controllerSettingsButton = document.createElement('button');
+  controllerSettingsButton.type = 'button';
+  controllerSettingsButton.textContent = 'Configurar mando (Xbox / PS5)';
+  controllerSettingsButton.title = 'Asignar los botones del mando y elegir sus iconos';
+  controllerSettingsButton.style.cssText = 'display:block;width:100%;margin-bottom:10px;padding:7px 10px;background:#20251f;color:#f4ead5;border:1px solid #6f765c;border-radius:4px;text-align:left;cursor:pointer;font:inherit;';
+  controllerSettingsButton.addEventListener('click', event => {
+    event.stopPropagation();
+    setMenu.style.display = 'none';
+    if (typeof window.openMesoSettings !== 'function') {
+      console.error('[mando] No está disponible el panel de configuración.');
+      return;
+    }
+    window.openMesoSettings('controller');
+  });
+  setMenu.appendChild(controllerSettingsButton);
   // Graphics options
   const gfxHdr = document.createElement('div'); gfxHdr.style.marginTop = '8px'; gfxHdr.style.fontWeight = '700'; gfxHdr.style.marginBottom = '6px'; gfxHdr.textContent = 'Gráficos'; setMenu.appendChild(gfxHdr);
 
@@ -28571,7 +28632,7 @@ function drawTreeTemplateSway(tpl, scale, cx, cy, bendPx) {
       // Sequía: el mismo lienzo pre-renderizado, teñido de amarillo (cacheado).
       const lienzo = _tinteSequiaPaso > 0 ? _lienzoConTinteSequia(sway.canvas) : sway.canvas;
       ctx.drawImage(lienzo, dx, sy, dw, dh);
-      window._drawImageCalls = (window._drawImageCalls || 0) + 1;
+      if (_perfHudOn) window._drawImageCalls = (window._drawImageCalls || 0) + 1;
       return { x: sx, y: sy, w: spriteW, h: spriteH, cx: sx + spriteW / 2 };
     }
     drawTreePixels(ctx, { pixels: tpl, h: maxY + 1 }, sx, sy, s, {
@@ -30442,7 +30503,7 @@ function syncCinematicUiVisibility() {
       // Only wipe keyState during real dialogue cinematics, NOT during intro sequence
       // (during intro the player should still be able to press WASD)
       if (!window._introSeq || window._introSeq.done) {
-        try { keyState = {}; } catch (e) {}
+        try { clearMovementInputState(); } catch (e) {}
       }
     }
     if (!!window._cinematicUiHidden === hideUi) return;
@@ -30704,12 +30765,13 @@ function ensurePauseMenu() {
     m.innerHTML = `
       <div class="pm-box">
         <h2>Pausa</h2>
-        <div class="pm-sub">Escape para seguir jugando</div>
+        <div class="pm-sub">Esc o <span class="controller-key controller-key--xbox">B</span> / <span class="controller-key controller-key--ps">○</span> volver · Cruceta/stick navegar · <span class="controller-key controller-key--xbox">A</span> / <span class="controller-key controller-key--ps">×</span> seleccionar</div>
         <div class="pm-list" id="pm-info"></div>
         <button id="pm-continuar">${ic('jugar')} Continuar</button>
         <button id="pm-guardar">${ic('disco')} Guardar ahora</button>
         <button id="pm-siguiente">${ic('diana')} Siguiente objetivo (O)</button>
         <button id="pm-guia">${ic('libro')} Cómo jugar</button>
+        <button id="pm-controles">Configurar mando (Xbox / PS5)</button>
         <div class="pm-row">
           <button id="pm-vol-menos">${ic('altavozBajo')} Volumen −</button>
           <button id="pm-vol-mas">${ic('altavoz')} Volumen +</button>
@@ -30737,6 +30799,10 @@ function ensurePauseMenu() {
         if (g) { g.style.display = 'block'; g.classList.remove('hidden'); }
         else if (window.showInstruction) showInstruction('Cómo jugar', 'Flechas/WASD para moverte · E para interactuar · I inventario · C crafteo · M mapa · O cambiar de objetivo · Espacio pausa · Escape este menú.', 12000);
       } catch (e) {}
+    });
+    on('pm-controles', () => {
+      if (typeof window.openMesoSettings === 'function') window.openMesoSettings('controller');
+      else console.error('[mando] No está disponible el panel de configuración.');
     });
     const vol = (d) => {
       try {
@@ -30969,7 +31035,7 @@ function drawIntroSequence(ctx, W, H) {
   const cx = W / 2, cy = H / 2;
   const epochNow = window._currentEpoch || 'mesopotamia';
   const homePrologueMode = !!window._homePrologueIntro;
-  const protagonistName = (window.player && window.player.name) ? window.player.name : (epochNow === 'urss' ? 'el camarada' : 'Adapa');
+  const protagonistName = (window.player && window.player.name) ? window.player.name : 'el colono';
   const protagonistTitle = (window.player && window.player.title) ? window.player.title : (epochNow === 'urss' ? 'responsable del distrito' : '');
   // Última fase: en la URSS se iza la bandera; en las demás épocas, la tarjeta de
   // salida. Antes la bandera soviética se dibujaba también al empezar en
@@ -31768,10 +31834,6 @@ function opcionDialogoEn(px, py) {
 }
 
 function nombreDelJugador() {
-  try {
-    if (window.player && window.player.name) return window.player.name;
-    if (window.char && window.char.name) return window.char.name;
-  } catch (e) {}
   return 'Tú';
 }
 
@@ -32200,21 +32262,21 @@ function openNpcDialogue(npc) {
         lines = npc._storyLines;
       } else if (ch === 1) {
         if ((window._currentEpoch || 'mesopotamia') === 'urss') {
-          lines = ['Mantente firme, camarada Adapa. Tu camino sigue al norte.',
+          lines = ['Mantente firme, camarada. Tu camino sigue al norte.',
                    'Busca a la comisaria Irina Markova en la Casa del Soviet de Novozarya.',
                    'No te retrases. El informe de crecida es real.'];
         } else {
-          lines = ['¡Que los dioses te guíen, Adapa! Tu camino te lleva al norte.',
+          lines = ['¡Que los dioses te guíen! Tu camino te lleva al norte.',
                    'Busca a la Sacerdotisa Enlil-Ama en el templo de Nínagara.',
                    'No te demores. Los presagios no mienten.'];
         }
       } else if (ch >= 2) {
         if ((window._currentEpoch || 'mesopotamia') === 'urss') {
           lines = ['El viento trae olor a combustible y barro... algo cambió en el norte.',
-                   'Confío en ti, Adapa. Mantén la ruta.'];
+                   'Confío en ti. Mantén la ruta.'];
         } else {
           lines = ['Siento el cambio en el viento... algo ha cambiado en el norte.',
-                   'Confío en ti, Adapa. Sigue adelante.'];
+                   'Confío en ti. Sigue adelante.'];
         }
       }
     } else if (npc.npcType === 'priestess' || npc.npcType === 'commissar') {
@@ -32226,7 +32288,7 @@ function openNpcDialogue(npc) {
         const stone = inventory['stone'] || 0;
         if (food >= 5 && stone >= 3) {
           if ((window._currentEpoch || 'mesopotamia') === 'urss') {
-            lines = ['Adapa, buen trabajo. Traes los recursos solicitados.',
+            lines = ['Buen trabajo. Traes los recursos solicitados.',
                      'Cinco lotes de comida y tres cargas de piedra... suficiente.',
                      'Activaremos el plan de contingencia del distrito. Mantén silencio.',
                      '...', '...las brigadas ya están en marcha.',
@@ -32236,7 +32298,7 @@ function openNpcDialogue(npc) {
                      'Tu asentamiento, Kidu-Lam, también recibirá convoyes de apoyo.',
                      '[ Recursos entregados. Historia completada. ]'];
           } else {
-            lines = ['¡Adapa! Veo que traes las ofrendas.',
+            lines = ['Veo que traes las ofrendas.',
                      'Cinco haces de cebada y tres piedras del río... es suficiente.',
                      'El ritual de Enlil comenzará ahora. Silencio y reverencia.',
                      '...', '...los dioses escuchan.',
@@ -32247,11 +32309,11 @@ function openNpcDialogue(npc) {
           }
         } else {
           if ((window._currentEpoch || 'mesopotamia') === 'urss') {
-            lines = [`Aún faltan suministros, ${(window.char && window.char.name) || 'Adapa'}.`,
+            lines = ['Aún faltan suministros.',
                      `Se requieren 5 comida y 3 piedra. Llevas: ${food}/5 comida, ${stone}/3 piedra.`,
                      'Vuelve cuando completes el cargamento.'];
           } else {
-            lines = [`Aún no tienes todo lo necesario, ${(window.char && window.char.name) || 'Adapa'}.`,
+            lines = ['Aún no tienes todo lo necesario.',
                      `Necesito 5 comida y 3 piedra. Llevas: ${food}/5 comida, ${stone}/3 piedra.`,
                      'Regresa cuando tengas las ofrendas completas.'];
           }
@@ -35333,7 +35395,8 @@ document.addEventListener('keydown', e => {
 const _MOVE_CODES = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space','ControlLeft','ControlRight']);
 document.addEventListener('keydown', e => {
   if (_MOVE_CODES.has(e.code)) {
-    keyState[e.code] = true;
+    keyboardKeyState[e.code] = true;
+    refreshMovementKey(e.code);
     // Jump: Space pressed while player is on ground, not downed, not in extended water
     if (e.code === 'Space' && !editMode && !worldMapOverlayVisible) {
       try {
@@ -35372,11 +35435,12 @@ document.addEventListener('keyup', e => {
     return;
   }
   if (_MOVE_CODES.has(e.code)) {
-    keyState[e.code] = false;
+    keyboardKeyState[e.code] = false;
+    refreshMovementKey(e.code);
   }
 });
 window.addEventListener('blur', () => {
-  try { keyState = {}; } catch (e) {}
+  try { clearMovementInputState(); } catch (e) {}
   _lasso.aiming = false;
   closePetRadialMenu();
   closePlayerRadialMenu();
@@ -35384,7 +35448,7 @@ window.addEventListener('blur', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     try {
-      keyState = {};
+      clearMovementInputState();
       moveTarget = null;
       movePath = null;
     } catch (e) {}
@@ -35393,6 +35457,194 @@ document.addEventListener('visibilitychange', () => {
     closePlayerRadialMenu();
   }
 });
+
+const GAMEPAD_MOVEMENT_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft'];
+const GAMEPAD_KEY_ACTIONS = {
+  interact: { key: 'e', code: 'KeyE' },
+  attack: { key: '1', code: 'Digit1' },
+  dog: { key: '5', code: 'Digit5' },
+  actions: { key: 'v', code: 'KeyV' },
+  pause: { key: 'Escape', code: 'Escape' }
+};
+let activeGamepadIndex = -1;
+let previousGamepadButtons = [];
+const activeGamepadActions = {};
+let gamepadReadWarningShown = false;
+let _controllerRafId = 0;
+let _controllerPollTimer = 0;
+
+function scheduleControllerFrame(delay = 0) {
+  if (delay > 0) {
+    if (_controllerRafId || _controllerPollTimer) return;
+    _controllerPollTimer = setTimeout(() => {
+      _controllerPollTimer = 0;
+      _controllerRafId = requestAnimationFrame(controllerFrame);
+    }, delay);
+    return;
+  }
+  if (_controllerPollTimer) {
+    clearTimeout(_controllerPollTimer);
+    _controllerPollTimer = 0;
+  }
+  if (!_controllerRafId) _controllerRafId = requestAnimationFrame(controllerFrame);
+}
+
+function dispatchGamepadKey(action, type) {
+  document.dispatchEvent(new KeyboardEvent(type, {
+    key: action.key,
+    code: action.code,
+    bubbles: true,
+    cancelable: true
+  }));
+}
+
+function updateGamepadMovement(code, pressed) {
+  gamepadKeyState[code] = !!pressed;
+  refreshMovementKey(code);
+}
+
+function clearGamepadMovement() {
+  GAMEPAD_MOVEMENT_CODES.forEach(code => updateGamepadMovement(code, false));
+}
+
+function releaseGamepadActions() {
+  Object.keys(activeGamepadActions).forEach(id => {
+    if (!activeGamepadActions[id]) return;
+    const action = GAMEPAD_KEY_ACTIONS[id];
+    if (action) dispatchGamepadKey(action, 'keyup');
+    activeGamepadActions[id] = false;
+  });
+  clearGamepadMovement();
+}
+
+function readActiveGamepad() {
+  if (!navigator.getGamepads) return null;
+  const pads = navigator.getGamepads();
+  for (let i = 0; pads && i < pads.length; i++) if (pads[i]) return pads[i];
+  return null;
+}
+
+function controllerFrame() {
+  _controllerRafId = 0;
+  let gamepad = null;
+  try {
+    gamepad = readActiveGamepad();
+  } catch (error) {
+    if (!gamepadReadWarningShown) {
+      console.warn('[mando] No se pudo leer el mando:', error);
+      gamepadReadWarningShown = true;
+    }
+  }
+  if (!gamepad) {
+    releaseGamepadActions();
+    activeGamepadIndex = -1;
+    previousGamepadButtons = [];
+    scheduleControllerFrame(500);
+    return;
+  }
+
+  const currentButtons = Array.from(gamepad.buttons, button => !!(button && (button.pressed || button.value > 0.5)));
+  if (gamepad.index !== activeGamepadIndex) {
+    releaseGamepadActions();
+    activeGamepadIndex = gamepad.index;
+    previousGamepadButtons = currentButtons;
+    scheduleControllerFrame();
+    return;
+  }
+
+  const settings = window.MESO_CONTROLLER_SETTINGS;
+  const settingsModal = document.getElementById('settings-modal');
+  const settingsOpen = !!(settingsModal && settingsModal.classList.contains('is-open'));
+  const capturing = !!window._mesoControllerCapturing;
+  const pageFocused = typeof document.hasFocus !== 'function' || document.hasFocus();
+  if (document.hidden || !pageFocused || !window._gameStarted || capturing || window._mesoControllerUiActive) {
+    releaseGamepadActions();
+    previousGamepadButtons = currentButtons;
+    scheduleControllerFrame();
+    return;
+  }
+
+  const bindings = settings && settings.bindings;
+  if (!bindings) {
+    releaseGamepadActions();
+    previousGamepadButtons = currentButtons;
+    scheduleControllerFrame();
+    return;
+  }
+
+  if (settingsOpen) {
+    const pauseIndex = bindings.pause;
+    const pauseDown = Number.isInteger(pauseIndex) && !!currentButtons[pauseIndex];
+    const pauseWasDown = Number.isInteger(pauseIndex) && !!previousGamepadButtons[pauseIndex];
+    if (pauseDown && !pauseWasDown) {
+      dispatchGamepadKey(GAMEPAD_KEY_ACTIONS.pause, 'keydown');
+      dispatchGamepadKey(GAMEPAD_KEY_ACTIONS.pause, 'keyup');
+    }
+    releaseGamepadActions();
+    previousGamepadButtons = currentButtons;
+    scheduleControllerFrame();
+    return;
+  }
+
+  if (startLocked) {
+    const interactIndex = bindings.interact;
+    const interactDown = Number.isInteger(interactIndex) && !!currentButtons[interactIndex];
+    const interactWasDown = Number.isInteger(interactIndex) && !!previousGamepadButtons[interactIndex];
+    if (interactDown !== interactWasDown) {
+      dispatchGamepadKey(GAMEPAD_KEY_ACTIONS.interact, interactDown ? 'keydown' : 'keyup');
+      activeGamepadActions.interact = interactDown;
+    }
+    previousGamepadButtons = currentButtons;
+    scheduleControllerFrame();
+    return;
+  }
+
+  const axes = gamepad.axes || [];
+  const x = Number(axes[0]) || 0;
+  const y = Number(axes[1]) || 0;
+  const deadzone = 0.28;
+  const down = index => !!currentButtons[index];
+  updateGamepadMovement('KeyW', y < -deadzone || down(12));
+  updateGamepadMovement('KeyS', y > deadzone || down(13));
+  updateGamepadMovement('KeyA', x < -deadzone || down(14));
+  updateGamepadMovement('KeyD', x > deadzone || down(15));
+
+  Object.keys(bindings).forEach(id => {
+    const buttonIndex = bindings[id];
+    if (!Number.isInteger(buttonIndex)) return;
+    const isDown = !!currentButtons[buttonIndex];
+    const wasDown = !!previousGamepadButtons[buttonIndex];
+    if (id === 'sprint') {
+      updateGamepadMovement('ShiftLeft', isDown);
+      return;
+    }
+    if (id === 'jump') {
+      if (isDown && !wasDown && !editMode && !worldMapOverlayVisible && !isPlayerDowned()) {
+        const col = Math.floor(player.x), row = Math.floor(player.y);
+        if (!isWaterCell(col, row) && !(player._jumpUntil && player._jumpUntil > Date.now())) {
+          player._jumpUntil = Date.now() + 380;
+        }
+      }
+      return;
+    }
+    const action = GAMEPAD_KEY_ACTIONS[id];
+    if (!action || isDown === wasDown) return;
+    dispatchGamepadKey(action, isDown ? 'keydown' : 'keyup');
+    activeGamepadActions[id] = isDown;
+  });
+
+  previousGamepadButtons = currentButtons;
+  scheduleControllerFrame();
+}
+
+window.addEventListener('gamepadconnected', () => scheduleControllerFrame());
+window.addEventListener('gamepaddisconnected', () => {
+  releaseGamepadActions();
+  activeGamepadIndex = -1;
+  previousGamepadButtons = [];
+  scheduleControllerFrame(500);
+});
+scheduleControllerFrame(500);
 
 // Toggle inventory with 'I'
 document.addEventListener('keydown', e => {
@@ -35951,7 +36203,6 @@ function init() {
           try {
             const _mc = JSON.parse(localStorage.getItem('meso.menuChar') || 'null');
             if (_mc) {
-              if (_mc.name) player.name = _mc.name;
               if (_mc.title) player.title = _mc.title;
               if (_mc.outfit) player.outfit = _mc.outfit;
               if (_mc.palette && typeof _mc.palette === 'object') player.palette = Object.assign({}, player.palette, _mc.palette);
@@ -36174,7 +36425,21 @@ function postMapInit() {
   try { ensurePlayerActionsButton(); } catch (e) {}
   // MODO COLONIA: HUD propio, hitos aplicados a la paleta y fuera el cromo del
   // otro juego (botón de autor, lista de gestos, panel de objetivo vacío).
-  try { if (MODO_COLONIA) { crearHudDeColonia(); actualizarHitoDeColonia(); aplicarHitosAlMenuConstruccion(); ocultarChromeNoColonia(); limpiarCrecidaDeSesionAnterior(); evaluarObjetivosDeColonia(false); actualizarHudDeColonia(); mostrarBriefingDeColonia(); } } catch (e) {}
+  try {
+    if (MODO_COLONIA) {
+      crearHudDeColonia();
+      actualizarHitoDeColonia();
+      aplicarHitosAlMenuConstruccion();
+      ocultarChromeNoColonia();
+      limpiarCrecidaDeSesionAnterior();
+      evaluarObjetivosDeColonia(false);
+      if (res.pop > _coloniaCapacidad) {
+        notify('Hay más habitantes que viviendas. Construye casas; la población sin alojamiento se marchará con el tiempo.');
+      }
+      actualizarHudDeColonia();
+      mostrarBriefingDeColonia();
+    }
+  } catch (e) {}
   // Caballos y postes de amarre (junto a algunas casas).
   try { ensureHorsesAndPosts(); } catch (e) {}
   try { relocateSheepfoldsOutsideWalls(); } catch (e) {}

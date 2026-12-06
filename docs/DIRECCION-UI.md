@@ -329,6 +329,8 @@ Crear componentes para:
 - Control bloqueado.
 - Control deshabilitado.
 
+En Ajustes, la pestaña Mando debe permitir reasignar acciones y detectar automáticamente si el mando conectado es PlayStation o Xbox, mostrando únicamente sus glifos. Si el navegador no identifica el modelo, se conservan los últimos iconos detectados. Durante la partida, el menú superior Ajustes debe dar acceso a esa pestaña. Los avisos de acción en el juego deben usar el sistema detectado, sin ocultar los atajos de teclado.
+
 ## 6.3 Componentes de HUD
 
 Crear componentes para:

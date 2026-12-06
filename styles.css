@@ -2906,6 +2906,25 @@ body.theme-urw #notif {
   text-align: center;
   color: rgba(255, 255, 255, 0.58);
 }
+.ability-input-hints {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ability-input-hints kbd {
+  position: static;
+  min-width: 13px;
+}
+.ability-input-hints .gamepad-prompt { margin: 0; }
+.ability-input-hints .controller-key {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 2px;
+  font-size: 8px;
+}
 .ability-slot .cd {
   position: absolute;
   inset: 0;

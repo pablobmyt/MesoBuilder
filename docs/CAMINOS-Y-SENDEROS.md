@@ -1,8 +1,7 @@
 # Caminos y senderos
 
 Guía para mantener y ampliar la generación y el renderizado de caminos sin
-confundir los senderos normales con las plazas, los puentes o los corredores
-logísticos.
+confundir el pavimento con los puentes o los corredores logísticos.
 
 ## Modelo y generación
 
@@ -23,19 +22,17 @@ logísticos.
 
 ## Reglas visuales
 
-- Los caminos corrientes son senderos anchos, curvos y con textura, integrados
-  en el bioma local; no son una línea recta ni una calzada de losas.
-- `drawWindingPathTile` en `engine/game-engine-textures.js` dibuja el firme y
-  sus curvas en función de las conexiones cardinales. Su ancho actual es
-  aproximadamente el 52–58 % del tile.
-- Las plazas y las celdas junto a hitos importantes conservan el pavimento
-  anterior. `isImportantPathTerrainCell` decide esa excepción; los puentes
-  siguen su renderer propio. No extiendas el pavimento antiguo a toda la red.
-- Para conservar la continuidad visual, pinta primero el color y los detalles
-  del bioma y después el sendero. `skipGroundFill` permite superponer el firme
-  sin tapar la textura que ya está debajo.
+- Todas las celdas `road` usan el pavimento de piedra de la ciudad, también en
+  los caminos entre asentamientos. El material cambia con la época: piedra en
+  Mesopotamia y hormigón en URSS.
+- `drawPathCell` y `paintTerrainCellInCache` dibujan las losas y los bordillos.
+  Los puentes conservan sus tablones y `canal_road` sigue siendo tierra.
 - La variante visual debe ser determinista por coordenadas de celda para que
-  las curvas no cambien entre fotogramas ni al reconstruir la caché.
+  el pavimento no cambie entre fotogramas ni al reconstruir la caché.
+- Ancla el patrón repetido del firme al tile, no al origen de la pantalla; así
+  la grava no se desliza bajo el camino al desplazar la cámara.
+- `drawTransition` debe limitar el degradado a su borde irregular y resolver
+  las variaciones de esquina con coordenadas de celda, no de pantalla.
 
 ## Superficies de renderizado
 
@@ -47,9 +44,9 @@ ambas rutas coherentes:
 2. `paintTerrainCellInCache` dibuja las celdas de la caché. Si se cambia aquí
    la apariencia o la clasificación de una celda, actualiza también
    `drawPathCell` y viceversa.
-3. En ambas rutas, las conexiones deben salir de los mismos vecinos y las
-   plazas/puentes deben conservar sus excepciones. No dibujes después una
-   textura de bioma opaca sobre el firme.
+3. En ambas rutas, las conexiones deben salir de los mismos vecinos; todo el
+   pavimento debe mantener el mismo aspecto y los puentes su excepción. No
+   dibujes después una textura de bioma opaca sobre el firme.
 
 ## Al cambiar o ampliar el sistema
 
@@ -74,7 +71,7 @@ git diff --check
 ```
 
 La prueba de asentamientos valida 800 combinaciones de planos y emplazamientos.
-Para una comprobación visual, genera un mapa con asentamientos y revisa que los
-senderos conecten sus edificios y accesos, que las plazas mantengan las losas y
-que las curvas sigan visibles al cambiar entre las vistas ortogonal e
-isométrica.
+Para una comprobación visual, genera un mapa con asentamientos y revisa que el
+pavimento mantenga el mismo aspecto dentro y fuera de la ciudad, que los puentes
+sigan siendo de madera y que las conexiones se vean bien en las vistas
+ortogonal e isométrica.

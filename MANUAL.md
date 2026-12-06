@@ -3,6 +3,12 @@
 > Documento vivo. Se actualiza con cada cambio relevante.
 > Última actualización: 2026-09-28
 
+> **Estado del manual:** este documento conserva información histórica de sistemas
+> que ya no están activos. La versión vigente es la colonia mesopotámica descrita
+> en [`docs/DISEÑO.md`](docs/DISEÑO.md); consulta ese documento para las reglas y
+> el ritmo actuales. Las secciones de narrativa, acción-RPG y sigilo no describen
+> el bucle principal disponible.
+
 ---
 
 ## Índice
@@ -43,7 +49,7 @@ edificios, mira cómo producen cada día, hace crecer la población y protege lo
 | Pilar | Descripción |
 |---|---|
 | **Construcción** | Paleta de 48 edificios con coste en cebada y adobe; se construye en partida |
-| **Producción** | Cada día (120 s reales) los edificios rinden; la población consume cebada |
+| **Producción** | Cada día (900 s reales) los edificios rinden; la población consume cebada |
 | **Crecimiento** | La población es la puntuación: aldea → villa → ciudad (hitos por definir) |
 | **Ambiente** | Ciclo día/noche, ríos, niebla, mundo que crece, sonido |
 
@@ -82,7 +88,7 @@ COLS = ?           // número de columnas del mapa (dinámico)
 ROWS = ?           // número de filas
 ZOOM_MIN = 0.08    // zoom mínimo (vista cenital)
 ZOOM_MAX = 2.5     // zoom máximo (muy cerca)
-DAY_SECONDS = 120  // 1 día de juego = 2 minutos reales
+DAY_SECONDS = 900  // 1 día de juego = 15 minutos reales
 ```
 
 ### Modos de vista
@@ -192,7 +198,7 @@ La cámara lenta frena **toda la simulación** (jugador, NPCs, animales, el perr
 El botón **«Siguiente Turno»** y la etiqueta «Turno N» se han eliminado (2026-11-27):
 no es un juego por turnos. Ahora el día avanza de dos formas, sin pulsar nada:
 
-- **Con el reloj**: un día = 2 minutos reales (más rápido con el widget de ×2 / ×4).
+- **Con el reloj**: un día = 15 minutos reales (más rápido con el widget de ×2 / ×4).
 - **Al cumplir un objetivo** de la colonia: `evaluarObjetivosDeColonia()` llama a
   `avanzarDiaPorObjetivo()`, que cierra el día ~1,2 s después (para leer el aviso)
   y reparte la producción. Una guarda (`_diaAutoEnCurso`) impide que dos objetivos
@@ -858,7 +864,7 @@ Cualquier tecla salta la intro. Las fases tienen fade in/out suave.
 
 ### 8.1 Ciclo día/noche
 
-`dayHour` va de 0 a 24 en `DAY_SECONDS = 120` segundos reales. Las fases del cielo (`_skyPhases[]`) son 9 colores interpolados con `_lerpSkyColor()`.
+`dayHour` va de 0 a 24 en `DAY_SECONDS = 900` segundos reales. Las fases del cielo (`_skyPhases[]`) son 9 colores interpolados con `_lerpSkyColor()`.
 
 `nightAlpha` controla la oscuridad ambiente (0 = mediodía, 0.88 = medianoche). Se usa en:
 - Overlay de cielo nocturno (capa azul/índigo)

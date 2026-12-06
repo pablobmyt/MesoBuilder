@@ -502,8 +502,8 @@ solo juego.
   **«Pixelado más leve» / «más fuerte»**, que mueven la mezcla en pasos de 0,1.
   La elección se guarda en `localStorage` (`meso.pixelado`, `meso.pixeladoBloque`,
   `meso.pixeladoMezcla`).
-* **Coste medido**: **0,4-0,8 ms** por fotograma en un lienzo de 1260×840
-  (sección `filtro` del perfilador).
+* **Coste histórico medido**: **0,4-0,8 ms** por fotograma en un lienzo de
+  1260×840 (sección `filtro` del perfilador; medición anterior).
 * **Comprobación**: con el filtro, el **100 %** de los bloques 2×2 de la zona central
   del lienzo son de un solo color (sin filtro, el 83,9 %); los cambios horizontales
   de píxel bajan del 12,7 % al 7,6 %.
@@ -824,6 +824,10 @@ edificios siguen dibujándose con su planta (captura de pantalla).
 
 ### 15.6 Zoom y paneo sin repintados síncronos largos
 
+* El overview de terreno para zoom lejano se reconstruye en bloques de hasta
+  2,5 ms fuera del render. Si hay una miniatura anterior del mismo tamaño se
+  reutiliza mientras tanto; si no, se conserva la caché detallada. Al acercar la
+  cámara se cancela el trabajo pendiente.
 * La caché parcial ya no intenta terminar una región visible completa dentro de
   `render()`: el remate por fotograma queda limitado a 96-192 celdas y 3,5 ms.
   La construcción asíncrona continúa el resto.
@@ -921,3 +925,75 @@ document.getElementById('gameCanvas').width /
 Si ese cociente es **1** en una pantalla escalada, algo ha dejado el búfer en 1× (o la
 nitidez está apagada). La comprobación visual rápida: el aviso «Entrar [E]» debe
 tener el contorno negro limpio, sin halo gris, y los huecos de las letras abiertos.
+
+---
+
+## 17. Coste cero de diagnóstico cuando no se usa (2026-12-04)
+
+### Análisis
+
+El HUD estaba apagado por defecto, pero el motor envolvía igualmente
+`CanvasRenderingContext2D.drawImage` y `fillRect` al cargar. Cada dibujo pasaba por
+una función adicional y creaba un array de argumentos; en escenas con cientos de
+sprites esto añadía trabajo al camino más frecuente del render, incluso sin mostrar
+ninguna métrica. El contador de `drawImage` sólo es necesario con el HUD de
+rendimiento activo.
+
+El soporte de mando también tenía un `requestAnimationFrame` propio que consultaba
+`navigator.getGamepads()` en cada refresco de pantalla aunque no hubiese ningún mando
+conectado. Esto duplicaba el sondeo continuo del juego en equipos a 60/120 Hz.
+
+En una validación local posterior, el filtro de pixelado costó **16,05 ms/fotograma**
+de media en una ventana de 1004×748 CSS (`devicePixelRatio = 1`): el desglose dio
+0 ms con el filtro apagado y 16,05 ms encendido (54 fotogramas por muestra). La caché
+del terreno no estaba lista durante esa prueba, así que no se usa para afirmar una
+mejora concreta de FPS; sí demuestra que el filtro puede consumir por sí solo casi
+todo el presupuesto de 16,7 ms de un fotograma a 60 Hz.
+
+### Cambios
+
+* La instrumentación de Canvas se instala sólo al activar **Rendimiento (HUD)** y se
+  retira al apagarlo. El render normal ya no intercepta llamadas de dibujo; las
+  métricas siguen disponibles bajo demanda.
+* Sin mando conectado, la comprobación baja a una vez cada 500 ms. Los eventos
+  `gamepadconnected` y `gamepaddisconnected` despiertan el sondeo; con un mando
+  presente se conserva `requestAnimationFrame` para que el movimiento analógico
+  responda con la frecuencia normal.
+* El filtro de pixelado queda apagado en instalaciones sin preferencia guardada.
+  Quien ya lo activó explícitamente conserva su elección (`meso.pixelado = 1`); se
+  puede seguir activando desde **DEV ▸ Pixelado suave** o con
+  `MESO_PIXELADO.activar(true)`.
+
+### Validación
+
+* `npm run syntax-check`: **Syntax OK**.
+* Arranque en navegador: mundo cargado y controles/UI presentes.
+* Sin mando conectado, la prueba de 2,2 s pasó de **50** consultas a
+  `getGamepads()` a **8** tras dormir ambos bucles en reposo.
+* Activar/desactivar el HUD detuvo/reanudó la instrumentación; en el render con HUD
+  apagado, el contador de imágenes permaneció en 0. La comparación de fotogramas
+  completos no se considera válida mientras `cacheTerrenoLista` sea `false`.
+
+### Método repetible para revisar el rendimiento tras cambios
+
+1. Usa la misma partida guardada, tamaño de ventana, zoom y posición de cámara. Deja
+   terminar la generación/precarga y espera a que `P.info()` confirme
+   `cacheTerrenoLista: true` y `mapCacheDirty: false`.
+2. Con el HUD apagado, recoge `P.frame(60)` y `P.sections()` en una zona representativa;
+   registra mediana y p95, no un único fotograma. Repite la medición después del
+   cambio en las mismas condiciones.
+3. Si la regresión aparece en una sección, activa temporalmente
+   `window._perfSections = true` (o `MESO_DEBUG.perf.sections(true)`), toma el
+   desglose y apágalo al terminar. El HUD y los perfiles añaden coste: no uses sus
+   resultados como medida final de FPS.
+4. Comprueba también un caso dinámico (paneo/zoom y una escena poblada), y confirma
+   que la caché sigue activa. Si se comparan máquinas distintas, anota GPU, escala de
+   pantalla y `devicePixelRatio`.
+5. Antes de dar por buena una optimización, ejecuta `npm run syntax-check`; verifica
+   además manualmente que al encender/apagar el HUD aparecen/desaparecen las métricas
+   y que conectar un mando inicia el control sin espera perceptible.
+
+La comprobación importante no es que el código «parezca más rápido»: debe conservar
+el mismo resultado visual y funcional, y reducir de forma repetible el tiempo de
+fotograma o el trabajo que se ejecuta en cada fotograma. No se declaran cifras de FPS
+para este cambio sin una medición A/B en la misma máquina y escena.

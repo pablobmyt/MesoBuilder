@@ -370,6 +370,162 @@
   letter-spacing: 0.15em;
 }
 
+.settings-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  margin: 0 0 20px;
+  padding: 4px 0 0;
+  border-bottom: 1px solid var(--k-line-soft);
+  background: rgba(16, 18, 19, 0.98);
+}
+
+.settings-tab {
+  position: relative;
+  flex: 1;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--k-ink-dim);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.settings-tab:hover,
+.settings-tab[aria-selected="true"] { color: #fffdf8; }
+
+.settings-tab[aria-selected="true"]::after {
+  position: absolute;
+  right: 8px;
+  bottom: -1px;
+  left: 8px;
+  height: 2px;
+  background: var(--k-gold);
+  content: '';
+}
+
+.settings-tab:focus-visible {
+  outline: 1px solid var(--k-gold);
+  outline-offset: -2px;
+}
+
+.settings-panel[hidden] { display: none; }
+
+.controller-platform-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.controller-platform-options .ui-btn[aria-pressed="true"] {
+  color: #fffdf8;
+  border-color: var(--k-gold-dim);
+  background: var(--k-band);
+}
+
+.controller-key {
+  display: inline-grid;
+  min-width: 25px;
+  height: 25px;
+  place-items: center;
+  padding: 0 4px;
+  border: 1px solid rgba(239, 232, 218, 0.28);
+  border-radius: 50%;
+  background: rgba(239, 232, 218, 0.06);
+  color: #fffdf8;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: none;
+}
+
+.controller-key--ps { color: #e2d5ff; }
+.controller-key--xbox { color: #b8e986; }
+.controller-key--wide { min-width: 42px; border-radius: 6px; font-size: 9px; }
+html[data-controller-platform="xbox"] .controller-key--ps,
+html[data-controller-platform="playstation"] .controller-key--xbox {
+  display: none !important;
+}
+
+.controller-bindings {
+  display: grid;
+  gap: 2px;
+  margin-top: 16px;
+}
+
+.controller-binding-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--k-line-soft);
+}
+
+.controller-binding-name {
+  color: var(--k-ink);
+  font-size: 12px;
+}
+
+.controller-binding-hint {
+  display: block;
+  margin-top: 3px;
+  color: var(--k-ink-dim);
+  font-size: 10px;
+}
+
+.controller-binding-glyphs,
+.controller-glyph-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.controller-glyph-platform {
+  color: var(--k-ink-dim);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.controller-actions { margin-top: 14px; }
+
+.controller-message {
+  min-height: 1.5em;
+  margin-top: 8px;
+}
+
+.gamepad-prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.gamepad-prompt .controller-key {
+  min-width: 21px;
+  height: 21px;
+  font-size: 10px;
+}
+
+@media (max-width: 540px) {
+  .controller-binding-row {
+    grid-template-columns: 1fr auto;
+  }
+  .controller-binding-glyphs { grid-column: 1; grid-row: 2; }
+  .controller-binding-row [data-controller-bind] { grid-column: 2; grid-row: 1 / span 2; }
+  .controller-platform-row { align-items: flex-start; }
+}
+
 /* ══ 5. OPCIONES EN LÍNEA (valores discretos, nunca un slider) ════════════ */
 
 .ui-seg {
