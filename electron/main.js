@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, globalShortcut, protocol, net, ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
+const { pathToFileURL } = require('url')
 
 // ── Chromium GPU / rendering switches ──────────────────────────────
 // Conservative GPU tuning for Electron game canvas.
@@ -81,10 +82,17 @@ function registerLocalProtocol() {
           fs.existsSync(savedAdjustments)
           ? savedAdjustments
           : path.join(raiz, filePath);
+        const allowedRoots = [raiz, path.dirname(savedAdjustments)];
+        const insideAllowedRoot = allowedRoots.some(root => {
+          const relative = path.relative(root, fullPath);
+          return relative !== '..' &&
+            !relative.startsWith(`..${path.sep}`) &&
+            !path.isAbsolute(relative);
+        });
         // Sin esta comprobación, un fichero que no existe (p. ej. una hoja de sprites
         // que falta) hacía que `net.fetch` reventara con ERR_FILE_NOT_FOUND y ensuciara
         // la consola con un error en vez de un 404 normal. Es un 404 y ya está.
-        if (!fullPath.startsWith(raiz) || !fs.existsSync(fullPath)) {
+        if (!insideAllowedRoot || !fs.existsSync(fullPath)) {
           console.warn('[meso-local] no existe en el proyecto:', filePath);
           return new Response('Not found', {
             status: 404,
@@ -92,7 +100,7 @@ function registerLocalProtocol() {
           });
         }
         console.log('[meso-local] serving:', filePath, '→', fullPath);
-        const res = await net.fetch('file:///' + fullPath.replace(/\\/g, '/'));
+        const res = await net.fetch(pathToFileURL(fullPath).href);
         // CABECERAS CORS, imprescindibles: el motor carga las hojas de sprites con
         // `img.crossOrigin = 'anonymous'` (para poder leer los píxeles con
         // getImageData y recortar las vistas del editor de entidades). Sin
@@ -166,6 +174,13 @@ function createWindow () {
 
   // Remove the native menu bar entirely
   Menu.setApplicationMenu(null)
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) require('electron').shell.openExternal(url);
+    return { action: 'deny' };
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!/^(file|meso-local):/i.test(url)) event.preventDefault()
+  })
 
   // Prefer an external index.html when available (so packaged app can reference project files)
   const external = findExternalIndex()

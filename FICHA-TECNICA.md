@@ -40,7 +40,7 @@ const CONSTRUIR_EN_JUEGO = MODO_COLONIA; // se construye sin entrar en modo edic
 | Lenguaje | **JavaScript ES modules** | Sin TypeScript. `package.json` en CommonJS (Electron); el juego usa `type="module"` en [`index.html`](index.html) |
 | Render | **Canvas 2D** puro | `imageSmoothingEnabled = false`; vistas `ortho` (por defecto) e `iso` con volumen 2.5D generado en el motor |
 | UI | HTML + CSS escritos a mano | ~2.570 líneas en [`styles.css`](styles.css); HUD pintado además sobre canvas |
-| Audio | **Web Audio API** ([`engine/sound-manager.js`](engine/sound-manager.js)) | `Tone.js` + `jsmidparser` por CDN para MIDI; fallback a beeps si falta el asset |
+| Audio | **Web Audio API** ([`engine/sound-manager.js`](engine/sound-manager.js)) | SFX y WAV locales; sin dependencias de CDN en el ejecutable portátil |
 | Escritorio | **Electron 26** + `electron-builder` | `.exe` portable único con runtime y aplicación empaquetados; ventana fullscreen y herramientas Dev sólo en desarrollo |
 | Datos | **JSON plano** | `data/*.json`; `entity-pixels.json` pesa ~8 MB |
 | Persistencia de partida | `localStorage` | Prefijo de claves `meso.` |

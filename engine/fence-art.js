@@ -11,10 +11,10 @@ function url() {
 function ensureSheet() {
   if (sheet || loading) return sheet;
   loading = true;
-  const img = new Image();
-  img.onload = () => { sheet = img; loading = false; };
-  img.onerror = () => { loading = false; };
-  img.src = url();
+  loadImage(SHEET_URL, { critical: false })
+    .then(img => { sheet = img; })
+    .catch(error => console.warn('[redil] no se pudo cargar la hoja:', error))
+    .finally(() => { loading = false; });
   return null;
 }
 
@@ -106,3 +106,5 @@ export function drawSheepfoldFence(ctx, x, y, width, height, open, mode) {
   ctx.restore();
   return true;
 }
+import { loadImage } from './image-store.js';
+

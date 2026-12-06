@@ -182,3 +182,20 @@ banderas `window._terrainPaintPct`, `window._terrainCachePartial`,
   `#gameCanvas`.
 - Recargar es obligatorio para probar cambios del motor: una pestaña abierta
   sigue ejecutando el código anterior (por eso estos fallos «no se veían»).
+# Persistencia del estado completo
+
+La partida principal se guarda en IndexedDB (`mesobuilder/saves/current`) como
+estructura clonada, sin `JSON.stringify` ni escritura síncrona en `localStorage`.
+`localStorage` conserva únicamente `meso.appState.indexed` como marcador para que
+el menú externo pueda detectar la partida antes de cargar el motor.
+
+Compatibilidad:
+
+* si existe una partida antigua en `meso.appState`, se restaura y la siguiente
+  escritura la migra a IndexedDB;
+* si IndexedDB falla, se conserva el respaldo temporal en `localStorage`;
+* los archivos exportados siguen usando JSON explícito y `FileReader` bajo demanda.
+
+El arranque espera la lectura asíncrona dentro de `init()` antes de decidir entre
+cargar o generar. No se usa top-level `await`: hacerlo podía ejecutar callbacks de
+terreno antes de inicializar `viewMode`.

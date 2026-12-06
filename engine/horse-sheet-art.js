@@ -85,15 +85,7 @@ async function _leerJson(ruta) {
 }
 
 function _cargarImagen(ruta) {
-  return new Promise((res, rej) => {
-    const img = new Image();
-    // Hace falta para poder leer los píxeles con getImageData (quitar el fondo
-    // de las hojas antiguas).
-    img.crossOrigin = 'anonymous';
-    img.onload = () => res(img);
-    img.onerror = () => rej(new Error('no carga ' + ruta));
-    img.src = _urlDe(ruta);
-  });
+  return loadImage(ruta, { critical: false });
 }
 
 // ── Fondo para hojas ANTIGUAS (sin canal alfa) ───────────────────────────────
@@ -233,15 +225,9 @@ export async function initHorseSheet() {
           ': regenera con `python tools/build-horse-sheet.py`');
       }
       const img = await _cargarImagen(datos.hoja);
-      try { if (img.decode) await img.decode(); } catch (e) { /* se decodifica al dibujar */ }
       const tieneAlfa = datos.alfa !== false;
       _lienzo = tieneAlfa ? (() => {
-        const cv = document.createElement('canvas');
-        cv.width = img.width; cv.height = img.height;
-        const c = cv.getContext('2d', { willReadFrequently: true });
-        c.imageSmoothingEnabled = false;
-        c.drawImage(img, 0, 0);
-        return cv;
+        return img;
       })() : _quitarDamero(img, datos.fondo);
       _datos = datos;
       _cache.clear();
@@ -459,3 +445,5 @@ try {
     },
   };
 } catch (e) { /* fuera del navegador */ }
+import { loadImage } from './image-store.js';
+

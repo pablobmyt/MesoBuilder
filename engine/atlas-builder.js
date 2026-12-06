@@ -26,7 +26,7 @@ export function buildTreeAtlas(tileSize) {
     const atlas = document.createElement('canvas'); atlas.width = totalW; atlas.height = maxH;
     const actx = atlas.getContext('2d'); actx.imageSmoothingEnabled = false; let ox = 0; const mapping = {};
     for (let i = 0; i < rendered.length; i++) {
-      const c = rendered[i]; const meta = entries[i]; actx.drawImage(c, 0, 0);
+      const c = rendered[i]; const meta = entries[i]; actx.drawImage(c, ox, 0);
       mapping[i] = { x: ox, y: 0, w: meta.w, h: meta.h, baseScale };
       ox += meta.w;
     }

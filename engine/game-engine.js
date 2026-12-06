@@ -1,4 +1,11 @@
 import './scene-manager.js';
+import { createFixedStepClock } from './fixed-step-clock.js';
+import { loadImage, releaseImage } from './image-store.js';
+import {
+  loadIndexedSave,
+  writeIndexedSave,
+  deleteIndexedSave
+} from './save-repository.js';
 import EventManager from './event-manager.js';
 import { buildTreeAtlas } from './atlas-builder.js';
 import {
@@ -54,6 +61,7 @@ import { createTextures } from './game-engine-textures.js';
 import { createStealthSystem } from './stealth.js';
 import { createGuia } from './guia.js';
 import { createCorpseArt } from './corpse-art.js';
+import { createWeatherSystem } from './weather-system.js';
 import { registerGraveSprite, CLAVE_TUMBA } from './grave-art.js';
 // Generador de terreno COHERENTE (ruido de valor + fbm) compartido con el editor
 // de mapas: lo usa el mapa inicial y las bandas nuevas del mundo que crece.
@@ -493,6 +501,8 @@ const CRECIDA_PERIODO = 6;    // cada cuántos días sube el río
 const CRECIDA_DURACION = 2;   // días que tarda en retirarse
 const CRECIDA_PROFUNDIDAD = 4; // celdas que puede avanzar desde el cauce
 let _crecida = { activa: false, celdas: [], empezada: 0 };
+let _lluviaFloodCells = new Map();
+let _lluviaFloodDepth = 0;
 function crecidaActiva() { return !!(_crecida && _crecida.activa); }
 // API de diagnóstico (como el resto del proyecto: MESO_*): permite comprobar la
 // vega que anegaría el agua sin esperar seis días de partida.
@@ -529,17 +539,18 @@ try {
 
 // Celdas que el agua puede anegar: desde el cauce hacia los lados, parando en
 // seco con lo que hace de dique (cualquier edificio), el terreno alto o la calzada.
-function celdasQueAniegaLaCrecida() {
+function celdasQueAniegaLaCrecida(profundidad = CRECIDA_PROFUNDIDAD) {
   const out = [];
   try {
     const rbm = window._RIVER_FULL_MAP;
     if (!rbm) return out;
+    const alcance = Math.max(0, Math.min(CRECIDA_PROFUNDIDAD, Math.floor(Number(profundidad) || 0)));
     const visto = new Set();
     for (let r = 1; r < ROWS - 1; r++) {
       for (let c = 1; c < COLS - 1; c++) {
         if (!rbm[r] || !rbm[r][c]) continue;
         for (const signo of [-1, 1]) {
-          for (let d = 1; d <= CRECIDA_PROFUNDIDAD; d++) {
+          for (let d = 1; d <= alcance; d++) {
             const cc = c + signo * d;
             if (cc < 1 || cc >= COLS - 1) break;
             const key = r * COLS + cc;
@@ -552,7 +563,7 @@ function celdasQueAniegaLaCrecida() {
             if (h > 0.5) break;
             if (visto.has(key)) continue;
             visto.add(key);
-            out.push({ c: cc, r, bioma: b || 'alluvial' });
+            out.push({ c: cc, r, bioma: b || 'alluvial', profundidad: d });
           }
         }
       }
@@ -704,19 +715,24 @@ const preloadAllBeforeStart = async () => {
     tileBiome,
     grid
   });
-  await prewarmSpriteSources();
+  await Promise.all([
+    prewarmSpriteSources(),
+    ensureHorizonSceneLoaded()
+  ]);
 };
 
 // Clear caches used by preload and runtime
-const clearRuntimeCaches = () => clearRuntimeCachesImpl({
-  resetMapCaches: () => {
-    mapCache = null;
-    mapCacheOrtho = null;
-    mapCacheIso = null;
-    mapCacheDirty = true;
-    invalidateMountainBackground();
-  }
-});
+const clearRuntimeCaches = () => {
+  clearRuntimeCachesImpl({
+    resetMapCaches: () => {
+      mapCache = null;
+      mapCacheOrtho = null;
+      mapCacheIso = null;
+      mapCacheDirty = true;
+      invalidateMountainBackground();
+    }
+  });
+};
 
 // ═══════════════════════════════════════════════════════════════
 //  MIDI INTRO MUSIC PLAYBACK
@@ -1445,12 +1461,7 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
         if (axis) {
           textures.drawBridgeCell(g, px, py, tw, th, axis, seed, 'wood', texOpts);
         } else {
-          textures.drawPathTile(g, px, py, tw, th, kind, seed, texOpts);
-          const closed = {
-            n: !isPathCell(c, r - 1), e: !isPathCell(c + 1, r),
-            s: !isPathCell(c, r + 1), w: !isPathCell(c - 1, r)
-          };
-          textures.drawCurbs(g, px, py, tw, th, closed, kind, texOpts);
+          drawPathCell(c, r, px, py, tw, th, { kind, iso, ctx: g });
         }
       }
     } else if (biome !== 'water') {
@@ -2023,12 +2034,13 @@ function _terrainRematarZonaVisible(_mc) {
 
 async function rebuildMapCachesAsync() {
   if (_rebuildMapAsyncRunning) return;
+  const TERRAIN_CACHE_MAX_PIXELS = 64 * 1024 * 1024;
   let cachePixels = COLS * ROWS * TILE * TILE;
   if (viewMode === 'iso') {
     const geo = isoTerrainCacheGeometry(COLS, ROWS);
     cachePixels = geo.w * geo.h;
   }
-  if (cachePixels > 16 * 1024 * 1024) {
+  if (cachePixels > TERRAIN_CACHE_MAX_PIXELS) {
     window._terrainCacheSkippedForSize = true;
     window._noTerrainCacheBlit = true;
     window._terrainCacheShownOnce = true;
@@ -2038,6 +2050,8 @@ async function rebuildMapCachesAsync() {
     mapCacheFingerprint = terrainCacheFingerprint();
     return;
   }
+  window._noTerrainCacheBlit = false;
+  window._terrainCacheSkippedForSize = false;
   window._terrainCacheSkippedForSize = false;
   _rebuildMapAsyncRunning = true;
   const _tRepintado = performance.now();
@@ -2719,8 +2733,22 @@ let editMode = false;
 
 // App-wide state persistence key
 const APP_STATE_KEY = 'meso.appState';
+const APP_STATE_INDEXED_MARKER = 'meso.appState.indexed';
 const STORAGE_EPOCH_KEY = 'meso.currentEpoch';
 const DEFAULT_PET_DOG_NAME = 'Kidu';
+
+let indexedSaveState = null;
+let indexedSaveWrite = Promise.resolve();
+const indexedSaveReady = loadIndexedSave()
+  .then(state => {
+    indexedSaveState = state;
+    if (state) localStorage.setItem(APP_STATE_INDEXED_MARKER, '1');
+    return state;
+  })
+  .catch(error => {
+    console.warn('[guardado] IndexedDB no disponible; se conserva localStorage', error);
+    return null;
+  });
 
 const EPOCH_PROFILES = {
   mesopotamia: {
@@ -3099,6 +3127,21 @@ function unwrapSavedAppState(data) {
   }
 }
 
+const APP_STATE_SCHEMA_VERSION = 1;
+
+function validateSavedAppState(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return false;
+  const rows = Array.isArray(state.tileBiome) ? state.tileBiome.length : 0;
+  const cols = rows && Array.isArray(state.tileBiome[0]) ? state.tileBiome[0].length : 0;
+  if (rows < 1 || cols < 1 || rows > WORLD_MAX || cols > WORLD_MAX) return false;
+  const gridRows = Array.isArray(state.grid) ? state.grid.length : 0;
+  if (gridRows && Math.abs(gridRows - rows) > 2) return false;
+  if (state.entities !== undefined && !Array.isArray(state.entities)) return false;
+  if (state.rabbits !== undefined && !Array.isArray(state.rabbits)) return false;
+  if (state.foxes !== undefined && !Array.isArray(state.foxes)) return false;
+  return true;
+}
+
 // Debounced save helper
 let _saveTimer = null;
 function saveAppStateDebounced(delay = 1200) {
@@ -3202,6 +3245,8 @@ function saveAppState() {
     });
     // Save minimal grid and biomes (sparse) to reduce size: store full arrays for simplicity
     const state = {
+      schemaVersion: APP_STATE_SCHEMA_VERSION,
+      savedAt: Date.now(),
       panels,
       player: { x: player.x, y: player.y, col: player.col, row: player.row, palette: player.palette, outfit: player.outfit, presetId: player.presetId, equipped: player.equipped || null },
       char: (typeof char !== 'undefined') ? char : null,
@@ -3223,7 +3268,8 @@ function saveAppState() {
         inicio: SEQUIA.inicio,
         fin: SEQUIA.fin,
         dur: SEQUIA.dur,
-        finAvisada: !!SEQUIA.finAvisada
+        finAvisada: !!SEQUIA.finAvisada,
+        atmosfera: weather.serialize()
       },
       // keep turn and flags
       turn: typeof turn === 'number' ? turn : 0,
@@ -3278,35 +3324,47 @@ function saveAppState() {
     // engordaban el guardado sin servir para nada al volver a entrar).
     delete state.effectParticles;
     delete state.floatingTexts;
-    const json = JSON.stringify(state);
+    indexedSaveState = state;
     try {
-      localStorage.setItem(APP_STATE_KEY, json);
-    } catch (errQuota) {
-      // Cuota llena (localStorage ronda los 5 MB): se libera lo prescindible y se
-      // reintenta UNA vez. Antes este fallo se tragaba en silencio y el jugador
-      // perdía la partida sin enterarse.
-      console.warn('save: fallo al guardar', errQuota);
-      try {
-        delete state.villages; delete state.structures; delete state.crops;
-        localStorage.setItem(APP_STATE_KEY, JSON.stringify(state));
-        try { notify('Partida guardada sin detalles secundarios (poco espacio).'); } catch (e) {}
-      } catch (err2) {
-        console.error('save: no se pudo guardar la partida', err2);
-        try { notify('¡No se pudo guardar la partida! Falta espacio en el navegador.'); } catch (e) {}
-        try { if (typeof SoundManager !== 'undefined') SoundManager.playSFX('error'); } catch (e) {}
-      }
-    }
+      localStorage.setItem(APP_STATE_INDEXED_MARKER, '1');
+      localStorage.removeItem(APP_STATE_KEY);
+    } catch (e) {}
+    indexedSaveWrite = writeIndexedSave(state)
+      .then(() => {
+        try {
+          localStorage.setItem(APP_STATE_INDEXED_MARKER, '1');
+          localStorage.removeItem(APP_STATE_KEY);
+        } catch (e) {}
+        window._lastSaveAt = Date.now();
+        window._lastSaveBytes = 0;
+      })
+      .catch(err => {
+        console.warn('[guardado] fallo IndexedDB, respaldo en localStorage', err);
+        try {
+          localStorage.removeItem(APP_STATE_INDEXED_MARKER);
+          localStorage.setItem(APP_STATE_KEY, JSON.stringify(state));
+          window._lastSaveBytes = localStorage.getItem(APP_STATE_KEY).length;
+        } catch (fallbackError) {
+          console.error('[guardado] no se pudo persistir la partida', fallbackError);
+          notify('No se pudo guardar la partida.');
+        }
+      });
     try { sessionStorage.setItem('meso.panelsSession', JSON.stringify(panels)); } catch (e) { /* ignore */ }
-    try { window._lastSaveBytes = json.length; window._lastSaveAt = Date.now(); } catch (e) {}
+    try { window._lastSaveAt = Date.now(); } catch (e) {}
     return true;
   } catch (err) { console.warn('save: excepción al guardar', err); return false; }
 }
 
 function loadAppState() {
   try {
-    const raw = localStorage.getItem(APP_STATE_KEY);
-    if (!raw) return null;
-    const s = unwrapSavedAppState(JSON.parse(raw));
+    const legacyRaw = localStorage.getItem(APP_STATE_KEY);
+    const rawState = legacyRaw ? JSON.parse(legacyRaw) : indexedSaveState;
+    if (!rawState) return null;
+    const s = unwrapSavedAppState(rawState);
+    if (!validateSavedAppState(s)) {
+      console.warn('load: partida corrupta o con dimensiones no válidas; se ignora');
+      return null;
+    }
     if (!s) return null;
     // El mundo pudo CRECER: la partida guardada trae rejillas más grandes. Se
     // adoptan sus dimensiones (y su semilla de terreno) antes de copiar nada.
@@ -3446,6 +3504,7 @@ function loadAppState() {
         SEQUIA.dur = Number(s.clima.dur) || 0;
         SEQUIA.finAvisada = !!s.clima.finAvisada;
         if (SEQUIA.inicio < 0) { SEQUIA.fin = -1; SEQUIA.dur = 0; }
+        if (s.clima.atmosfera) weather.restore(s.clima.atmosfera);
       }
     } catch (e) { console.warn('clima restore skipped', e); }
     try {
@@ -4834,6 +4893,7 @@ function pathKindAt(c, r) {
 
 // Todas las celdas de camino usan pavimento; los puentes conservan sus tablones.
 function drawPathCell(c, r, x, y, w, h, opts = {}) {
+  const target = opts.ctx || ctx;
   const kind = opts.kind || pathKindAt(c, r);
   const iso = !!opts.iso;
   const variant = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663) ^ (kind.length * 83492791)) >>> 0;
@@ -4841,14 +4901,14 @@ function drawPathCell(c, r, x, y, w, h, opts = {}) {
   // ── PUENTE: tablones, barandilla en los lados libres y travesaños ────────
   const bridgeAxis = bridgeAxisAt(c, r);
   if (bridgeAxis && !iso) {
-    if (textures.drawBridgeCell(ctx, x, y, w, h, bridgeAxis, variant, 'wood', {})) {
-      if ((c + r) % 2 === 0) textures.drawBridgePost(ctx, x, y, w, h, bridgeAxis, 'wood');
+    if (textures.drawBridgeCell(target, x, y, w, h, bridgeAxis, variant, 'wood', {})) {
+      if ((c + r) % 2 === 0) textures.drawBridgePost(target, x, y, w, h, bridgeAxis, 'wood');
       return;
     }
   }
   if (bridgeAxis && iso) {
     // En isométrico basta con los tablones recortados al rombo.
-    if (textures.drawPathTile(ctx, x, y, w, h, 'wood', variant, { iso })) return;
+    if (textures.drawPathTile(target, x, y, w, h, 'wood', variant, { iso })) return;
   }
 
   const closed = {
@@ -4857,16 +4917,32 @@ function drawPathCell(c, r, x, y, w, h, opts = {}) {
     s: !isPathCell(c, r + 1),
     w: !isPathCell(c - 1, r)
   };
-  if (!textures.drawPathTile(ctx, x, y, w, h, kind, variant, { iso })) {
-    ctx.fillStyle = kind === 'concrete' ? '#8B8F97' : '#C9B286';
-    if (iso) ctx.fillRect(x - w * 0.5, y, w, h * 0.5);
-    else ctx.fillRect(x, y, w, h);
+  if (!textures.drawPathTile(target, x, y, w, h, kind, variant, { iso })) {
+    target.fillStyle = kind === 'concrete' ? '#8B8F97' : '#C9B286';
+    if (iso) target.fillRect(x - w * 0.5, y, w, h * 0.5);
+    else target.fillRect(x, y, w, h);
     return;
   }
-  textures.drawCurbs(ctx, x, y, w, h, closed, kind, { iso });
+  textures.drawCurbs(target, x, y, w, h, closed, kind, { iso });
   const horiz = isPathCell(c - 1, r) && isPathCell(c + 1, r) && !isPathCell(c, r - 1) && !isPathCell(c, r + 1);
   const vert = isPathCell(c, r - 1) && isPathCell(c, r + 1) && !isPathCell(c - 1, r) && !isPathCell(c + 1, r);
-  if (horiz || vert) textures.drawRuts(ctx, x, y, w, h, horiz ? 'h' : 'v', kind);
+  if (horiz || vert) textures.drawRuts(target, x, y, w, h, horiz ? 'h' : 'v', kind);
+  const neighbours = {
+    n: pathNeighbourBiome(c, r - 1),
+    e: pathNeighbourBiome(c + 1, r),
+    s: pathNeighbourBiome(c, r + 1),
+    w: pathNeighbourBiome(c - 1, r)
+  };
+  textures.drawPathBlend(target, x, y, w, h, neighbours, variant, {
+    iso,
+    urss: (window._currentEpoch || 'mesopotamia') === 'urss'
+  });
+}
+
+function pathNeighbourBiome(c, r) {
+  if (c < 0 || r < 0 || c >= COLS || r >= ROWS || isPathCell(c, r)) return 'road';
+  const biome = (tileBiome[r] && tileBiome[r][c]) || 'sand';
+  return biome === 'concrete_road' || biome === 'canal_road' ? 'road' : biome;
 }
 
 // ¿Está libre el rectángulo donde va a ir el asentamiento?
@@ -6969,7 +7045,10 @@ const debugTools = createDebugTools({
       festival: () => { const f = iniciarFestival({ impact: { duration: 60 } }); return { ...f, vecinos: f.vecinos }; },
       terminarFestival: () => { terminarFestival(); return true; },
       nivel: () => nivelSequiaActual(),
-      estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso }),
+      tiempo: (tipo, segundos) => weather.force(tipo, segundos),
+      humedad: valor => { weather.setWetness(valor); return weather.wetness(); },
+      estados: () => weather.states,
+      estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso, atmosfera: weather.state(), crecidaLluvia: _lluviaFloodDepth }),
       ir: (col, row, label) => focusWorldTarget({ col, row, label })
     },
     // Sonido: catálogo, reproducción forzada y control de volumen (pruebas).
@@ -7003,7 +7082,11 @@ const debugTools = createDebugTools({
           enMemoria: { biomas: (typeof tileBiome !== 'undefined' && tileBiome.length) ? tileBiome.length : 0, entidades: entities.length, cultivos: _crops.size }
         };
       },
-      wipe: () => { try { localStorage.removeItem(APP_STATE_KEY); return true; } catch (e) { return false; } }
+      wipe: async () => {
+        indexedSaveState = null;
+        try { localStorage.removeItem(APP_STATE_KEY); localStorage.removeItem(APP_STATE_INDEXED_MARKER); } catch (e) {}
+        try { await deleteIndexedSave(); return true; } catch (e) { return false; }
+      }
     },
     // Minimapa: comprobación de que se pinta (y forzado de la caché).
     minimap: {
@@ -7975,6 +8058,7 @@ let panMode = false;
 const ISO_RATIO = 0.6;
 let lastFrameTime = Date.now();
 const frameClock = createFrameClock(0.05);
+const fixedStepClock = createFixedStepClock(1 / 60, 0.25, 12);
 let frameCounter = 0;
 let lastCameraInputAt = 0;
 let lastSavePosTime = 0;
@@ -8024,6 +8108,7 @@ function startRenderLoop() {
   if (_renderLoopActive) return;
   _renderLoopActive = true;
   frameClock.reset(performance.now());
+  fixedStepClock.reset(performance.now());
   try { window._rafPendiente = true; } catch (e) {}
   try { programarPrewarmSprites(); } catch (e) {}
   scheduleGameFrame();
@@ -8108,9 +8193,180 @@ function updateTransientEffects(now, realDt) {
   }
 }
 
+function advanceCollectionToMoveTargets(collection, dt, now) {
+  for (let i = collection.length - 1; i >= 0; i--) {
+    const entity = collection[i];
+    if (!entity || isDownedEntity(entity, now)) continue;
+    if (typeof entity.x !== 'number') entity.x = Number(entity.col) || 0;
+    if (typeof entity.y !== 'number') entity.y = Number(entity.row) || 0;
+    const target = entity.moveTarget;
+    if (!target) continue;
+    const dx = target.x - entity.x;
+    const dy = target.y - entity.y;
+    const distance = Math.hypot(dx, dy) || 0.0001;
+    const step = (entity.speed || 1) * dt;
+    if (distance <= step) {
+      entity.x = target.x;
+      entity.y = target.y;
+      delete entity.moveTarget;
+    } else {
+      entity.x += dx / distance * step;
+      entity.y += dy / distance * step;
+    }
+    entity.col = Math.floor(entity.x);
+    entity.row = Math.floor(entity.y);
+    entity._lastX = entity.x;
+    if (window.SceneManager) window.SceneManager.update(entity);
+  }
+}
+
+function simulateSmallAnimals(dt, now) {
+  for (const [collection, minDelay, maxDelay, extraDelay] of [
+    [rabbits, 1000, 3000, 1500],
+    [foxes, 800, 3000, 1000]
+  ]) {
+    for (const animal of collection) {
+      if (!animal || isDownedEntity(animal, now)) continue;
+      if (!animal.nextMove) animal.nextMove = now + minDelay + Math.random() * maxDelay;
+      if (now < animal.nextMove || animal.moveTarget) continue;
+      animal.nextMove = now + extraDelay + Math.random() * (maxDelay + 500);
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const nextCol = animal.col + Math.floor(Math.random() * 3) - 1;
+        const nextRow = animal.row + Math.floor(Math.random() * 3) - 1;
+        if (nextCol < 0 || nextRow < 0 || nextCol >= COLS || nextRow >= ROWS) continue;
+        if (grid[nextRow][nextCol] || isRiver(nextCol, nextRow)) continue;
+        animal.moveTarget = { x: nextCol + 0.5, y: nextRow + 0.5 };
+        break;
+      }
+    }
+    advanceCollectionToMoveTargets(collection, dt, now);
+  }
+}
+
+function advancePlayerMoveTiles(dxTiles, dyTiles) {
+  const distance = Math.hypot(dxTiles, dyTiles);
+  if (!distance) return false;
+  const steps = Math.max(1, Math.ceil(distance / 0.45));
+  const stepX = dxTiles / steps;
+  const stepY = dyTiles / steps;
+  let moved = false;
+  for (let step = 0; step < steps; step++) {
+    const nextX = player.x + stepX;
+    const nextY = player.y + stepY;
+    if (!canWalkTo(Math.floor(nextX), Math.floor(nextY), { allowWater: true })) break;
+    player.x = nextX;
+    player.y = nextY;
+    player.col = Math.floor(nextX);
+    player.row = Math.floor(nextY);
+    moved = true;
+  }
+  return moved;
+}
+
+function simulatePlayerMovement(dt, now) {
+  if (dt <= 0) return;
+  if (editMode) {
+    player.x = player.col;
+    player.y = player.row;
+    return;
+  }
+  if (worldMapOverlayVisible || observatory.estaAbierto() ||
+      isPlayerDowned(now) || isPrologueMovementLocked() || player._gateCheckLock) return;
+
+  let dxTiles = 0;
+  let dyTiles = 0;
+  const sprinting = (keyState.ShiftLeft || keyState.ShiftRight) &&
+    player.stamina > 0 && !player._staminaCooldown;
+  const sprintFactor = (sprinting ? 1.6 : 1) * (player._agachado ? 0.55 : 1);
+  player._isSprinting = sprinting;
+
+  let target = null;
+  if (movePath && movePath.length) {
+    target = { x: movePath[0].col + 0.5, y: movePath[0].row + 0.5 };
+    if (Math.hypot(target.x - player.x, target.y - player.y) < 0.18) {
+      movePath.shift();
+      target = movePath.length
+        ? { x: movePath[0].col + 0.5, y: movePath[0].row + 0.5 }
+        : null;
+      if (!target) moveTarget = null;
+    }
+  } else if (moveTarget) {
+    target = moveTarget;
+  } else {
+    let screenX = 0;
+    let screenY = 0;
+    if (keyState.ArrowUp || keyState.KeyW) screenY -= 1;
+    if (keyState.ArrowDown || keyState.KeyS) screenY += 1;
+    if (keyState.ArrowLeft || keyState.KeyA) screenX -= 1;
+    if (keyState.ArrowRight || keyState.KeyD) screenX += 1;
+    if (!screenX && !screenY) return;
+    let worldX = screenX;
+    let worldY = screenY;
+    if (viewMode === 'iso') {
+      worldX = screenX + screenY;
+      worldY = -screenX + screenY;
+    }
+    const length = Math.hypot(worldX, worldY) || 1;
+    dxTiles = worldX / length * player.speed * dt * TILE * sprintFactor;
+    dyTiles = worldY / length * player.speed * dt * TILE * sprintFactor;
+  }
+
+  if (target) {
+    const dx = target.x - player.x;
+    const dy = target.y - player.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 0.1) {
+      if (moveTarget === target) moveTarget = null;
+      return;
+    }
+    dxTiles = dx / distance * player.speed * dt * TILE * sprintFactor;
+    dyTiles = dy / distance * player.speed * dt * TILE * sprintFactor;
+  }
+
+  const factor = Math.min(
+    movementMultiplier(Math.floor(player.x), Math.floor(player.y)),
+    movementMultiplier(Math.floor(player.x + dxTiles), Math.floor(player.y + dyTiles))
+  );
+  dxTiles *= factor;
+  dyTiles *= factor;
+
+  if (!advancePlayerMoveTiles(dxTiles, dyTiles)) {
+    if (movePath) {
+      movePath = null;
+      moveTarget = null;
+    }
+    return;
+  }
+
+  if (Math.abs(dxTiles) > Math.abs(dyTiles)) player.dir = dxTiles > 0 ? 'right' : 'left';
+  else player.dir = dyTiles > 0 ? 'down' : 'up';
+  player._walkTime = (player._walkTime || 0) + dt;
+  player._walkFrame = Math.floor(player._walkTime * 3) % 4;
+  player._movingNow = true;
+
+  if (player._walkTime !== _fxLastWalkTime) {
+    _fxLastWalkTime = player._walkTime;
+    const gap = sprinting ? 0.15 : 0.24;
+    if (!_fxStepAt || player._walkTime - _fxStepAt > gap) {
+      _fxStepAt = player._walkTime;
+      _fxFootFlip = !_fxFootFlip;
+      fx.onFootstep(player.x, player.y, {
+        offsetX: _fxFootFlip ? -0.17 : 0.17,
+        side: _fxFootFlip ? -1 : 1,
+        dir: player.dir,
+        water: isWaterCell(Math.floor(player.x), Math.floor(player.y)),
+        sprint: sprinting
+      });
+      try { sfxPasoSegunSuelo(player); } catch (e) {}
+    }
+  }
+}
+
 function updateFrame(frame) {
   const now = frame.now;
-  const gdt = frame.realDt * (window._timeScale || 1);
+  const gdt = Number.isFinite(frame.fixedDt)
+    ? frame.fixedDt
+    : frame.realDt * (window._timeScale || 1);
   cleanupExpiredCorpses(now);
   actualizarVision();
   try { actualizarCuerda(frame.realDt); } catch (e) {}
@@ -8123,6 +8379,9 @@ function updateFrame(frame) {
   updateTransientEffects(now, frame.realDt);
   try { fx.update(now); } catch (e) {}
   try { tickEnemies(now); } catch (e) { console.warn('tickEnemies:', e); }
+  simulatePlayerMovement(gdt, now);
+  simulateSmallAnimals(gdt, now);
+  try { window.SceneManager && window.SceneManager.update(player); } catch (e) {}
 }
 
 function gameLoop(timestamp) {
@@ -8132,8 +8391,26 @@ function gameLoop(timestamp) {
   }
   const timing = frameClock.tick(timestamp);
   try {
-    updateFrame(timing);
-    render(timing);
+    const fixed = fixedStepClock.advance(
+      timestamp,
+      window._timeScale || 0,
+      (simulationDt) => updateFrame({
+        now: Date.now(),
+        realDt: simulationDt,
+        fixedDt: simulationDt,
+        timestamp
+      })
+    );
+    window._fixedStepStats = {
+      steps: fixed.steps,
+      alpha: fixed.alpha,
+      simulationDt: fixed.simulationDt
+    };
+    render({
+      ...timing,
+      simulationDt: fixed.simulationDt,
+      interpolation: fixed.alpha
+    });
   } catch (err) {
     console.error('gameLoop:', err);
   } finally {
@@ -8180,6 +8457,29 @@ const SEQUIA = {
   t: 0,            // reloj de juego acumulado (avanza con gdt, se para al pausar)
   nivel: 0
 };
+const weather = createWeatherSystem({
+  onStateChange(next) {
+    try {
+      const mensajes = {
+        clear: 'Se abren los cielos.',
+        cloudy: 'Llegan nubes densas.',
+        fog: 'La niebla cubre el terreno.',
+        drizzle: 'Empieza a lloviznar.',
+        rain: 'Comienza una lluvia persistente: el suelo se encharca.',
+        storm: 'Se acerca una tormenta; el río puede desbordarse.'
+      };
+      addLog(`Clima: ${next.label}.`);
+      notify(mensajes[next.id] || `Clima: ${next.label}.`);
+      try { despertarHud('salud', 3500); } catch (e) {}
+    } catch (e) {}
+  },
+  onRainSound(intensidad) {
+    try { sfx('rain', { volume: 0.18 + intensidad * 0.34 }); } catch (e) {}
+  },
+  onLightning() {
+    try { sfx('wind', { volume: 0.95 }); } catch (e) {}
+  }
+});
 let _tinteSequiaPaso = 0;
 let _tinteSequiaCache = new WeakMap();
 let _tinteSequiaPasoCache = -1;
@@ -9915,6 +10215,7 @@ function getSpriteSourceBitmap(name, pixels, gw, gh) {
   let out = null;
   try {
     const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
+    if (def && def.lazyCrop && !def.sourceImage) ensureLazyViewCrop(def);
     const source = def && def.sourceImage;
     if (!conVolumen && source && source.image && source.width > 0 && source.height > 0) {
       const cv = document.createElement('canvas');
@@ -10001,6 +10302,10 @@ function getSpriteSourceBitmap(name, pixels, gw, gh) {
 // Crear un canvas por tamaño durante el zoom cuesta más que escalar aquí y además
 // multiplica la memoria de GPU con cada nivel intermedio.
 function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
+  if (def && def.lazyCrop && !def.sourceImage) {
+    ensureLazyViewCrop(def);
+    return false;
+  }
   const source = def && def.sourceImage;
   if (!source || !source.image || !(source.width > 0) || !(source.height > 0)) return false;
   const gw = Math.max(1, def.gridW || def.grid || source.width);
@@ -10012,13 +10317,13 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
   const contentW = source.width * scaleX;
   const contentH = source.height * scaleY;
   const reducing = contentW < source.width || contentH < source.height;
-  ctx.save();
   try {
-    ctx.imageSmoothingEnabled = reducing;
-    if (reducing) {
-      try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
-    }
     if (bendPx) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = reducing;
+      if (reducing) {
+        try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+      }
       const shear = (Math.max(-8, Math.min(8, Number(bendPx) || 0))) / Math.max(1, dh);
       ctx.translate(dx, dy + dh);
       ctx.transform(1, 0, shear, 1, 0, 0);
@@ -10034,10 +10339,18 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
         contentH
       );
     } else {
+      const previousSmoothing = ctx.imageSmoothingEnabled;
+      const previousQuality = ctx.imageSmoothingQuality;
+      ctx.imageSmoothingEnabled = reducing;
+      if (reducing) {
+        try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+      }
       ctx.drawImage(source.image, source.x, source.y, source.width, source.height, contentX, contentY, contentW, contentH);
+      ctx.imageSmoothingEnabled = previousSmoothing;
+      try { ctx.imageSmoothingQuality = previousQuality; } catch (e) {}
     }
   } finally {
-    ctx.restore();
+    if (bendPx) ctx.restore();
   }
   return true;
 }
@@ -10378,8 +10691,16 @@ function claveDeArteDeArbol(clave) {
     if (!clave) return null;
     const sufijo = (viewMode === 'iso') ? '_iso' : '_sup';
     const otra = (sufijo === '_iso') ? '_sup' : '_iso';
-    if (hasRegisteredSprite(clave + sufijo)) return clave + sufijo;
-    if (hasRegisteredSprite(clave + otra)) return clave + otra;
+    const materialized = (key) => {
+      const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[key];
+      if (def && def.lazyCrop && !def.sourceImage) {
+        ensureLazyViewCrop(def);
+        return false;
+      }
+      return hasRegisteredSprite(key);
+    };
+    if (materialized(clave + sufijo)) return clave + sufijo;
+    if (materialized(clave + otra)) return clave + otra;
   } catch (e) {}
   return null;
 }
@@ -10514,6 +10835,12 @@ function getRegisteredSpriteAspect(name) {
   } catch (e) {}
   try {
     const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
+    if (def && def.lazyCrop && def.lazyCrop.width > 0 && def.lazyCrop.height > 0) {
+      return def.lazyCrop.width / def.lazyCrop.height;
+    }
+    if (def && def.sourceImage && def.sourceImage.width > 0 && def.sourceImage.height > 0) {
+      return def.sourceImage.width / def.sourceImage.height;
+    }
     if (!def || !Array.isArray(def.pixels) || def.pixels.length === 0) return 1;
     const cache = _aspectoPixels.get(def.pixels);
     if (cache !== undefined) return cache;
@@ -10890,6 +11217,74 @@ const _hojasMalas = new Set();     // rutas que no cargan: se avisa una vez, no 
 // piden la misma hoja antes de que la primera termine. Sin esto se descargaría y
 // decodificaría el mismo PNG (2-3 MB) una vez por entidad.
 const _hojasEnCurso = new Map();
+const _lazyCropPromises = new WeakMap();
+const _lazyRoutePromises = new Map();
+
+function ensureLazyViewCrop(def) {
+  if (!def || def.sourceImage) return null;
+  const crop = def.lazyCrop;
+  if (!crop || !crop.route || typeof createImageBitmap !== 'function') return null;
+  const existing = _lazyCropPromises.get(def);
+  if (existing) return existing;
+
+  let routePromise = _lazyRoutePromises.get(crop.route);
+  if (!routePromise) {
+    routePromise = loadImage(crop.route, { critical: false })
+    .then(async source => {
+      const pending = [];
+      for (const [name, entry] of Object.entries(window.ENTITY_PIXEL_LIBRARY || {})) {
+        const entryCrop = entry && entry.lazyCrop;
+        if (!entryCrop || entryCrop.route !== crop.route) continue;
+        pending.push(createImageBitmap(
+          source,
+          entryCrop.x,
+          entryCrop.y,
+          entryCrop.width,
+          entryCrop.height,
+          { imageOrientation: 'none', premultiplyAlpha: 'default' }
+        ).then(bitmap => {
+          entry.sourceImage = {
+            image: bitmap,
+            x: 0,
+            y: 0,
+            width: entryCrop.width,
+            height: entryCrop.height,
+            offsetX: entryCrop.offsetX,
+            offsetY: entryCrop.offsetY
+          };
+          delete entry.lazyCrop;
+          try {
+            const decoded = entryCrop.width * entryCrop.height * 4;
+            window._mesoViewsDebug.croppedDecodedBytes =
+              (window._mesoViewsDebug.croppedDecodedBytes || 0) + decoded;
+            window._mesoViewsDebug.materializedCrops =
+              window._mesoViewsDebug.croppedDecodedBytes;
+          } catch (e) {}
+          for (const key of _spriteSourceBitmaps.keys()) {
+            if (key.startsWith(name + '|')) _spriteSourceBitmaps.delete(key);
+          }
+          for (const key of _spriteBitmaps.keys()) {
+            if (key.startsWith(name + '|')) _spriteBitmaps.delete(key);
+          }
+          return bitmap;
+        }));
+      }
+      const images = await Promise.all(pending);
+      releaseImage(crop.route);
+      try { _versionArteEntidades++; } catch (e) {}
+      return images;
+    })
+    .catch(error => {
+      console.warn('[vistas] recorte bajo demanda falló:', crop.route, error);
+      return null;
+    });
+    _lazyRoutePromises.set(crop.route, routePromise);
+  }
+
+  _lazyCropPromises.set(def, routePromise);
+  routePromise.finally(() => _lazyCropPromises.delete(def));
+  return routePromise;
+}
 const _animEntidades = {
   personaje: null,      // { hoja, animaciones } del arte de personajes
   porClave: {},         // clave de edificio → { hoja, animaciones }
@@ -11031,30 +11426,6 @@ async function cargarVistasDeEntidades() {
   _versionArteEntidades++;
 
   let mapa = null;
-  // `_mesoEstiloForzado` (cambio en caliente desde la consola) MANDA sobre lo que
-  // diga el fichero: si no, elegir 'nuevo' a mano se deshacía al releer el JSON.
-  const forzado = window._mesoEstiloForzado || null;
-  // Elección del jugador en el menú (Crear partida → Opciones → Estilo de arte).
-  // MANDA sobre el `estilo` del fichero: el jugador puede volver al arte clásico
-  // sin que nadie toque data/entity-views.json. Nada se borra, sólo se dibuja.
-  let estiloMenu = null;
-  try {
-    const guardado = localStorage.getItem('meso.spriteStyle');
-    if (guardado === 'clasico' || guardado === 'nuevo') estiloMenu = guardado;
-  } catch (e) { /* sin localStorage: se usa el del fichero */ }
-  let estilo = null;
-  const fusionar = (j) => {
-    if (!j) return;
-    if (!forzado && !estiloMenu && (j.estilo === 'clasico' || j.estilo === 'nuevo')) estilo = j.estilo;
-    const ent = j.entidades || j;
-    if (!ent || typeof ent !== 'object') return;
-    mapa = mapa || {};
-    for (const k of Object.keys(ent)) {
-      mapa[k] = Object.assign({}, mapa[k], ent[k]);
-      // `hoja` puede venir en la raíz del export
-      if (j.hoja && !mapa[k].hoja) mapa[k].hoja = j.hoja;
-    }
-  };
   // -- DE DONDE SALE EL FICHERO -----------------------------------------------
   // OJO: `fetch('data/entity-views.json')` NO funciona en Electron. La ventana se
   // carga con `win.loadFile()`, así que la página vive en un origen `file://` y
@@ -11076,15 +11447,6 @@ async function cargarVistasDeEntidades() {
         const res = await fetch('meso-local://data/entity-views.json');
         if (res && res.ok) return await res.json();
       } catch (e) { /* se prueba con lo que traiga el preload */ }
-      try {
-        if (window.__mesoPreload.entityViews) {
-          console.log('[vistas] entity-views.json desde el preload (respaldo de meso-local://)');
-          // El objeto del preload viene CONGELADO desde contextBridge: se clona
-          // antes de fusionarlo, como se hace con la librería de píxeles.
-          return JSON.parse(JSON.stringify(window.__mesoPreload.entityViews));
-        }
-      } catch (e) { /* sigue con el fetch normal */ }
-      console.warn('[vistas] en Electron no se pudo leer data/entity-views.json: se dibujan los sprites clásicos');
     }
     try {
       const res = await fetch('data/entity-views.json?v=' + Date.now());
@@ -11094,17 +11456,30 @@ async function cargarVistasDeEntidades() {
   };
   try {
     const j = await leerEntityViews();
-    if (j) fusionar(j);
+    const ent = j && (j.entidades || j);
+    if (ent && typeof ent === 'object' && !Array.isArray(ent)) {
+      mapa = {};
+      for (const key of Object.keys(ent)) {
+        if (!ent[key] || typeof ent[key] !== 'object') continue;
+        mapa[key] = Object.assign({}, ent[key]);
+        if (j.hoja && !mapa[key].hoja) mapa[key].hoja = j.hoja;
+      }
+    }
   } catch (e) { /* el fichero es opcional */ }
-  estilo = 'nuevo';
-  window._mesoEstiloArte = estilo;
+  window._mesoEstiloArte = 'nuevo';
+  try {
+    window._mesoViewsDebug = {
+      entries: mapa ? Object.keys(mapa).length : 0,
+      file: 'data/entity-views.json'
+    };
+  } catch (e) {}
   if (!mapa) return 0;
   if (!lib) return 0;
   _buildingVariantMap = mapa;
   // La caché de hojas la comparten las vistas y las animaciones (`_hojasCache`).
   const hojasCache = _hojasCache;
   const hojasMalas = _hojasMalas;
-  const abrirHoja = async (ruta) => {
+  const abrirHoja = async (ruta, critical = false) => {
     if (hojasCache.has(ruta)) return hojasCache.get(ruta);
     // Una sola carga por hoja aunque la pidan veinte entidades a la vez.
     const enCurso = _hojasEnCurso.get(ruta);
@@ -11112,8 +11487,6 @@ async function cargarVistasDeEntidades() {
     const promesa = (async () => {
     let rec = null;
     try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
       // ANTES se añadía `?v=Date.now()` a CADA hoja en CADA arranque: eso anulaba
       // la caché HTTP y volvía a bajar y decodificar los ~38 MB de PNG de
       // `data/sheets/` siempre. Ahora la URL es estable (el dev-server manda
@@ -11121,16 +11494,11 @@ async function cargarVistasDeEntidades() {
       // nada) y sólo se fuerza la recarga al recargar el arte a mano.
       const forzar = !!window._mesoForzarRecargaHojas;
       const url = (window.__mesoPreload && window.__mesoPreload.isElectron) ? 'meso-local://' + ruta : ruta;
-      img.src = forzar ? (url + (url.indexOf('?') < 0 ? '?v=' + Date.now() : '')) : url;
-      await new Promise((res, rej) => {
-        img.onload = res; img.onerror = () => rej(new Error('no carga'));
-      });
-      // Decodificar AHORA (aquí ya se esperaba) evita que el primer `drawImage`
-      // de una hoja de 3 MB se coma el fotograma.
-      try { if (img.decode) await img.decode(); } catch (e) { /* decodifica al dibujar */ }
+      const requestUrl = forzar ? (url + (url.indexOf('?') < 0 ? '?v=' + Date.now() : '')) : ruta;
+      const img = await loadImage(requestUrl, { critical, force: forzar });
       // La imagen decodificada es suficiente como fuente compartida. No se crea
       // una segunda copia de cada hoja ni se leen millones de píxeles a la CPU.
-      rec = { img, cv: null, ctx: null };
+      rec = { img, cv: null, ctx: null, storeUrl: requestUrl };
     } catch (e) {
       rec = null;
       if (!hojasMalas.has(ruta)) {
@@ -11155,16 +11523,35 @@ async function cargarVistasDeEntidades() {
 
   // Registra una vista como referencia a la hoja decodificada. El recorte físico
   // se crea de forma diferida cuando la entidad entra en pantalla.
-  const recortar = (hoja, r, margen) => {
+  const recortar = async (hoja, r, margen) => {
     const w = Math.max(1, Math.round(r.w)), h = Math.max(1, Math.round(r.h));
     const x0 = Math.max(0, Math.floor(r.x)), y0 = Math.max(0, Math.floor(r.y));
     const mx = Math.round(w * margen), my = Math.round(h * margen);
     if (!hoja || !hoja.img) return null;
+    let image = null;
+    const source = hoja.cropSource || hoja.img;
+    try {
+      if (typeof createImageBitmap === 'function') {
+        image = await createImageBitmap(source, x0, y0, w, h, {
+          imageOrientation: 'none',
+          premultiplyAlpha: 'default'
+        });
+      }
+    } catch (e) { /* respaldo mediante canvas recortado */ }
+    if (!image) {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext('2d');
+      context.imageSmoothingEnabled = false;
+      context.drawImage(source, x0, y0, w, h, 0, 0, w, h);
+      image = canvas;
+    }
     return {
       pixels: [],
       gridW: w + mx * 2,
       gridH: h + my * 2,
-      sourceImage: { image: hoja.img, x: x0, y: y0, width: w, height: h, offsetX: mx, offsetY: my }
+      sourceImage: { image, x: 0, y: 0, width: w, height: h, offsetX: mx, offsetY: my }
     };
   };
 
@@ -11173,6 +11560,7 @@ async function cargarVistasDeEntidades() {
   // De qué PNG salen los recortes de una entidad. `e.hoja` manda; si no, la
   // primera vista que traiga una.
   const hojaDe = (e) => {
+    if (!e) return null;
     if (e.hoja) return e.hoja;
     const vs = e.vistas || {};
     for (const k of Object.keys(vs)) if (vs[k] && vs[k].hoja) return vs[k].hoja;
@@ -11186,6 +11574,17 @@ async function cargarVistasDeEntidades() {
     }
     return rutas;
   };
+  const rutasCriticas = new Set();
+  for (const candidate of [mapa.PERSONAJE, mapa.house, mapa.farm, mapa.granary, mapa.statue]) {
+    const route = hojaDe(candidate);
+    if (route) rutasCriticas.add(route);
+  }
+  for (const entry of Object.values(mapa)) {
+    if (entry && entry.animaciones && Object.keys(entry.animaciones).length) {
+      const route = hojaDe(entry);
+      if (route) rutasCriticas.add(route);
+    }
+  }
   // PRECARGA EN PARALELO: antes cada entidad esperaba su hoja en serie, así que
   // abrir el juego encadenaba 17 PNG de 1,2-3,7 MB uno detrás de otro (varios
   // segundos de «Cargando…» sin que se viera avanzar nada). Ahora se piden todas
@@ -11203,19 +11602,26 @@ async function cargarVistasDeEntidades() {
       }
     }
     if (rutasHojas.size) {
+      try { window._mesoViewsDebug.sheets = rutasHojas.size; } catch (e) {}
       const t0 = performance.now();
-      await Promise.all(Array.from(rutasHojas, (r) => abrirHoja(r)));
-      console.log('[vistas] ' + rutasHojas.size + ' hojas precargadas en ' + Math.round(performance.now() - t0) + ' ms');
+      for (const route of rutasCriticas) {
+        if (route && rutasHojas.has(route)) await abrirHoja(route, true);
+      }
+      console.log('[vistas] ' + rutasCriticas.size + '/' + rutasHojas.size +
+        ' hojas precargadas; el resto se recorta bajo demanda en ' +
+        Math.round(performance.now() - t0) + ' ms');
     }
   } catch (e) { /* alguna hoja falla: el bucle de abajo lo avisa una vez */ }
   // Agrupadas por hoja: se registran referencias a los recortes. La rasterización
   // queda diferida hasta que una vista entra en pantalla.
   const porHoja = new Map();
+  const rutasAnimadas = new Set();
   for (const clave of claves) {
     const e = mapa[clave] || {};
     if (e.sistema !== 'nuevo' || !e.vistas) continue;
     const esPersonaje = /^character$/i.test(clave) || /^(PERSONAJE|NPC|PERRO|CABALLO|LOBO|CONEJO|ZORRO)$/.test(clave);
     const hoja = hojaDe(e);
+    if (e.animaciones && Object.keys(e.animaciones).length && hoja) rutasAnimadas.add(hoja);
     const vistaRutas = Object.fromEntries(Object.entries(e.vistas || {}).map(([vista, r]) =>
       [vista, (r && r.hoja) || e.hoja || hoja]));
     if (Object.values(vistaRutas).some(Boolean) === false) {
@@ -11242,20 +11648,52 @@ async function cargarVistasDeEntidades() {
   }
   const _tRecorte = performance.now();
   let vistasHechas = 0;
+  let croppedDecodedBytes = 0;
   for (const [ruta, lista] of porHoja) {
     const hoja = _hojasCache.get(ruta);
-    if (!hoja) continue;
+    if (hoja) {
+      const staging = document.createElement('canvas');
+      staging.width = hoja.img.width;
+      staging.height = hoja.img.height;
+      const stagingContext = staging.getContext('2d');
+      stagingContext.imageSmoothingEnabled = false;
+      stagingContext.drawImage(hoja.img, 0, 0);
+      hoja.cropSource = staging;
+    }
     for (const item of lista) {
       const e = item.e;
       const vista = item.vista;
       const r = item.rect;
       if (!r || !(r.w > 0) || !(r.h > 0)) continue;
       const margen = (e.ajusteHuella !== false && vista === 'sup') ? 0.125 : 0;
-      const def = recortar(hoja, r, margen);
+      const def = hoja
+        ? await recortar(hoja, r, margen)
+        : {
+          pixels: [],
+          gridW: Math.max(1, Math.round(r.w)) + Math.round(Math.max(1, r.w) * margen) * 2,
+          gridH: Math.max(1, Math.round(r.h)) + Math.round(Math.max(1, r.h) * margen) * 2,
+          lazyCrop: {
+            route: ruta,
+            x: Math.max(0, Math.floor(r.x)),
+            y: Math.max(0, Math.floor(r.y)),
+            width: Math.max(1, Math.round(r.w)),
+            height: Math.max(1, Math.round(r.h)),
+            offsetX: Math.round(Math.max(1, r.w) * margen),
+            offsetY: Math.round(Math.max(1, r.h) * margen)
+          }
+        };
       if (!def) continue;
+      if (def.sourceImage) croppedDecodedBytes += def.sourceImage.width * def.sourceImage.height * 4;
       if (item.esPersonaje) {
         const dir = { sur: 'down', norte: 'up', este: 'right', oeste: 'left' }[vista] || vista;
-        lib['character_' + vista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels, sourceImage: def.sourceImage };
+        lib['character_' + vista] = {
+          grid: Math.max(def.gridW, def.gridH),
+          gridW: def.gridW,
+          gridH: def.gridH,
+          pixels: def.pixels,
+          sourceImage: def.sourceImage,
+          lazyCrop: def.lazyCrop
+        };
         lib['character_' + dir] = lib['character_' + vista];
         _vistasRegistradas.push('character_' + vista, 'character_' + dir);
       } else {
@@ -11263,11 +11701,23 @@ async function cargarVistasDeEntidades() {
         const claveVista = item.varianteId
           ? item.clave + '__' + item.varianteId + sufijo
           : item.clave + sufijo;
-        lib[claveVista] = { grid: Math.max(def.gridW, def.gridH), gridW: def.gridW, gridH: def.gridH, pixels: def.pixels, sourceImage: def.sourceImage };
+        lib[claveVista] = {
+          grid: Math.max(def.gridW, def.gridH),
+          gridW: def.gridW,
+          gridH: def.gridH,
+          pixels: def.pixels,
+          sourceImage: def.sourceImage,
+          lazyCrop: def.lazyCrop
+        };
         _vistasRegistradas.push(claveVista);
       }
       registradas++;
       if ((++vistasHechas % 4) === 0) { try { await cederHilo(); } catch (e) {} }
+    }
+    if (hoja) hoja.cropSource = null;
+    if (hoja && !rutasAnimadas.has(ruta)) {
+      releaseImage(hoja.storeUrl || ruta);
+      _hojasCache.delete(ruta);
     }
   }
   const maleza = mapa.weed;
@@ -11277,6 +11727,13 @@ async function cargarVistasDeEntidades() {
       .map(v => v.id);
   }
   if (registradas) console.log('[vistas] recorte de ' + registradas + ' vistas en ' + Math.round(performance.now() - _tRecorte) + ' ms');
+  try {
+    window._mesoViewsDebug.registered = registradas;
+    window._mesoViewsDebug.registeredAt = Date.now();
+    window._mesoViewsDebug.croppedDecodedBytes = croppedDecodedBytes;
+    window._mesoViewsDebug.retainedAnimatedSheets = rutasAnimadas.size;
+    window._mesoViewsDebug.materializedCrops = croppedDecodedBytes;
+  } catch (e) {}
   if (registradas) {
     try { clearSpriteBitmaps(); } catch (e) {}
     try { mapCacheDirty = true; } catch (e) {}
@@ -11352,10 +11809,6 @@ function drawWheatIcon(ctx, w, h) {
           if (window.__mesoPreload && window.__mesoPreload.entityPixels) {
             json = window.__mesoPreload.entityPixels;
             console.log('[renderer] entity-pixels: using preloaded data (Electron), icons:', Object.keys(json.icons || json).length);
-          } else {
-            console.warn('[renderer] entity-pixels: __mesoPreload.entityPixels NOT available. Preload may have failed.');
-            console.warn('[renderer] __mesoPreload present:', !!window.__mesoPreload);
-            console.warn('[renderer] __mesoPreload keys:', window.__mesoPreload ? Object.keys(window.__mesoPreload) : 'N/A');
           }
         } catch (e) { console.warn('[renderer] entity-pixels: error checking preload', e); }
 
@@ -11660,6 +12113,25 @@ let playerRadialMode = 'main';
 let playerRadialPointer = { x: 0, y: 0 };
 let playerRadialTimeScaleBackup = null;
 let _horizonView = null;
+const HORIZON_SCENE_URL = 'data/sheets/Paisaje.png';
+let _horizonSceneImage = null;
+let _horizonSceneLoad = null;
+
+function ensureHorizonSceneLoaded() {
+  if (_horizonSceneImage) return Promise.resolve(_horizonSceneImage);
+  if (_horizonSceneLoad) return _horizonSceneLoad;
+  _horizonSceneLoad = loadImage(HORIZON_SCENE_URL, { critical: true })
+    .then(image => {
+      _horizonSceneImage = image;
+      return image;
+    })
+    .catch(error => {
+      _horizonSceneLoad = null;
+      console.error('[horizon] No se pudo cargar el paisaje:', error);
+      return null;
+    });
+  return _horizonSceneLoad;
+}
 
 function loadPlayerActionsConfig() {
   const out = { order: [], hidden: [] };
@@ -11711,6 +12183,7 @@ function closePlayerRadialMenu() {
 
 function startHorizonView() {
   _horizonView = { startedAt: Date.now(), duration: 12000 };
+  void ensureHorizonSceneLoaded();
   player.dir = 'up';
   player._pose = { name: 'idle', until: Date.now() + 12000 };
   notify('Contemplas el horizonte. Pulsa Esc o haz clic para volver.');
@@ -12651,6 +13124,7 @@ function drawPortrait(ctx, w, h) {
 // Con el búfer a resolución real las letras se rasterizan a pantalla completa y
 // se ven nítidas de verdad, no «suavizadas».
 const ESCALA_RENDER_MAX = 2;   // tope: 2× cubre cualquier pantalla HiDPI actual
+const PIXELES_RENDER_MAX = 5_500_000;
 let ESCALA_RENDER = 1;         // píxeles físicos por píxel CSS
 let VISTA_W = 0, VISTA_H = 0;  // tamaño lógico del lienzo (px CSS)
 
@@ -12685,10 +13159,11 @@ function aplicarEscalaRender(g) {
 }
 
 // Escala que pide la pantalla ahora mismo (1 si la nitidez está apagada).
-function escalaDeseada() {
+function escalaDeseada(cssWidth, cssHeight) {
   const dprPantalla = window.devicePixelRatio || 1;
   if (!NITIDEZ_CFG.activa || dprPantalla <= 1) return 1;
-  return Math.max(1, Math.min(ESCALA_RENDER_MAX, dprPantalla));
+  const porPresupuesto = Math.sqrt(PIXELES_RENDER_MAX / Math.max(1, cssWidth * cssHeight));
+  return Math.max(1, Math.min(ESCALA_RENDER_MAX, dprPantalla, porPresupuesto));
 }
 
 function resizeCanvas() {
@@ -12697,7 +13172,7 @@ function resizeCanvas() {
   const floatingPanels = document.body.classList.contains('floating-panels');
   const cssW = Math.max(1, Math.floor(floatingPanels ? main.clientWidth : main.clientWidth - panel.offsetWidth));
   const cssH = Math.max(1, Math.floor(main.clientHeight));
-  const dpr = escalaDeseada();
+  const dpr = escalaDeseada(cssW, cssH);
   ESCALA_RENDER = dpr;
   VISTA_W = cssW; VISTA_H = cssH;
   const bufW = Math.round(cssW * dpr), bufH = Math.round(cssH * dpr);
@@ -15606,6 +16081,7 @@ function isNearRiver(col, row) {
 function isWaterCell(c, r) {
   try {
     if (isBridgeCell(c, r)) return false;
+    if (_celdaInundadaColisionable(c, r)) return true;
     const b = tileBiome[r] && tileBiome[r][c];
     if (b === 'water' || b === 'deep_water') return true;
     return isRiver(c, r);
@@ -15619,7 +16095,8 @@ function movementMultiplier(col, row) {
     if (isBridgeCell(col, row)) return 1;   // el puente es calzada, no agua
     const b = tileBiome[row] && tileBiome[row][col];
     if (b === 'canal_road') return 1; // logistics corridor: full walking speed, treated as road
-    if (b === 'water' || isRiver(col, row)) return 0.35;
+    if (b === 'water' || isRiver(col, row) || _celdaInundadaColisionable(col, row)) return 0.35;
+    if (weather.wetness() > 0.22 && (b === 'road' || b === 'concrete_road')) return 0.94;
     if (b === 'marsh') return 0.70;
     return 1;
   } catch (e) { return 1; }
@@ -18214,21 +18691,41 @@ function shouldShowEntityHealthBar(entity, nowTs) {
 // (decenas de miles de fillRect) para poder animar el agua.
 function drawWaterAnimCell(c, r, now, cameraBusy) {
   try {
+    const sparseSeed = ((Math.imul(c + 17, 73856093) ^ Math.imul(r + 31, 19349663)) >>> 0);
+    const edge =
+      !isWaterPaintCell(c, r - 1) ||
+      !isWaterPaintCell(c + 1, r) ||
+      !isWaterPaintCell(c, r + 1) ||
+      !isWaterPaintCell(c - 1, r);
+    const waterInterior = !edge && (sparseSeed & 3) !== 0;
+    if (waterInterior) return;
+    const neighbours = waterNeighboursFor(c, r, esAguaVisibleParaOrilla);
+    const animationNow = Math.floor(now / 80) * 80;
     const { x, y } = worldToScreen(c, r);
     const seed = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
-    const neighbours = waterNeighboursFor(c, r, (nc, nr) => isWaterPaintCell(nc, nr));
     if (viewMode === 'iso') {
       const { w, h } = getIsoTileSize();
-      drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso: true, neighbours });
+      if (_lluviaFloodCells.size) {
+        drawDiamond(x, y, w, h, getGroundBaseColor('water'), null, null);
+        drawAnimatedWater(ctx, x, y, w, h, animationNow, seed, { iso: true, neighbours, sparse: true, shore: false });
+      } else {
+        drawAnimatedWater(ctx, x, y, w, h, animationNow, seed, { iso: true, neighbours, sparse: !edge });
+      }
     } else {
       const size = getTileSize();
-      drawAnimatedWater(ctx, x, y, size, size, now, seed, { iso: false, neighbours });
+      if (_lluviaFloodCells.size) {
+        ctx.fillStyle = getGroundBaseColor('water');
+        ctx.fillRect(x, y, size, size);
+        drawAnimatedWater(ctx, x, y, size, size, animationNow, seed, { iso: false, neighbours, sparse: true, shore: false });
+      } else {
+        drawAnimatedWater(ctx, x, y, size, size, animationNow, seed, { iso: false, neighbours, sparse: !edge });
+      }
     }
   } catch (e) {}
 }
 
 function drawWaterLiveCell(c, r, x, y, w, h, now, iso) {
-  const neighbours = waterNeighboursFor(c, r, (nc, nr) => isWaterPaintCell(nc, nr));
+  const neighbours = waterNeighboursFor(c, r, esAguaVisibleParaOrilla);
   const seed = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
   const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
   if (iso) drawDiamond(x, y, w, h, getGroundBaseColor('water'), null, null);
@@ -18236,8 +18733,142 @@ function drawWaterLiveCell(c, r, x, y, w, h, now, iso) {
     ctx.fillStyle = getGroundBaseColor('water');
     ctx.fillRect(x, y, w, h);
   }
-  drawWaterTile(ctx, x, y, w, h, neighbours, seed, { iso, urss: isUrss });
-  drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso, neighbours });
+  const shore = _lluviaFloodCells.size === 0;
+  drawWaterTile(ctx, x, y, w, h, neighbours, seed, { iso, urss: isUrss, shore });
+  drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso, neighbours, shore, sparse: !shore });
+}
+
+function esAguaVisibleParaOrilla(c, r) {
+  if (isWaterPaintCell(c, r)) return true;
+  const profundidad = _lluviaFloodCells.get(r * COLS + c) || 0;
+  if (!profundidad) return false;
+  const nivel = (window._weatherState && window._weatherState.riverLevel) || 0;
+  return _opacidadCrecidaPorLluvia(profundidad, nivel) >= 0.1;
+}
+
+function drawRainFloodCell(c, r, now, fallbackPoint) {
+  try {
+    const profundidad = _lluviaFloodCells.get(r * COLS + c);
+    if (!profundidad) return;
+    const nivel = (window._weatherState && window._weatherState.riverLevel) || 0;
+    const alpha = _opacidadCrecidaPorLluvia(profundidad, nivel);
+    if (alpha <= 0.02) return;
+    const point = fallbackPoint || worldToScreen(c, r);
+    const iso = viewMode === 'iso';
+    const size = iso ? getIsoTileSize() : { w: getTileSize(), h: getTileSize() };
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.84;
+    ctx.fillStyle = '#337f9f';
+    if (iso) {
+      ctx.beginPath();
+      ctx.moveTo(point.x, point.y);
+      ctx.lineTo(point.x + size.w / 2, point.y + size.h / 2);
+      ctx.lineTo(point.x, point.y + size.h);
+      ctx.lineTo(point.x - size.w / 2, point.y + size.h / 2);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillRect(point.x, point.y, size.w, size.h);
+    }
+    const sparse = (((c * 73856093) ^ (r * 19349663)) >>> 0) & 3;
+    if (sparse === 0) {
+      const tile = Math.min(size.w, size.h);
+      const phase = Math.floor(now / 120) * 0.0018;
+      ctx.globalAlpha = alpha * 0.32;
+      ctx.strokeStyle = '#d9f2ee';
+      ctx.lineWidth = Math.max(0.8, tile * 0.035);
+      ctx.beginPath();
+      ctx.moveTo(point.x - size.w * 0.25, point.y + size.h * (0.45 + Math.sin(phase + c) * 0.04));
+      ctx.lineTo(point.x + size.w * 0.22, point.y + size.h * (0.45 + Math.sin(phase + c) * 0.04));
+      ctx.stroke();
+    }
+    ctx.restore();
+  } catch (e) { try { ctx.restore(); } catch (_) {} }
+}
+
+function esNpcGuardiaMeteorologico(en) {
+  if (!en) return false;
+  const tipo = String(en.npcType || '').toLowerCase();
+  return en.isGateGuard || en._vigia || en._zonaSigiloId ||
+    tipo === 'guard' || tipo === 'gate_guard' || tipo === 'commander';
+}
+
+function npcOcultoEnRefugio(en) {
+  return !!(en && (en._weatherSheltered ||
+    en.col === -999 || en.row === -999 ||
+    (en._holdUntil && Date.now() < en._holdUntil)));
+}
+
+function actualizarRefugioDeTormenta(en, ahora) {
+  try {
+    const tormenta = !!(window._weatherState && window._weatherState.id === 'storm');
+    if (tormenta && esNpcGuardiaMeteorologico(en) && en.col === -999 && en._prevCol !== undefined) {
+      en.col = en._prevCol || 0; en.row = en._prevRow || 0;
+      en.x = en.col; en.y = en.row;
+      delete en._prevCol; delete en._prevRow; delete en._holdUntil;
+    }
+    if (!tormenta) {
+      if (en._weatherSheltered && en._weatherPrev) {
+        en.col = en._weatherPrev.col;
+        en.row = en._weatherPrev.row;
+        en.x = en._weatherPrev.x;
+        en.y = en._weatherPrev.y;
+        if (en._weatherSpeedOriginal !== undefined) en.speed = en._weatherSpeedOriginal;
+        delete en._weatherSheltered;
+        delete en._weatherPrev;
+        delete en._weatherSpeedOriginal;
+        delete en._weatherShelterDoor;
+        delete en._weatherHideAt;
+        en.nextMove = ahora + 900 + Math.floor(Math.random() * 1800);
+      } else if (en._weatherShelterDoor && !en._weatherSheltered) {
+        delete en.moveTarget;
+        delete en._weatherShelterDoor;
+        if (en._weatherSpeedOriginal !== undefined) en.speed = en._weatherSpeedOriginal;
+        delete en._weatherSpeedOriginal;
+      }
+      return false;
+    }
+    if (en._interiorNpc || esNpcGuardiaMeteorologico(en)) return false;
+    if (en._weatherSheltered) return true;
+    if (en.col === -999 || en.row === -999) return true;
+
+    let puerta = en._weatherShelterDoor;
+    if (!puerta) {
+      let mejor = null, distancia = 9e9;
+      const ex = Number(en.x ?? en.col), ey = Number(en.y ?? en.row);
+      for (const d of (window.INTERIOR_DOORS || [])) {
+        if (!d || !Number.isFinite(d.col) || !Number.isFinite(d.row)) continue;
+        const dd = Math.hypot((d.col + 0.5) - ex, (d.row + 0.5) - ey);
+        if (dd < distancia && dd <= 55) { mejor = d; distancia = dd; }
+      }
+      if (!mejor) {
+        en._weatherSheltered = true;
+        en._weatherPrev = { col: en.col, row: en.row, x: ex, y: ey };
+        en.col = -999; en.row = -999; en.x = -999; en.y = -999;
+        delete en.moveTarget;
+        return true;
+      }
+      puerta = en._weatherShelterDoor = { col: mejor.col, row: mejor.row };
+      en._weatherPrev = { col: en.col, row: en.row, x: ex, y: ey };
+      if (en._weatherSpeedOriginal === undefined) en._weatherSpeedOriginal = en.speed || 1.2;
+      en.speed = Math.max(2.1, (en.speed || 1.2) * 2.15);
+    }
+
+    const ex = Number(en.x ?? en.col), ey = Number(en.y ?? en.row);
+    if (Math.hypot((puerta.col + 0.5) - ex, (puerta.row + 0.5) - ey) <= 2.1) {
+      if (!en._weatherHideAt) en._weatherHideAt = ahora + 180;
+      if (ahora >= en._weatherHideAt) {
+        en._weatherSheltered = true;
+        en._weatherPrev = { col: Math.floor(ex), row: Math.floor(ey), x: ex, y: ey };
+        en.col = -999; en.row = -999; en.x = -999; en.y = -999;
+        delete en.moveTarget;
+      }
+    } else {
+      en.moveTarget = { x: puerta.col + 0.5, y: puerta.row + 0.75 };
+      en.nextMove = ahora + 450;
+    }
+    return true;
+  } catch (e) { return false; }
 }
 
 function drawLiveBiomeTransition(c, r, x, y, w, h, iso) {
@@ -19304,7 +19935,9 @@ function render(frame = null) {
   const realDt = frame ? frame.realDt : Math.min(0.05, (now - lastFrameTime) / 1000);
   if (!frame) lastFrameTime = now;
   // gdt = game delta-time; 0 when paused, scaled otherwise
-  const gdt = realDt * (window._timeScale || 1.0); // game delta-time; 0 when paused, scaled otherwise
+  const gdt = frame && Number.isFinite(frame.simulationDt)
+    ? frame.simulationDt
+    : realDt * (window._timeScale || 1.0);
   // A partir de aquí `dt` es el delta del JUEGO (ya escalado): la cámara lenta
   // (menú del perro, visión de enemigos) frena también NPCs, animales y perro.
   // `realDt` se queda para lo que debe ir a velocidad real (avisos, HUD de FPS).
@@ -19530,7 +20163,7 @@ function render(frame = null) {
     } catch (e) {}
 
   // Update player movement in free mode (continuous)
-  if (!editMode && !worldMapOverlayVisible && !observatory.estaAbierto() && !isPlayerDowned(now) && !isPrologueMovementLocked() && !player._gateCheckLock) {
+  if (!frame && !editMode && !worldMapOverlayVisible && !observatory.estaAbierto() && !isPlayerDowned(now) && !isPrologueMovementLocked() && !player._gateCheckLock) {
     // move player by tiles in small steps to avoid skipping collisions when sprinting
     function applyPlayerMoveTiles(dxTiles, dyTiles) {
       try {
@@ -20080,7 +20713,7 @@ function render(frame = null) {
       ctx.font = '700 10px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'right';
       ctx.fillStyle = 'rgba(255,255,255,0.30)';
-      ctx.fillText(isDaytime ? 'DÍA' : 'NOCHE', hx + hudW - 13, hy + cabecera / 2 + 1);
+      ctx.fillText(weather.state().label.toUpperCase(), hx + hudW - 13, hy + cabecera / 2 + 1);
       ctx.restore();
       // ── Barras finas: vitalidad, hambre, sed ──
       const barras = [
@@ -20635,7 +21268,11 @@ function render(frame = null) {
     for (let c = minC; c <= maxC; c++) {
       // Con la caché puesta, del terreno sólo queda animar el agua.
       if (_terrainCached || _overviewTerrain) {
-        if (_terrainCached && isWaterPaintCell(c, r)) drawWaterAnimCell(c, r, now, cameraBusy);
+        if (_lluviaFloodCells.has(r * COLS + c)) {
+          drawRainFloodCell(c, r, now);
+        } else if (_terrainCached && isWaterPaintCell(c, r)) {
+          drawWaterAnimCell(c, r, now, cameraBusy);
+        }
         continue;
       }
       const { x, y } = worldToScreen(c, r);
@@ -20751,10 +21388,14 @@ function render(frame = null) {
           ctx.strokeRect(x, y, tileSize, tileSize);
         }
       }
+      if (!isWaterPaintCell(c, r)) drawRainFloodCell(c, r, now, { x, y });
     }
   }
 
   // Marcas sobre el terreno: van debajo de árboles, edificios y personajes.
+  try {
+    if (!window.currentInterior) weather.drawGround(ctx, W, H, worldToScreen, tileSize, viewMode === 'iso');
+  } catch (e) {}
   try {
     if (!window.currentInterior) fx.drawGround(ctx, W, H);
   } catch (e) {}
@@ -20882,7 +21523,7 @@ function render(frame = null) {
   const _entityList = window.currentInterior ? (() => {
     _entityVisibleScratch.length = 0;
     for (let i = 0; i < _entitySource.length; i++) {
-      if (_entitySource[i]) _entityVisibleScratch.push(_entitySource[i]);
+      if (_entitySource[i] && !npcOcultoEnRefugio(_entitySource[i])) _entityVisibleScratch.push(_entitySource[i]);
     }
     return _sortEntities(_entityVisibleScratch);
   })() : (() => {
@@ -20899,6 +21540,7 @@ function render(frame = null) {
     for (let i = 0; i < candidates.length; i++) {
       const e = candidates[i];
       if (!e) continue;
+      if (npcOcultoEnRefugio(e)) continue;
       if (_skipFarVisualEntity(e)) { _lodSkippedEntities++; continue; }
       const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
       const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
@@ -20918,7 +21560,7 @@ function render(frame = null) {
   // así que al vaciarla cae en el mismo sitio del orden pero sin pixelar.
   const _pintarJugador = () => { try { drawPlayer(); drawPlayerHealth(); } catch (e) {} };
   _entityList.forEach(ent => {
-    if (!ent) return;
+    if (!ent || npcOcultoEnRefugio(ent)) return;
     // El JUGADOR se dibuja en su turno dentro de esta misma lista ordenada por
     // profundidad: así un aldeano o un animal que va DELANTE lo tapa y uno que va
     // detrás queda tapado. Antes se pintaba siempre después, así que nada podía
@@ -21744,9 +22386,10 @@ function render(frame = null) {
         const subtype = ent.subtype || '';
         const scale = ent.size || 1;
         if (subtype === 'statue') {
-          if (!hasRegisteredSprite('statue')) return;
+          const statueSprite = claveDeArteDeArbol('statue');
+          if (!statueSprite) return;
           drawEntitySpriteAt(
-            'statue',
+            statueSprite,
             x + tileSize * 0.5,
             y + tileSize * 0.98,
             tileSize * 1.05 * scale,
@@ -22058,29 +22701,6 @@ function render(frame = null) {
     } catch (e) {}
   });
 
-  // Smoothly advance rabbits toward moveTarget (so movement looks natural)
-  try {
-    for (let i = rabbits.length - 1; i >= 0; i--) {
-      const rab = rabbits[i];
-      if (!rab) continue;
-      if (isDownedEntity(rab, now)) {
-        if (rab.moveTarget) delete rab.moveTarget;
-        continue;
-      }
-      if (rab.moveTarget) {
-        const dx = rab.moveTarget.x - rab.x;
-        const dy = rab.moveTarget.y - rab.y;
-        const dist = Math.hypot(dx, dy) || 0.0001;
-        const speedTiles = rab.speed || 1.0;
-        const step = speedTiles * dt;
-        if (dist <= step) { rab.x = rab.moveTarget.x; rab.y = rab.moveTarget.y; rab.col = Math.floor(rab.x); rab.row = Math.floor(rab.y); delete rab.moveTarget; }
-        else { rab.x += (dx / dist) * step; rab.y += (dy / dist) * step; rab.col = Math.floor(rab.x); rab.row = Math.floor(rab.y); }
-        // record last X so facing persists when no moveTarget
-        try { rab._lastX = rab.x; } catch (e) {}
-      }
-    }
-  } catch (e) {}
-
   // ── FOXES ───────────────────────────────────────────────
   try {
     foxes.forEach(fox => {
@@ -22372,73 +22992,6 @@ function render(frame = null) {
       ctx.arc(sx, sy, 8 + (1 - t) * 10, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-    }
-  } catch (e) {}
-
-  // Rabbit AI: move each rabbit on its own timer to slow movement
-  const nowRab = now;
-  for (let i = rabbits.length - 1; i >= 0; i--) {
-    const rab = rabbits[i];
-    if (isDownedEntity(rab, nowRab)) continue;
-    if (!rab.nextMove) rab.nextMove = nowRab + 1000 + Math.floor(Math.random()*3000);
-    if (nowRab >= rab.nextMove) {
-      rab.nextMove = nowRab + 1500 + Math.floor(Math.random()*4000);
-      const tries = 6;
-      for (let t = 0; t < tries; t++) {
-        const dcol = Math.floor(Math.random()*3)-1;
-        const drow = Math.floor(Math.random()*3)-1;
-        const nc = rab.col + dcol;
-        const nr = rab.row + drow;
-        if (nc >= 0 && nc < COLS && nr >= 0 && nr < ROWS && !grid[nr][nc] && !isRiver(nc)) {
-          try { rab.moveTarget = { x: nc + 0.5, y: nr + 0.5 }; } catch (e) { rab.col = nc; rab.row = nr; }
-          break;
-        }
-      }
-    }
-  }
-
-  // Fox AI: similar roaming but slightly faster and with its own timer
-  try {
-    const nowFox = now;
-    for (let i = foxes.length - 1; i >= 0; i--) {
-      const fx = foxes[i];
-      if (isDownedEntity(fx, nowFox)) continue;
-      if (!fx.nextMove) fx.nextMove = nowFox + 800 + Math.floor(Math.random()*3000);
-      if (nowFox >= fx.nextMove) {
-        fx.nextMove = nowFox + 1000 + Math.floor(Math.random()*3500);
-        const tries = 6;
-        for (let t = 0; t < tries; t++) {
-          const dcol = Math.floor(Math.random()*3)-1;
-          const drow = Math.floor(Math.random()*3)-1;
-          const nc = fx.col + dcol;
-          const nr = fx.row + drow;
-          if (nc >= 0 && nc < COLS && nr >= 0 && nr < ROWS && !grid[nr][nc] && !isRiver(nc)) {
-            try { fx.moveTarget = { x: nc + 0.5, y: nr + 0.5 }; } catch (e) { fx.col = nc; fx.row = nr; }
-            break;
-          }
-        }
-      }
-    }
-  } catch (e) { /* ignore fox AI errors */ }
-
-  // Smooth fox movement (interpolate towards moveTarget)
-  try {
-    for (let i = foxes.length - 1; i >= 0; i--) {
-      const fx = foxes[i];
-      if (!fx) continue;
-      if (isDownedEntity(fx, now)) continue;
-      if (typeof fx.x !== 'number') fx.x = fx.col;
-      if (typeof fx.y !== 'number') fx.y = fx.row;
-      if (fx.moveTarget) {
-        const dx = fx.moveTarget.x - fx.x, dy = fx.moveTarget.y - fx.y;
-        const dist = Math.hypot(dx, dy) || 0.0001;
-        const speedTiles = fx.speed || 1.4;
-        const step = speedTiles * dt;
-        if (dist <= step) { fx.x = fx.moveTarget.x; fx.y = fx.moveTarget.y; fx.col = Math.floor(fx.x); fx.row = Math.floor(fx.y); delete fx.moveTarget; }
-        else { fx.x += (dx / dist) * step; fx.y += (dy / dist) * step; fx.col = Math.floor(fx.x); fx.row = Math.floor(fx.y); }
-        // record last X so facing persists when no moveTarget
-        try { fx._lastX = fx.x; } catch (e) {}
-      }
     }
   } catch (e) {}
 
@@ -23203,7 +23756,7 @@ function render(frame = null) {
   // freno (`shouldUpdateEntity`, 800-1000 ms), así que esto sólo evita recorrer las
   // ~1.400 entidades 60 veces por segundo para, como mucho, actualizar un puñado
   // de NPC. Medido: 1,3-2 ms por fotograma que se ahorran.
-  const _npcSimToca = (now - _npcSimAt) >= 200;
+  const _npcSimToca = gdt > 0 && (now - _npcSimAt) >= 200;
   if (_npcSimToca) _npcSimAt = now;
   if (_npcSimToca) {
   // process NPC tasks (simple simulated executor)
@@ -23211,6 +23764,7 @@ function render(frame = null) {
     const nowTick = now;
     for (const en of entities) {
       if (!en || !en.id || en.id.indexOf('npc-') !== 0) continue;
+      if (en._weatherSheltered || actualizarRefugioDeTormenta(en, nowTick)) continue;
       // skip processing tasks for very distant NPCs (throttled)
       try { if (!shouldUpdateEntity(en, { near: 4, far: 40, baseIntervalMs: 800 })) continue; } catch (e) {}
       if (!en.task) continue;
@@ -23243,6 +23797,9 @@ function render(frame = null) {
     for (let i = entities.length - 1; i >= 0; i--) {
       const en = entities[i];
       if (!en || !en.id || en.id.indexOf('npc-') !== 0) continue;
+      if (actualizarRefugioDeTormenta(en, nowNpc)) {
+        continue;
+      }
       if (isDownedEntity(en, nowNpc)) continue;
       try { speakNpcOnPlayerPass(en, nowNpc); } catch (e) {}
       // throttle AI updates for distant NPCs (story NPCs are always updated)
@@ -23309,7 +23866,7 @@ function render(frame = null) {
         }
       }
       // NPCs sleep at night (22:00 - 05:00): they stay hidden inside their house
-      const isNightNpc = (dayHour >= 22 || dayHour < 5);
+      const isNightNpc = (dayHour >= 22 || dayHour < 5) && !esNpcGuardiaMeteorologico(en);
       if (isNightNpc && !en._interiorNpc) {
         if (en.col !== -999) {
           en._prevCol = en.col; en._prevRow = en.row;
@@ -23324,7 +23881,16 @@ function render(frame = null) {
         delete en._prevCol; delete en._prevRow;
       }
       if (en._holdUntil && nowNpc < en._holdUntil) continue;
-      if (en._holdUntil && nowNpc >= en._holdUntil) delete en._holdUntil;
+      if (en._holdUntil && nowNpc >= en._holdUntil) {
+        delete en._holdUntil;
+        if (en._houseReturn) {
+          en.col = en._houseReturn.col;
+          en.row = en._houseReturn.row;
+          en.x = en._houseReturn.x;
+          en.y = en._houseReturn.y;
+          delete en._houseReturn;
+        }
+      }
 
       if (en._panicUntil && nowNpc >= en._panicUntil) delete en._panicUntil;
       if (en._fleeFromPlayerUntil && nowNpc >= en._fleeFromPlayerUntil) delete en._fleeFromPlayerUntil;
@@ -23447,11 +24013,12 @@ function render(frame = null) {
           }
         }
         // NPC house-enter behavior: occasionally enter a nearby house
-        if (!window.currentInterior && Math.random() < 0.03 && en.villageId && window.INTERIOR_DOORS) {
+        if (!window.currentInterior && !esNpcGuardiaMeteorologico(en) && Math.random() < 0.03 && en.villageId && window.INTERIOR_DOORS) {
           const nearDoor = window.INTERIOR_DOORS.find(d => Math.abs(d.col - en.col) + Math.abs(d.row - en.row) <= 2);
           if (nearDoor) {
             en._holdUntil = nowNpc + 12000 + Math.floor(Math.random() * 20000);
-            en.col = -999; en.row = -999; // hide off-map temporarily
+            en._houseReturn = { col: en.col, row: en.row, x: en.x, y: en.y };
+            en.col = -999; en.row = -999; en.x = -999; en.y = -999;
             if (en.moveTarget) delete en.moveTarget;
             continue;
           }
@@ -23481,6 +24048,7 @@ function render(frame = null) {
   // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
   try { drawFocusPing(); } catch (e) {}
   try { drawCloudOverlay(ctx, W, H, now); } catch (e) {}
+  try { if (!window.currentInterior && !worldMapOverlayVisible) weather.drawOverlay(ctx, W, H, realDt); } catch (e) {}
   camX -= _shakeOffX;
   camY -= _shakeOffY;
   // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
@@ -25692,7 +26260,7 @@ function setupCharacterSelection() {
   }
   // If we have a saved player position but no saved character selection, assume default preset
   const hasSavedPos = !!localStorage.getItem('meso.playerPos');
-  const hasAppState = !!localStorage.getItem(APP_STATE_KEY);
+  const hasAppState = !!indexedSaveState || !!localStorage.getItem(APP_STATE_KEY);
   // If a full app state exists, it likely already restored player info via loadAppState(),
   // so avoid overwriting the restored player appearance here. Only auto-apply default preset
   // when there's a legacy saved position but no full app state and no saved selection.
@@ -26708,6 +27276,85 @@ function createMenuBar() {
   devMenu.appendChild(devViewHdr); devMenu.appendChild(devViewRow);
   devViewOrthoBtn.addEventListener('click', () => { setViewMode('ortho'); });
   devViewIsoBtn.addEventListener('click', () => { setViewMode('iso'); });
+
+  const devWeatherButton = document.createElement('button');
+  devWeatherButton.id = 'btn-dev-weather-tester';
+  devWeatherButton.textContent = 'Probar condiciones climatológicas';
+  devWeatherButton.className = 'tool-btn';
+  devWeatherButton.style.cssText = 'display:block;width:100%;margin:8px 0 6px;text-align:left;';
+  const devWeatherPanel = document.createElement('div');
+  devWeatherPanel.id = 'dev-weather-tester';
+  devWeatherPanel.hidden = true;
+  devWeatherPanel.style.cssText = 'padding:8px;border:1px solid rgba(255,210,122,0.18);border-radius:5px;background:rgba(255,255,255,0.035);';
+  const weatherDurationLabel = document.createElement('label');
+  weatherDurationLabel.style.cssText = 'display:block;font-size:12px;margin-bottom:6px;';
+  weatherDurationLabel.textContent = 'Duración (segundos del juego): ';
+  const weatherDuration = document.createElement('input');
+  weatherDuration.type = 'number';
+  weatherDuration.min = '8';
+  weatherDuration.max = '1800';
+  weatherDuration.step = '5';
+  weatherDuration.value = '180';
+  weatherDuration.style.cssText = 'width:76px;margin-left:4px;';
+  weatherDurationLabel.appendChild(weatherDuration);
+  devWeatherPanel.appendChild(weatherDurationLabel);
+  const weatherGrid = document.createElement('div');
+  weatherGrid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:5px;';
+  const weatherChoices = [
+    ['clear', 'Despejado', 0],
+    ['cloudy', 'Nublado', 0],
+    ['fog', 'Niebla', 0.05],
+    ['drizzle', 'Llovizna', 0.32],
+    ['rain', 'Lluvia', 0.62],
+    ['storm', 'Tormenta', 1]
+  ];
+  weatherChoices.forEach(([id, label, wetness]) => {
+    const button = document.createElement('button');
+    button.id = `btn-dev-weather-${id}`;
+    button.textContent = label;
+    button.className = 'tool-btn';
+    button.addEventListener('click', () => {
+      try {
+        if (!window.MESO_CLIMA) {
+          notify('El sistema meteorológico no está disponible.');
+          return;
+        }
+        const duration = Math.max(8, Number(weatherDuration.value) || 180);
+        window.MESO_CLIMA.tiempo(id, duration);
+        window.MESO_CLIMA.humedad(wetness);
+        notify(`Clima de prueba: ${label} (${duration}s).`);
+      } catch (error) {
+        console.warn('No se pudo aplicar el clima de prueba', id, error);
+        notify('No se pudo cambiar el clima.');
+      }
+    });
+    weatherGrid.appendChild(button);
+  });
+  devWeatherPanel.appendChild(weatherGrid);
+  const weatherStateButton = document.createElement('button');
+  weatherStateButton.textContent = 'Ver estado climático';
+  weatherStateButton.className = 'tool-btn';
+  weatherStateButton.style.cssText = 'display:block;width:100%;margin-top:6px;';
+  weatherStateButton.addEventListener('click', () => {
+    try {
+      const estado = window.MESO_CLIMA && window.MESO_CLIMA.estado();
+      const actual = estado && estado.atmosfera;
+      if (!actual) { notify('No hay estado meteorológico disponible.'); return; }
+      notify(`${actual.label} · humedad ${Math.round(actual.wetness * 100)}% · río ${Math.round(actual.riverLevel * 100)}%`);
+    } catch (error) {
+      notify('No se pudo consultar el clima.');
+    }
+  });
+  devWeatherPanel.appendChild(weatherStateButton);
+  devWeatherButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    devWeatherPanel.hidden = !devWeatherPanel.hidden;
+    devWeatherButton.textContent = devWeatherPanel.hidden
+      ? 'Probar condiciones climatológicas'
+      : 'Ocultar pruebas meteorológicas';
+  });
+  devMenu.appendChild(devWeatherButton);
+  devMenu.appendChild(devWeatherPanel);
 
   const devEventsHdr = document.createElement('div');
   devEventsHdr.textContent = 'Eventos aleatorios';
@@ -28525,7 +29172,7 @@ function loadPlayerPos() {
     // if no direct playerPos key, try appState backup
     if (!raw) {
       try {
-        const s = JSON.parse(localStorage.getItem(APP_STATE_KEY) || 'null');
+        const s = indexedSaveState || JSON.parse(localStorage.getItem(APP_STATE_KEY) || 'null');
         if (s && s.player) raw = JSON.stringify(s.player);
       } catch (e) { raw = null; }
     }
@@ -28648,13 +29295,13 @@ function drawTreeTemplateSway(tpl, scale, cx, cy, bendPx) {
 // escala de huella, el tope de altura, los ajustes de depuración, el save/restore
 // y los contadores: con ~600 árboles visibles en isométrico eso son milisegundos
 // tirados (medido: 14 ms sólo en la sección `arboles`). Aquí es: caché + drawImage.
-function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase) {
+function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase, staticFrame = false) {
   try {
     const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[clave];
     if (!def || ((!Array.isArray(def.pixels) || !def.pixels.length) && !def.sourceImage)) return false;
     const gw = def.gridW || def.grid || 9;
     const gh = def.gridH || def.grid || 9;
-    const swayPx = Math.sin(Date.now() * 0.0016 + (Number(fase) || 0)) * 0.8 * windStrength();
+    const swayPx = staticFrame ? 0 : Math.sin(Date.now() * 0.0016 + (Number(fase) || 0)) * 0.8 * windStrength();
     if (def.sourceImage && _tinteSequiaPaso <= 0) {
       const offX = cx - ancho / 2;
       const offY = cyBase - alto + alto * 0.08;
@@ -28708,8 +29355,19 @@ function drawTreesVisible() {
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
   const veryLowDetail = zoom < 0.30;
-  const entityTreeCells = new Set();
+  let entityTreeCells = window._entityTreeCells;
+  const shouldRebuildTreeCells =
+    !entityTreeCells ||
+    window._entityTreeCellsCount !== entities.length ||
+    nowTrees - (window._entityTreeCellsAt || 0) > 1000;
+  if (shouldRebuildTreeCells) {
+    entityTreeCells = new Set();
+    window._entityTreeCells = entityTreeCells;
+    window._entityTreeCellsCount = entities.length;
+    window._entityTreeCellsAt = nowTrees;
+  }
   for (const ent of entities || []) {
+    if (!shouldRebuildTreeCells) break;
     if (!ent || ent.kind !== 'tree') continue;
     const col = Number.isFinite(ent.col) ? Math.floor(ent.col) : Math.floor(Number(ent.x) || 0);
     const row = Number.isFinite(ent.row) ? Math.floor(ent.row) : Math.floor(Number(ent.y) || 0);
@@ -28772,7 +29430,7 @@ function drawTreesVisible() {
         const fase = treeSwayPhase(c, r);
         if (!veryLowDetail && r >= _treePlayerRow) {
           window._deferredForestTrees.push({ arte: claveArteBosque, w: ancho, h: alto, cx, cy: cy + 2, depth: r + 1, col: c, row: r, fase });
-        } else if (!dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase)) {
+        } else if (!dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85)) {
           drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, { noShadow: true, sway: 0.8, phase: fase, plantTint: true });
         }
         continue;
@@ -29464,7 +30122,7 @@ function showStartMenu(force) {
     const portraitWrap = document.createElement('div'); portraitWrap.style.width = '100%'; portraitWrap.style.display = 'flex'; portraitWrap.style.justifyContent = 'center';
     const portraitCanvas = document.createElement('canvas'); portraitCanvas.id = 'main-menu-portrait'; portraitCanvas.width = 96; portraitCanvas.height = 96; portraitCanvas.style.width = '96px'; portraitCanvas.style.height = '96px'; portraitCanvas.style.imageRendering = 'pixelated'; portraitCanvas.style.borderRadius = '6px'; portraitCanvas.style.background = '#111'; portraitWrap.appendChild(portraitCanvas);
     right.appendChild(portraitWrap);
-    const info = document.createElement('div'); info.style.fontSize = '12px'; info.style.color = '#ddd'; info.innerHTML = '<b>Última partida:</b><br/>' + (localStorage.getItem(APP_STATE_KEY) ? 'Guardada en local' : 'No hay partida guardada');
+    const info = document.createElement('div'); info.style.fontSize = '12px'; info.style.color = '#ddd'; info.innerHTML = '<b>Última partida:</b><br/>' + ((indexedSaveState || localStorage.getItem(APP_STATE_KEY)) ? 'Guardada en IndexedDB' : 'No hay partida guardada');
     right.appendChild(info);
     const quickTips = document.createElement('div'); quickTips.id = 'main-menu-quicktips'; quickTips.style.fontSize='12px'; quickTips.style.color='#bbb';
     const quickTipItems = getEpochUiProfile(window._currentEpoch || 'mesopotamia').quickTips || [];
@@ -29486,8 +30144,7 @@ function showStartMenu(force) {
     btnLoad.addEventListener('click', async () => {
       let prog = null;
       try {
-        const raw = localStorage.getItem(APP_STATE_KEY);
-        if (!raw) { notify('No hay partida guardada.'); return; }
+        if (!indexedSaveState && !localStorage.getItem(APP_STATE_KEY)) { notify('No hay partida guardada.'); return; }
         setWorldLoading(true);
         prog = showProgressOverlay('Preparando partida...');
         // small delay to ensure overlay renders
@@ -29526,7 +30183,9 @@ function showStartMenu(force) {
 
     btnNew.addEventListener('click', () => {
       try {
-        localStorage.removeItem(APP_STATE_KEY); localStorage.removeItem('meso.playerPos'); localStorage.removeItem('meso.spawned_npcs');
+        indexedSaveState = null;
+        indexedSaveWrite = indexedSaveWrite.then(deleteIndexedSave).catch(() => {});
+        localStorage.removeItem(APP_STATE_KEY); localStorage.removeItem(APP_STATE_INDEXED_MARKER); localStorage.removeItem('meso.playerPos'); localStorage.removeItem('meso.spawned_npcs');
         try { sessionStorage.removeItem('meso.panelsSession'); } catch (e) {}
         localStorage.setItem('meso.forceNew','1');
         overlay.remove();
@@ -33239,11 +33898,15 @@ function composeCloudFrame(W, H, now, strength, zoomFar) {
 }
 
 function drawCloudOverlay(drawCtx, W, H, now) {
-  if (zoom >= 0.72 || window.currentInterior || worldMapOverlayVisible) return;
+  if (window.currentInterior || worldMapOverlayVisible) return;
+  const climate = weather.state();
+  if (climate.cloud < 0.08 && climate.fog < 0.05) return;
   ensureCloudSheets();
-  const strength = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
+  const zoomDistance = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
+  const closeView = 0.12 + zoomDistance * 0.88;
+  const strength = Math.max(0, Math.min(1, climate.cloud * closeView));
   if (strength <= 0) return;
-  const cloudFrame = composeCloudFrame(W, H, now, strength, 1 - zoom / 0.72);
+  const cloudFrame = composeCloudFrame(W, H, now, strength, zoomDistance);
   if (!cloudFrame) return;
 
   drawCtx.save();
@@ -33488,82 +34151,65 @@ function drawHorizonView(ctx, W, H) {
   const fadeIn = Math.min(1, elapsed / 650);
   const fadeOut = Math.min(1, (view.duration - elapsed) / 900);
   const alpha = Math.min(fadeIn, fadeOut);
-  const horizon = Math.round(H * 0.58);
-  const hour = ((Number(dayHour) % 24) + 24) % 24;
-  const isDay = hour >= 6 && hour < 19;
-  const daylight = Math.max(0, Math.min(1, (hour - 6) / 13));
-
   ctx.save();
-  ctx.globalAlpha = alpha;
+  const horizon = Math.round(H * 0.56);
   const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-  if (isDay) {
-    sky.addColorStop(0, hour < 9 || hour > 17 ? '#6F8FA8' : '#74B8DF');
-    sky.addColorStop(0.58, hour < 9 || hour > 17 ? '#D39A68' : '#B9D9E5');
-    sky.addColorStop(1, '#F4CA78');
-  } else {
-    sky.addColorStop(0, '#071125');
-    sky.addColorStop(0.68, '#172A43');
-    sky.addColorStop(1, '#76546A');
-  }
+  sky.addColorStop(0, '#39475a');
+  sky.addColorStop(0.48, '#78808b');
+  sky.addColorStop(1, '#d3a37c');
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, W, horizon);
+  ctx.fillRect(0, 0, W, H);
 
-  if (isDay) {
-    const sunX = W * (0.08 + daylight * 0.84);
-    const sunY = horizon - Math.sin(daylight * Math.PI) * H * 0.32 - 18;
-    const radius = Math.max(22, Math.min(W, H) * 0.045);
-    const glow = ctx.createRadialGradient(sunX, sunY, radius * 0.2, sunX, sunY, radius * 4.2);
-    glow.addColorStop(0, 'rgba(255,244,183,0.9)');
-    glow.addColorStop(0.22, 'rgba(255,211,104,0.45)');
-    glow.addColorStop(1, 'rgba(255,184,68,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, radius * 4.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFF0AF';
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, radius, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = '#E7ECF4';
-    for (let i = 0; i < 42; i++) {
-      const x = ((i * 173.3) % W);
-      const y = 20 + ((i * 83.7) % Math.max(40, horizon - 40));
-      const r = 0.6 + (i % 3) * 0.45;
-      ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(elapsed * 0.002 + i));
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = alpha;
-    const moonX = W * 0.72;
-    const moonY = H * 0.2;
-    ctx.fillStyle = '#F2EBD2';
-    ctx.beginPath();
-    ctx.arc(moonX, moonY, 20, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const ground = ctx.createLinearGradient(0, horizon, 0, H);
-  ground.addColorStop(0, isDay ? '#6E7545' : '#162218');
-  ground.addColorStop(1, isDay ? '#2C321E' : '#080D0A');
-  ctx.fillStyle = ground;
-  ctx.fillRect(0, horizon, W, H - horizon);
-  ctx.fillStyle = 'rgba(30,39,24,0.94)';
+  const sunX = W * 0.58;
+  const sunY = H * 0.27;
+  const sunRadius = Math.max(26, Math.min(W, H) * 0.065);
+  const sunGlow = ctx.createRadialGradient(
+    sunX, sunY, sunRadius * 0.2,
+    sunX, sunY, sunRadius * 4.5
+  );
+  sunGlow.addColorStop(0, 'rgba(255,245,191,0.95)');
+  sunGlow.addColorStop(0.24, 'rgba(255,216,125,0.45)');
+  sunGlow.addColorStop(1, 'rgba(255,190,96,0)');
+  ctx.fillStyle = sunGlow;
   ctx.beginPath();
-  ctx.moveTo(0, horizon + 8);
-  for (let x = 0; x <= W; x += 26) {
-    const ridge = Math.sin(x * 0.013) * 18 + Math.sin(x * 0.031) * 9;
-    ctx.lineTo(x, horizon - ridge);
-  }
-  ctx.lineTo(W, horizon + 28);
-  ctx.lineTo(0, horizon + 28);
-  ctx.closePath();
+  ctx.arc(sunX, sunY, sunRadius * 4.5, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#fff0ae';
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = alpha;
+  if (_horizonSceneImage && _horizonSceneImage.width > 0 && _horizonSceneImage.height > 0) {
+    const imageRatio = _horizonSceneImage.width / _horizonSceneImage.height;
+    const screenRatio = W / H;
+    let sourceX = 0;
+    let sourceY = 0;
+    let sourceWidth = _horizonSceneImage.width;
+    let sourceHeight = _horizonSceneImage.height;
+    if (imageRatio > screenRatio) {
+      sourceWidth = sourceHeight * screenRatio;
+      sourceX = (_horizonSceneImage.width - sourceWidth) * 0.5;
+    } else if (imageRatio < screenRatio) {
+      sourceHeight = sourceWidth / screenRatio;
+      sourceY = (_horizonSceneImage.height - sourceHeight) * 0.5;
+    }
+    const previousSmoothing = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      _horizonSceneImage,
+      sourceX, sourceY, sourceWidth, sourceHeight,
+      0, 0, W, H
+    );
+    ctx.imageSmoothingEnabled = previousSmoothing;
+  } else {
+    ctx.fillStyle = '#17212d';
+    ctx.fillRect(0, 0, W, H);
+  }
 
   const vignette = ctx.createRadialGradient(W * 0.5, H * 0.46, H * 0.15, W * 0.5, H * 0.46, Math.max(W, H) * 0.72);
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(0,0,0,0.58)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.34)');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, W, H);
 
@@ -33571,7 +34217,7 @@ function drawHorizonView(ctx, W, H) {
   ctx.font = '600 14px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
-  ctx.fillText(isDay ? 'El sol cruza el horizonte' : 'Aún no ha salido el sol', W * 0.5, H - 38);
+  ctx.fillText(_horizonSceneImage ? 'Contemplas el horizonte' : 'Cargando el paisaje…', W * 0.5, H - 38);
   ctx.fillStyle = 'rgba(255,255,255,0.68)';
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillText('Esc o clic para volver', W * 0.5, H - 20);
@@ -36003,7 +36649,8 @@ try {
 // ═══════════════════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════════════════
-function init() {
+async function init() {
+  await indexedSaveReady;
   try { console.log('game-engine: init start'); if (window._onEngineProgress) try { window._onEngineProgress(3, 'Inicializando motor...'); } catch (e) {} } catch (e) {}
   window._hidePanelsOnNewGameStart = false;
   const isStandaloneEditor = !!window._standaloneEditorMode;
@@ -36111,7 +36758,8 @@ function init() {
     }
     
     const forceNewGame = localStorage.getItem('meso.forceNew') === '1';
-    const hasSavedAppState = !!localStorage.getItem(APP_STATE_KEY);
+    const hasSavedAppState = !!indexedSaveState || !!localStorage.getItem(APP_STATE_KEY) ||
+      localStorage.getItem(APP_STATE_INDEXED_MARKER) === '1';
     // AUTO-RESTAURACIÓN DE LA ÚLTIMA PARTIDA
     // Antes bastaba con que existiera un guardado: al abrir el juego NUNCA se
     // veía el menú, se entraba directamente en el mundo de la sesión anterior y
@@ -36565,7 +37213,58 @@ function iniciarSequia(horas) {
   SEQUIA.dur = dur;
   SEQUIA.finAvisada = false;
   SEQUIA.nivel = 0;
+  if (weather.state().id === 'rain' || weather.state().id === 'storm' || weather.state().id === 'drizzle') {
+    weather.force('clear', 90);
+  }
   return { dur, horas: +(dur * 24 / DAY_SECONDS).toFixed(1) };
+}
+
+function _celdaPuedeEncharcarse(c, r) {
+  try {
+    if (c < 1 || r < 1 || c >= COLS - 1 || r >= ROWS - 1) return false;
+    const biome = tileBiome[r] && tileBiome[r][c];
+    if (!['alluvial', 'grass', 'steppe', 'riparian', 'forest'].includes(biome)) return false;
+    if (grid[r] && grid[r][c]) return false;
+    if (isWaterPaintCell(c, r) || isBridgeCell(c, r)) return false;
+    const h = heightMap[r] && Number(heightMap[r][c]);
+    return !Number.isFinite(h) || h < 0.48;
+  } catch (e) { return false; }
+}
+
+function _sincronizarCrecidaPorLluvia(nivel) {
+  try {
+    const profundidadDeseada = nivel < 0.18 ? 0
+      : nivel < 0.48 ? 1
+      : nivel < 0.76 ? 2
+      : 3;
+    const profundidad = crecidaActiva() ? 0 : profundidadDeseada;
+    if (profundidad !== _lluviaFloodDepth) {
+      const celdasAnteriores = _lluviaFloodCells.size;
+      _lluviaFloodDepth = profundidad;
+      _lluviaFloodCells.clear();
+      if (profundidad > 0 && !crecidaActiva()) {
+        for (const cel of celdasQueAniegaLaCrecida(profundidad)) {
+          _lluviaFloodCells.set(cel.r * COLS + cel.c, cel.profundidad);
+        }
+        notify('El río crece con la lluvia y empieza a ocupar la vega.');
+        addLog(`El río sube por la lluvia (${_lluviaFloodCells.size} celdas, nivel ${profundidad}).`);
+      } else if (profundidad === 0 && celdasAnteriores > 0) {
+        notify('El nivel del río vuelve a la normalidad.');
+      }
+    }
+    try { window._lluviaRiverLevel = profundidad; } catch (e) {}
+  } catch (e) {}
+}
+
+function _opacidadCrecidaPorLluvia(profundidad, nivel) {
+  const inicio = profundidad === 1 ? 0.18 : profundidad === 2 ? 0.42 : 0.67;
+  return Math.max(0.12, Math.min(1, (nivel - inicio) / 0.28));
+}
+
+function _celdaInundadaColisionable(c, r) {
+  const profundidad = _lluviaFloodCells.get(r * COLS + c) || 0;
+  return profundidad > 0 &&
+    _opacidadCrecidaPorLluvia(profundidad, (window._weatherState && window._weatherState.riverLevel) || 0) >= 0.72;
 }
 
 function tickClima(dt) {
@@ -36592,7 +37291,24 @@ function tickClima(dt) {
       // sequía), no en cada fotograma: el HUD de colonia no se repinta solo.
       try { if (typeof actualizarHudDeColonia === 'function') actualizarHudDeColonia(); } catch (e) {}
     }
+    const clima = weather.update(d, {
+      maxPuddles: veryLowDetailWeatherBudget(),
+      canHoldPuddle: _celdaPuedeEncharcarse,
+      sampleCell: () => {
+        const radio = 14;
+        return {
+          c: Math.max(1, Math.min(COLS - 2, Math.floor((player.x || 0) + (Math.random() * 2 - 1) * radio))),
+          r: Math.max(1, Math.min(ROWS - 2, Math.floor((player.y || 0) + (Math.random() * 2 - 1) * radio)))
+        };
+      }
+    });
+    _sincronizarCrecidaPorLluvia(clima.riverLevel);
+    try { window._weatherState = clima; } catch (e) {}
   } catch (e) {}
+}
+
+function veryLowDetailWeatherBudget() {
+  return typeof zoom === 'number' && zoom < 0.35 ? 36 : 80;
 }
 
 // Tinte de sequía sobre un lienzo ya dibujado. `source-atop` respeta la silueta
@@ -37226,7 +37942,10 @@ try {
     saqueadores: () => iniciarSaqueo(_focoParaEvento('raiders')),
     terminarFestival,
     nivel: () => nivelSequiaActual(),
-    estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso }),
+    tiempo: (tipo, segundos) => weather.force(tipo, segundos),
+    humedad: valor => { weather.setWetness(valor); return weather.wetness(); },
+    estados: () => weather.states,
+    estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso, atmosfera: weather.state(), crecidaLluvia: _lluviaFloodDepth }),
     ir: (col, row, label) => focusWorldTarget({ col, row, label })
   };
 } catch (e) {}
@@ -37331,8 +38050,8 @@ try {
     window.addEventListener('beforeunload', () => { try { saveAppState(); } catch (e) {} });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') try { saveAppState(); } catch (e) {} });
   } catch (e) {}
-  init();
-  console.log('game-engine: init complete');
+  init().then(() => console.log('game-engine: init complete'))
+    .catch(err => console.error('game-engine: init failed', err));
 } catch (err) {
   console.error('game-engine init error', err);
   try {

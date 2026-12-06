@@ -126,15 +126,16 @@ function removeBackground(img) {
 function ensureSheet(kind) {
   const sheet = SHEETS[kind];
   if (!sheet || sheet.image || sheet.loading) return sheet;
-  sheet.loading = true;
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    sheet.image = removeBackground(img);
-    sheet.loading = false;
-  };
-  img.onerror = () => { sheet.loading = false; };
-  img.src = assetUrl(sheet.url);
+  sheet.loading = loadImage(sheet.url, { critical: false })
+    .then(img => {
+      sheet.image = kind === 'cow' ? img : removeBackground(img);
+    })
+    .catch(error => {
+      console.warn(`[ganado] no se pudo cargar ${sheet.url}:`, error);
+    })
+    .finally(() => {
+      sheet.loading = false;
+    });
   return sheet;
 }
 
@@ -203,3 +204,5 @@ function drawLivestockClip(ctx, image, clip, centerX, baseY, width, opts) {
   ctx.restore();
   return true;
 }
+import { loadImage } from './image-store.js';
+

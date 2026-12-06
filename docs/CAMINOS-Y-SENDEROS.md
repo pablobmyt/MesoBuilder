@@ -41,9 +41,10 @@ ambas rutas coherentes:
 
 1. `drawPathCell` es la ruta compartida para las celdas del mapa dibujadas en
    vivo y para los caminos de edificios.
-2. `paintTerrainCellInCache` dibuja las celdas de la caché. Si se cambia aquí
-   la apariencia o la clasificación de una celda, actualiza también
-   `drawPathCell` y viceversa.
+2. `paintTerrainCellInCache` delega sus celdas de calzada en `drawPathCell`
+   usando el contexto offscreen como destino. No debe duplicar manualmente
+   pavimento, bordillos, rodadas ni degradado: hacerlo produce caminos distintos
+   al render directo y vuelve obsoletos los bordes de cacheados antiguos.
 3. En ambas rutas, las conexiones deben salir de los mismos vecinos; todo el
    pavimento debe mantener el mismo aspecto y los puentes su excepción. No
    dibujes después una textura de bioma opaca sobre el firme.

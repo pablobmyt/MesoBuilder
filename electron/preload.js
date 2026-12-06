@@ -39,11 +39,10 @@ function readJsonFile(relativePath, silent) {
 console.log('[preload] Project root:', getProjectRoot());
 console.log('[preload] MESOBUILDER_EXTERNAL_PATH:', process.env.MESOBUILDER_EXTERNAL_PATH || '(not set)');
 
-const entityPixels = readJsonFile('data/entity-pixels.json');
-const entityDefs = readJsonFile('data/entities-defs.json');
+// Los ficheros grandes de arte se cargan por meso-local:// en el renderer.
+// Inyectar entity-pixels.json en preload lo leía y parseaba sincrónicamente aquí
+// y luego creaba una segunda copia al cruzar contextBridge.
 const npcDialogues = readJsonFile('data/npc-dialogues.json');
-console.log('[preload] entity-pixels.json loaded:', !!entityPixels, entityPixels ? Object.keys(entityPixels.icons || entityPixels).length + ' icons' : 'MISSING');
-console.log('[preload] entities-defs.json loaded:', !!entityDefs, entityDefs ? Object.keys(entityDefs.buildings || {}).length + ' buildings, ' + (entityDefs.trees || []).length + ' trees' : 'MISSING');
 console.log('[preload] npc-dialogues.json loaded:', !!npcDialogues, npcDialogues ? Object.keys(npcDialogues).length + ' dialogue sets' : 'MISSING');
 
 // Preload all interior JSON files so enterInterior() works without fetch()
@@ -78,16 +77,6 @@ if (spriteAdjustments) {
 // clásicos aunque las hojas estuviesen en el proyecto (en el navegador, servido
 // por http, sí se veía). El motor lo prefiere por `meso-local://` y usa esto
 // como respaldo.
-const entityViews = readJsonFile('data/entity-views.json', true);
-if (entityViews) {
-  const ent = entityViews.entidades || {};
-  const nuevas = Object.keys(ent).filter((k) => ent[k] && ent[k].sistema === 'nuevo').length;
-  console.log('[preload] entity-views.json cargado:',
-    Object.keys(ent).length + ' entidades (' + nuevas + ' con arte recortado de PNG)');
-} else {
-  console.log('[preload] entity-views.json: no encontrado (se usan los sprites clásicos)');
-}
-
 // Estructuras (conjuntos de edificios) definidas por el usuario. Opcional.
 const structures = readJsonFile('data/structures.json', true);
 if (structures) {
@@ -97,9 +86,6 @@ if (structures) {
 
 // Expose to the renderer via contextBridge
 contextBridge.exposeInMainWorld('__mesoPreload', {
-  entityPixels,
-  entityDefs,
-  entityViews,
   npcDialogues,
   interiors,
   spriteAdjustments,

@@ -3,12 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' meso-local: file: blob: data:; img-src 'self' meso-local: blob: data:; media-src 'self' meso-local: blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' blob:; connect-src 'self' meso-local:; worker-src 'self' blob:">
 <title>MesoBuilder</title>
 <link rel="stylesheet" href="styles.css?v=3">
 <link rel="stylesheet" href="ui-kit.css">
-<!-- Web Audio Libraries for MIDI playback (deferred to avoid blocking render) -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/tone.js" defer></script>
-<script src="https://cdn.jsdelivr.net/npm/jsmidparser@0.16.1/build/index.min.js" defer></script>
 </head>
 <body class="theme-urw">
 <script>
@@ -1027,6 +1025,12 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       if (epoch === 'urss') {
         if (window._menuAnimationTimer) clearInterval(window._menuAnimationTimer);
         drawUSSRFlag();
+      } else if (indexed && !raw) {
+        const n = document.createElement('div');
+        n.className = 'mm-save-row';
+        n.textContent = 'Partida guardada · IndexedDB';
+        n.style.color = '#ddd';
+        savesList.appendChild(n);
       } else {
         if (window._menuAnimationTimer) clearInterval(window._menuAnimationTimer);
         drawMesopotamiaScene();
@@ -2233,7 +2237,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   // Load existing save directly
   document.getElementById('menu-load').addEventListener('click', () => {
     try {
-      if (!localStorage.getItem('meso.appState')) {
+      if (!localStorage.getItem('meso.appState') && localStorage.getItem('meso.appState.indexed') !== '1') {
         alert('No hay ninguna partida guardada para cargar.');
         return;
       }
@@ -2284,7 +2288,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const lastMenu = parseInt(localStorage.getItem('meso.lastStartMenu') || '0', 10);
       const lastActive = parseInt(localStorage.getItem('meso.lastActive') || '0', 10);
       const now = Date.now(); const HOUR = 1000 * 60 * 60;
-      const hasSaved = !!localStorage.getItem('meso.appState');
+      const hasSaved = !!localStorage.getItem('meso.appState') ||
+        localStorage.getItem('meso.appState.indexed') === '1';
       // allow explicit opt-out: when player returned to menu intentionally we set doNotAutoRestore
       const doNot = parseInt(localStorage.getItem('meso.doNotAutoRestore') || '0', 10);
       const blocked = (doNot && (now - doNot) < HOUR);
@@ -2332,7 +2337,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             const state = (obj && obj.appState && typeof obj.appState === 'object') ? obj.appState : obj;
             if (!state || typeof state !== 'object') throw new Error('Formato de partida no válido');
             // store normalized save into local cache key used by loader
-            try { localStorage.setItem('meso.appState', JSON.stringify(state)); } catch (e) {}
+            try {
+              localStorage.setItem('meso.appState', JSON.stringify(state));
+              localStorage.removeItem('meso.appState.indexed');
+            } catch (e) {}
             loadEngineAndStart({ forceNew:false, loadSave:true });
           } catch (e) { alert('Error importando partida: ' + (e && e.message)); }
         };
@@ -3177,7 +3185,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     if (savesList) {
       const key = 'meso.appState'; 
       const raw = localStorage.getItem(key);
-      if (!raw) { 
+      const indexed = localStorage.getItem('meso.appState.indexed') === '1';
+      if (!raw && !indexed) {
         const n = document.createElement('div'); 
         n.style.color='#ccc'; 
         n.textContent = 'No hay partidas guardadas en caché.'; 

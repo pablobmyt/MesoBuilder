@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "MesoBuilder debug tools",
-  "savedAt": "2026-12-03T21:34:06.625Z",
+  "savedAt": "2026-12-06T02:31:29.771Z",
   "sprites": {},
   "buildings": {
     "granary": {
@@ -102,8 +102,19 @@
       "hitbox": {
         "x": 0,
         "y": 0,
-        "w": 2.026076045487783,
+        "w": 2,
         "h": 1.2443100812903025
+      }
+    },
+    "mesopotamian_villa_detailed": {
+      "scale": 3.69,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": {
+        "x": -0.6314593658212929,
+        "y": 0.07747315570747858,
+        "w": 2.3509759960316527,
+        "h": 0.9837852761973085
       }
     }
   },

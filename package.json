@@ -5,6 +5,7 @@
   "main": "electron/main.js",
   "scripts": {
     "audit-sprites": "node tools/audit-sprites.js",
+    "audit-assets": "node tools/audit-assets.js",
     "dev": "node scripts/dev-server.js",
     "syntax-check": "node tools/syntax_check.js",
     "start-electron": "npx electron --js-flags=\"--max-old-space-size=4096\" .",

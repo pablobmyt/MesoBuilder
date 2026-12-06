@@ -997,3 +997,52 @@ La comprobación importante no es que el código «parezca más rápido»: debe 
 el mismo resultado visual y funcional, y reducir de forma repetible el tiempo de
 fotograma o el trabajo que se ejecuta en cada fotograma. No se declaran cifras de FPS
 para este cambio sin una medición A/B en la misma máquina y escena.
+
+## 18. Bosque y animación del río
+
+La caché de terreno no debe desactivarse por el tamaño normal del mapa. El primer
+límite de 16 megapíxeles era menor que una rejilla 180×120 a 32 px/celda
+(`5760×3840`, 22,1 MP), así que el motor caía permanentemente al pintado por celdas
+en el escenario estándar. La caché se construye de forma incremental y sólo para
+la vista activa; el límite actual es 64 MP y `cacheTerrenoLista` debe ser `true`.
+
+Para árboles:
+
+* el índice de celdas ocupadas por árboles-entidad se reconstruye como máximo una
+  vez por segundo o al cambiar el número de entidades, no en cada frame;
+* los sprites PNG lejanos prescinden del cizallado, `save()`/`restore()` y cambios
+  de suavizado por árbol;
+* los árboles cercanos conservan el balanceo y la oclusión documentados en
+  `ARTE-ARBOLES-Y-ANIMALES.md`.
+
+Para el río:
+
+* la animación se limita a bordes de orilla y a una de cada cuatro celdas de agua
+  interior; la base del cauce ya viene pintada en la caché de terreno;
+* los frames se cuantizan a 12,5 Hz (`80 ms`);
+* cada llamada usa como máximo tres trazos sobre la hoja animada en orilla y dos
+  en el interior disperso, en vez de siete curvas vectoriales por celda y frame.
+
+Prueba dirigida: colocar el jugador o la cámara en un bloque denso de `forest` y
+después sobre el río. Comparar `MESO_DEBUG.testDraw.perf.sections()` y confirmar que
+`terreno` es un blit estable, que `arboles` no crece con el número total de árboles
+del mundo y que `noCacheBlit` permanece desactivado. La mediana debe medirse con
+`P.frame(120)` cuando la caché ya está caliente.
+
+## 19. Arranque de vistas y simulación estable
+
+* `entity-views.json` registra 172 descriptores, pero no materializa sus 25 hojas
+  ni todos los recortes. El motor precarga las rutas críticas/animadas y deja el
+  resto como `lazyCrop`.
+* Al pedir una vista, se carga una sola hoja, se recortan todas las vistas
+  necesarias de esa hoja y se libera la hoja completa. La caché final retiene
+  únicamente los `ImageBitmap` usados, no el PNG completo.
+* `SceneManager` mantiene un `WeakMap` entidad→bucket. `ensureBuilt()` actualiza
+  como máximo 384 entidades por fotograma en vez de muestrear posiciones y
+  reconstruir todo el índice; el cursor completa 3.000 entidades en 8 frames.
+* El reloj principal ejecuta la simulación en pasos fijos de 1/60 s con un máximo
+  de 12 pasos de recuperación. `render()` recibe `simulationDt`; movimiento y
+  efectos ya no toman un `dt` directo dependiente del tiempo de pantalla.
+* La simulación del jugador se ejecuta antes del render. El modo directo de
+  `render()` queda únicamente como respaldo para herramientas de depuración que
+  lo invocan manualmente.
