@@ -1046,3 +1046,25 @@ del mundo y que `noCacheBlit` permanece desactivado. La mediana debe medirse con
 * La simulación del jugador se ejecuta antes del render. El modo directo de
   `render()` queda únicamente como respaldo para herramientas de depuración que
   lo invocan manualmente.
+* NPC, conejos, zorros y ganado avanzan sus `moveTarget` en el tick fijo. El
+  render sólo elige animación y dibujo; el spatial hash se actualiza desde el
+  movimiento, no desde las consultas de visibilidad.
+
+## 20. Lluvia, sprites lazy y regresiones corregidas
+
+Un `lazyCrop` no puede considerarse un sprite pintable: `hasRegisteredSprite` podía
+devolver `true` y `drawTreesVisible` abandonaba entonces el respaldo clásico,
+dejando el árbol invisible hasta que la primera hoja de ese lugar terminase. Ahora
+las claves de árbol sólo se eligen cuando `sourceImage` está materializada; si no,
+se solicita el recorte y se dibuja la plantilla clásica durante esa transición.
+
+`statue_sup`/`statue_iso` se consideran recursos críticos. Las estatuas de plaza
+usan la clave de vista `_sup`/`_iso`, no un inexistente sprite base `statue`.
+
+En tormenta:
+
+* gotas: todos los segmentos se agrupan en un único `Path2D`/`stroke`;
+* charcos: relleno y contorno se agrupan en un `Path2D`;
+* inundación por lluvia: deja de redibujar un tile de agua completo por celda;
+  usa una capa azul simple y sólo anima una de cada cuatro celdas;
+* la profundidad de la crecida y los charcos conservan su lógica de simulación.

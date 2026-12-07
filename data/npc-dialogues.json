@@ -373,5 +373,219 @@
         "Río abajo hay un remolino oscuro donde los cuerpos que caen no suben a flotar hasta pasados tres días."
       ]
     }
+  },
+  "conversation": {
+    "universal": [
+      {
+        "text": "¿Qué cambiarías de este lugar si pudieras?",
+        "tone": "curious",
+        "response": "Menos miedo y más gente dispuesta a quedarse cuando las cosas se ponen feas. A veces eso basta para cambiar un pueblo."
+      },
+      {
+        "text": "Si me necesitas, cuenta conmigo.",
+        "tone": "helpful",
+        "response": "Recordaré esas palabras. Una promesa es fácil; cumplirla cuando llueva y el camino se cierre ya es otra cosa."
+      },
+      {
+        "text": "Cuéntame algo que no le dirías a cualquiera.",
+        "tone": "curious",
+        "response": "Que detrás de los problemas de siempre hay alguien que gana. Sigue las provisiones, no los discursos."
+      },
+      {
+        "text": "No prometo creer todo lo que me cuentan.",
+        "tone": "assertive",
+        "response": "Bien. La gente que cree cualquier historia termina cargando las consecuencias de otra persona."
+      },
+      {
+        "text": "Tu preocupación empieza a parecer una excusa.",
+        "tone": "aggressive",
+        "response": "Ten cuidado. Despreciar a quien te avisa es la forma más rápida de aprender por las malas."
+      },
+      {
+        "text": "¿Nos estamos tomando todo esto demasiado en serio?",
+        "tone": "joke",
+        "response": "Tal vez. Pero los desastres no hacen gracia hasta que pasan, y entonces siguen sin hacerla."
+      }
+    ],
+    "types": {
+      "villager": [
+        {
+          "text": "¿Quién necesita realmente ayuda en el barrio?",
+          "tone": "helpful",
+          "response": "Pregunta en las casas que no tienen humo en la chimenea. Allí vive quien no pudo recoger leña."
+        },
+        {
+          "text": "¿Qué fue ese ruido cerca del almacén anoche?",
+          "tone": "curious",
+          "response": "Una discusión, dos sacos movidos y nadie dispuesto a admitir que estaba despierto. No me gustó."
+        }
+      ],
+      "farmer": [
+        {
+          "text": "Puedo ayudarte con los cultivos o el canal.",
+          "tone": "helpful",
+          "response": "Dos manos más valen más que diez consejos. Si respetas los surcos, encontrarás trabajo antes de que se ponga el sol."
+        },
+        {
+          "text": "¿Qué cultivo resistirá la próxima crecida?",
+          "tone": "curious",
+          "response": "La cebada aguanta el agua menos de lo que la gente cree. Terreno alto, semillas secas y un canal limpio: ésa es la respuesta."
+        }
+      ],
+      "shepherd": [
+        {
+          "text": "¿Has visto huellas que no deberían estar en los pastos?",
+          "tone": "curious",
+          "response": "Sí. Largas por la derecha, cortas por la izquierda y demasiado quietas donde los lobos no tienen miedo. Algún cazador anda oculto."
+        },
+        {
+          "text": "¿Quieres que vigile el rebaño un rato?",
+          "tone": "helpful",
+          "response": "Si no asustas a las cabras, sí. La gris te probará primero; si te deja atrás, podrás quedarte."
+        }
+      ],
+      "merchant": [
+        {
+          "text": "¿Qué mercancía falta de verdad en el mercado?",
+          "tone": "curious",
+          "response": "Falta lo que no se ve: cuerda fuerte, herramientas reparadas y tiempo. Eso último no sé venderlo."
+        },
+        {
+          "text": "Hazme una oferta que no haga reír a los dos.",
+          "tone": "assertive",
+          "response": "Tú no bajas, yo no subo, y ambos dejamos de fingir que somos genios. Ésa puede ser una buena base."
+        },
+        {
+          "text": "Dame algo ahora y te pagaré después.",
+          "tone": "aggressive",
+          "response": "Palabras a crédito no compran grano. Vuelve con hechos, referencias o una pala."
+        }
+      ],
+      "guard": [
+        {
+          "text": "¿Has visto a alguien intentando cruzar con algo oculto?",
+          "tone": "curious",
+          "response": "A diario. Para distinguir al contrabandista del viajero nervioso hay que mirarles las manos, no la cara."
+        },
+        {
+          "text": "No quiero problemas. Dime qué debo evitar.",
+          "tone": "friendly",
+          "response": "No corras, no ocultes las manos y no entres donde la puerta está cerrada. Si cumples eso, acabaremos bien."
+        },
+        {
+          "text": "Tu uniforme no me impide mirarte de frente.",
+          "tone": "assertive",
+          "response": "Ni a mí me impide detenerte. Que sea una mirada limpia y no tendrás nada que temer."
+        }
+      ],
+      "elder": [
+        {
+          "text": "Cuéntame qué aprendiste de una crecida anterior.",
+          "tone": "curious",
+          "response": "Que los soberbios construyen en la orilla y los prudentes construyen a distancia. Los prudentes sobreviven más aburridos."
+        },
+        {
+          "text": "La memoria sola no alimentará a nadie.",
+          "tone": "aggressive",
+          "response": "No, pero te dice qué canal abrir antes de que el hambre llegue. No confundas paciencia con inutilidad."
+        }
+      ],
+      "scribe": [
+        {
+          "text": "¿Qué registro falta en esos archivos?",
+          "tone": "curious",
+          "response": "Falta la última semana del almacén norte. O alguien se distrae mucho o alguien aprendió a escribir sin dejar barro."
+        },
+        {
+          "text": "Enséñame a leer los símbolos del camino.",
+          "tone": "helpful",
+          "response": "Empieza por distinguir una advertencia de una frontera. El pueblo entierra a muchos que confundieron ambas."
+        }
+      ],
+      "priestess": [
+        {
+          "text": "¿Qué pide realmente el templo de la gente?",
+          "tone": "curious",
+          "response": "Disciplina en las cosas pequeñas. Un muro se cae por los ladrillos que todos pensaron que pondría otro."
+        },
+        {
+          "text": "Puedo ofrecer trabajo, no superstición.",
+          "tone": "assertive",
+          "response": "El trabajo alimenta el cuerpo; recordar por qué se hace alimenta el resto. Sirve a ambos y seremos aliados."
+        }
+      ],
+      "storyteller": [
+        {
+          "text": "¿Qué parte de tu historia es verdad?",
+          "tone": "curious",
+          "response": "La parte que cambia cuando la cuento demasiado tarde. Una buena historia ahorra pasos a quien sabe escuchar."
+        },
+        {
+          "text": "Guarda la moraleja y dime dónde ocurrió.",
+          "tone": "assertive",
+          "response": "Más allá del camino viejo, cuando el agua deja al descubierto tres piedras negras. Eso sí quedó escrito."
+        }
+      ],
+      "survivor": [
+        {
+          "text": "¿Qué señal te dice que debes huir?",
+          "tone": "curious",
+          "response": "Cuando los pájaros se callan y los perros observan un punto vacío. No esperes a ver la causa."
+        },
+        {
+          "text": "Si podemos ponerte a salvo, te ayudaré.",
+          "tone": "friendly",
+          "response": "La ayuda que llega después de prometer prudencia vale el doble. Gracias por hablar como quien piensa quedarse."
+        }
+      ],
+      "oficial_estraperlo": [
+        {
+          "text": "¿Qué riesgo compramos además de la mercancía?",
+          "tone": "curious",
+          "response": "El riesgo de preguntar demasiado alto. Los sacos no llevan nombre, pero las caras sí."
+        },
+        {
+          "text": "No quiero tratos que perjudiquen al pueblo.",
+          "tone": "assertive",
+          "response": "Entonces traes una moral muy cara para un mercado muy pobre. Volveremos a hablar cuando el hambre cambie el precio."
+        }
+      ],
+      "fisher": [
+        {
+          "text": "¿Qué has encontrado últimamente entre las redes?",
+          "tone": "curious",
+          "response": "Una cinta de escriba, una hebilla de guardia y una bolsa que nadie reclama. El río trae historias fragmentadas."
+        },
+        {
+          "text": "Te acompaño si necesitas revisar la otra orilla.",
+          "tone": "helpful",
+          "response": "Con otra sombra junto a la barca quizá. Pero no prometas firmeza hasta que el barro te haya probado."
+        }
+      ],
+      "drunk": [
+        {
+          "text": "Dime qué viste con la claridad que te quede.",
+          "tone": "friendly",
+          "response": "Vi seis linternas, cuatro torpes y una valiente escondida detrás de la taberna. O era una estrella; mala luz, camarada."
+        },
+        {
+          "text": "Sobria o cambia de tema. Estoy perdiendo el tiempo.",
+          "tone": "aggressive",
+          "response": "El tiempo se pierde solo. Yo lo acompaño con música y tú con amenazas; a ver cuál de los dos cobra entrada."
+        }
+      ],
+      "child": [
+        {
+          "text": "¿Puedes llevarme hasta donde viste algo extraño?",
+          "tone": "helpful",
+          "response": "Puedo, pero tú caminas más lento que una hormiga adulta. Y si vienen lobos, corres más que yo."
+        },
+        {
+          "text": "¿Qué secreto guardas en ese bolsillo?",
+          "tone": "curious",
+          "response": "Un botón, dos semillas y la dirección de un perro que sabe volver solo. No lo digas."
+        }
+      ]
+    }
   }
 }

@@ -1,5 +1,26 @@
 # Diálogos con opciones y encargos sorpresa
 
+## Estado actual (2026-12-06)
+
+- Mantener el clic sobre un NPC abre directamente su conversación y mantiene el
+  primer plano hasta que termina.
+- El texto aparece letra a letra. Un clic durante la escritura revela la línea;
+  el siguiente continúa la conversación.
+- Cada decisión puede mostrar hasta seis respuestas. Mantener el botón permite
+  deslizarse entre ellas; la respuesta sólo se confirma al soltar.
+- Las opciones proceden del banco de código y de
+  `data/npc-dialogues.json` (`conversation.types` y
+  `conversation.universal`). Se mezclan por profesión, época, historial y turno.
+- Hay dos turnos de conversación ramificada. Las respuestas tienen tono y
+  modifican confianza individual, reputación global y memoria persistente.
+- Los estados de relación son `hostil`, `desconfiado`, `neutro`, `confiado` y
+  `leal`. Cambian el saludo, la réplica, los encargos disponibles y, en los casos
+  extremos, pueden hacer huir o atacar al NPC.
+- Las ofertas también funcionan en modo colonia: ya no dependen de `NARRATIVA`.
+  Pueden aceptarse, negociarse, aplazarse o rechazarse con consecuencias.
+- El cuadro dibuja el retrato del interlocutor real; al responder el jugador pasa
+  a su propio retrato.
+
 Pedido del usuario (2026-10-05):
 
 1. Que **en mitad de una conversación** con un NPC te asigne una misión **sin

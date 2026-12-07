@@ -1263,6 +1263,161 @@ function biomeEdgeNeighbours(r, c) {
   };
 }
 
+const NATURAL_BIOMES = new Set([
+  'sand', 'alluvial', 'grass', 'steppe', 'riparian', 'marsh', 'saline', 'hills', 'forest'
+]);
+const _biomeRgbCache = new Map();
+
+function naturalBiomeRgb(biome) {
+  const key = `${window._currentEpoch || 'mesopotamia'}:${biome}`;
+  if (_biomeRgbCache.has(key)) return _biomeRgbCache.get(key);
+  const color = getGroundBaseColor(biome);
+  const hex = String(color || '').match(/^#([0-9a-f]{6}|[0-9a-f]{3})$/i);
+  let rgb = [190, 160, 110];
+  if (hex) {
+    const value = hex[1].length === 3
+      ? hex[1].split('').map(ch => ch + ch).join('')
+      : hex[1];
+    rgb = [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)];
+  }
+  _biomeRgbCache.set(key, rgb);
+  return rgb;
+}
+
+function terrainBlendWarp(worldCol, worldRow, seed) {
+  const phase = seed % 6283 / 1000;
+  return [
+    Math.sin(worldCol * 0.37 + worldRow * 0.21 + phase) * 0.48
+      + Math.sin(worldRow * 0.83 - worldCol * 0.09 + phase * 1.7) * 0.19
+      + Math.sin(worldCol * 0.13 + worldRow * 0.61 - phase * 0.8) * 0.08,
+    Math.cos(worldRow * 0.31 - worldCol * 0.19 + phase * 1.3) * 0.46
+      + Math.sin(worldCol * 0.71 + worldRow * 0.07 - phase) * 0.18
+      + Math.cos(worldRow * 0.57 + worldCol * 0.11 + phase * 0.6) * 0.1
+  ];
+}
+
+function terrainBlendColorAt(c, r, u, v) {
+  const self = (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
+  if (!NATURAL_BIOMES.has(self)) return naturalBiomeRgb(self);
+  const seed = (Number(window._TERRAIN_SEED) || 1) | 0;
+  const stableC = worldStableCol(c);
+  const stableR = worldStableRow(r);
+  const [warpX, warpY] = terrainBlendWarp(stableC + u, stableR + v, seed);
+  const sampleX = c + u + warpX;
+  const sampleY = r + v + warpY;
+  const centerC = Math.floor(sampleX);
+  const centerR = Math.floor(sampleY);
+  const rgb = [0, 0, 0];
+  let total = 0;
+  for (let dr = -2; dr <= 2; dr++) {
+    for (let dc = -2; dc <= 2; dc++) {
+      const nc = centerC + dc;
+      const nr = centerR + dr;
+      const dx = sampleX - (nc + 0.5);
+      const dy = sampleY - (nr + 0.5);
+      const weight = Math.exp(-(dx * dx + dy * dy) / 0.92);
+      if (weight < 0.012) continue;
+      const kind = (tileBiome[nr] && tileBiome[nr][nc]) || self;
+      if (!NATURAL_BIOMES.has(kind)) return naturalBiomeRgb(self);
+      const color = naturalBiomeRgb(kind);
+      rgb[0] += color[0] * weight;
+      rgb[1] += color[1] * weight;
+      rgb[2] += color[2] * weight;
+      total += weight;
+    }
+  }
+  if (total <= 0) return naturalBiomeRgb(self);
+  for (let i = 0; i < 3; i++) rgb[i] /= total;
+  return rgb;
+}
+
+function hasNaturalBiomeTransition(c, r) {
+  const self = (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
+  if (!NATURAL_BIOMES.has(self)) return false;
+  for (let dr = -2; dr <= 2; dr++) {
+    for (let dc = -2; dc <= 2; dc++) {
+      if (!dc && !dr) continue;
+      const rr = r + dr, cc = c + dc;
+      const other = (tileBiome[rr] && tileBiome[rr][cc]) || self;
+      if (NATURAL_BIOMES.has(other) && other !== self) return true;
+    }
+  }
+  return false;
+}
+
+function paintSmoothNaturalBiome(g, x, y, w, h, c, r, iso) {
+  const biome = (tileBiome[r] && tileBiome[r][c]) || 'alluvial';
+  if (!NATURAL_BIOMES.has(biome)) return false;
+  const base = naturalBiomeRgb(biome);
+  const baseCss = `rgb(${base[0]},${base[1]},${base[2]})`;
+  if (iso) {
+    g.fillStyle = baseCss;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + w / 2, y + h / 2);
+    g.lineTo(x, y + h);
+    g.lineTo(x - w / 2, y + h / 2);
+    g.closePath();
+    g.fill();
+  }
+  if (!hasNaturalBiomeTransition(c, r)) {
+    if (!iso) {
+      g.fillStyle = baseCss;
+      g.fillRect(Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h));
+    } else {
+      return true;
+    }
+    return true;
+  }
+
+  const steps = Math.max(4, Math.min(10, Math.round(Math.min(w, h) / 3)));
+  const boxW = w / steps;
+  const boxH = h / steps;
+  for (let row = 0; row < steps; row++) {
+    for (let col = 0; col < steps; col++) {
+      const rgb = terrainBlendColorAt(c, r, (col + 0.5) / steps, (row + 0.5) / steps);
+      g.fillStyle = `rgb(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])})`;
+      if (iso) {
+        const u0 = col / steps, v0 = row / steps;
+        const u1 = (col + 1) / steps, v1 = (row + 1) / steps;
+        const project = (u, v) => [x + (u - v) * w / 2, y + (u + v) * h / 2];
+        const p0 = project(u0, v0), p1 = project(u1, v0);
+        const p2 = project(u1, v1), p3 = project(u0, v1);
+        g.beginPath();
+        g.moveTo(p0[0], p0[1]);
+        g.lineTo(p1[0], p1[1]);
+        g.lineTo(p2[0], p2[1]);
+        g.lineTo(p3[0], p3[1]);
+        g.closePath();
+        g.fill();
+      } else {
+        g.fillRect(
+          Math.round(x + col * boxW),
+          Math.round(y + row * boxH),
+          Math.ceil(boxW) + 1,
+          Math.ceil(boxH) + 1
+        );
+      }
+    }
+  }
+  return true;
+}
+
+const TALL_TREE_VARIANTS = new Set([
+  'birch', 'willow', 'aspen', 'pine', 'fir', 'tree0', 'tree1', 'tree2', 'tree3'
+]);
+
+function spawnGeneratedTree(c, r, variant) {
+  if (TALL_TREE_VARIANTS.has(variant) && worldTileNoise(c, r, 83, 89) >= 0.5) return false;
+  placeTree(c, r, variant);
+  return true;
+}
+
+function hasWaterBiomeNeighbour(r, c) {
+  const neighbours = biomeEdgeNeighbours(r, c);
+  return Object.keys(neighbours).some(key => neighbours[key] === 'water');
+}
+
 // Pinta UNA celda de terreno en un lienzo de caché (ortográfico o isométrico).
 // Es el cuerpo único que comparten la reconstrucción completa
 // (`rebuildMapCachesAsync`) y el repintado por regiones del mundo que crece
@@ -1411,28 +1566,34 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
     }
   }
   if (!paintedGroundArt && iso) {
-    if (biome === 'road') {
-      g.fillStyle = isUrss ? `rgb(${130+noise|0},${134+noise|0},${140+noise|0})` : `rgb(${210+noise|0},${180+noise|0},${130+noise|0})`;
-    } else if (biome === 'concrete_road') {
-      g.fillStyle = `rgb(${140+noise|0},${144+noise|0},${150+noise|0})`;
-    } else if (!paintedGroundArt) {
-      g.fillStyle = getGroundBaseColor(biome);
+    const smoothPainted = paintSmoothNaturalBiome(g, px, py, tw, th, c, r, true);
+    if (!smoothPainted) {
+      if (biome === 'road') {
+        g.fillStyle = isUrss ? `rgb(${130+noise|0},${134+noise|0},${140+noise|0})` : `rgb(${210+noise|0},${180+noise|0},${130+noise|0})`;
+      } else if (biome === 'concrete_road') {
+        g.fillStyle = `rgb(${140+noise|0},${144+noise|0},${150+noise|0})`;
+      } else {
+        g.fillStyle = getGroundBaseColor(biome);
+      }
+      g.beginPath();
+      g.moveTo(px,        py);
+      g.lineTo(px + w1/2, py + h1/2);
+      g.lineTo(px,        py + h1);
+      g.lineTo(px - w1/2, py + h1/2);
+      g.closePath(); g.fill();
     }
-    g.beginPath();
-    g.moveTo(px,        py);
-    g.lineTo(px + w1/2, py + h1/2);
-    g.lineTo(px,        py + h1);
-    g.lineTo(px - w1/2, py + h1/2);
-    g.closePath(); g.fill();
   } else if (!paintedGroundArt) {
-    if (biome === 'road') {
-      g.fillStyle = isUrss ? `rgb(${130+noise|0},${134+noise|0},${140+noise|0})` : `rgb(${210+noise|0},${180+noise|0},${130+noise|0})`;
-    } else if (biome === 'concrete_road') {
-      g.fillStyle = `rgb(${140+noise|0},${144+noise|0},${150+noise|0})`;
-    } else {
-      g.fillStyle = getGroundBaseColor(biome);
+    const smoothPainted = paintSmoothNaturalBiome(g, px, py, tw, th, c, r, false);
+    if (!smoothPainted) {
+      if (biome === 'road') {
+        g.fillStyle = isUrss ? `rgb(${130+noise|0},${134+noise|0},${140+noise|0})` : `rgb(${210+noise|0},${180+noise|0},${130+noise|0})`;
+      } else if (biome === 'concrete_road') {
+        g.fillStyle = `rgb(${140+noise|0},${144+noise|0},${150+noise|0})`;
+      } else {
+        g.fillStyle = getGroundBaseColor(biome);
+      }
+      g.fillRect(px, py, tw, th);
     }
-    g.fillRect(px, py, tw, th);
   }
   // La caché pintaba SÓLO colores planos, así que las texturas de camino, los
   // puentes y el detalle del bioma no se veían nunca en el juego (sólo en el
@@ -1441,7 +1602,7 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
     const texOpts = iso ? { iso: true } : {};
     const kind = biomeEdgeKind(biome);
     const paintTransition = () => {
-      if (kind === 'road') return;
+      if (kind === 'road' || (NATURAL_BIOMES.has(kind) && !hasWaterBiomeNeighbour(r, c))) return;
       textures.drawTransition(g, px, py, th, kind, biomeEdgeNeighbours(r, c), seed, {
         ...texOpts,
         urss: (window._currentEpoch || 'mesopotamia') === 'urss',
@@ -1496,8 +1657,10 @@ function paintTerrainOverviewCell(g, c, r, cellPx) {
   const ox = c * cellPx, oy = r * cellPx;
   const seed = (((c + 4096) * 73856093) ^ ((r + 4096) * 19349663)) >>> 0;
   const road = biome === 'road' || biome === 'concrete_road' || biome === 'canal_road';
-  g.fillStyle = getGroundBaseColor(biome);
-  g.fillRect(ox, oy, cellPx, cellPx);
+  if (!paintSmoothNaturalBiome(g, ox, oy, cellPx, cellPx, c, r, false)) {
+    g.fillStyle = getGroundBaseColor(biome);
+    g.fillRect(ox, oy, cellPx, cellPx);
+  }
   if (road) {
     g.fillStyle = 'rgba(255,255,255,0.13)';
     g.fillRect(ox + 1, oy + 1, 3, 2);
@@ -2322,6 +2485,13 @@ const VEGETATION_SIZE_SCALE = 0.34;
 // se actualizan.
 let COLS    = 240;
 let ROWS    = 160;
+try {
+  window.MESO_ENTITY_WORLD = {
+    cols: () => COLS,
+    rows: () => ROWS,
+    isBlockedForTree: (col, row) => isWaterPaintCell(col, row)
+  };
+} catch (e) {}
 // El generador de terreno se normaliza contra el tamaño INICIAL del mapa: es lo
 // que hace que el ruido no cambie al ampliar el mundo.
 const INITIAL_COLS = COLS;
@@ -3315,7 +3485,8 @@ function saveAppState() {
         reputation: typeof window._npcReputation === 'number' ? window._npcReputation : 0,
         npcTrust: { ...(window._npcTrust || {}) },
         talkCounts: { ...(window._npcTalkCounts || {}) },
-        interactions: { ...(window._npcInteractions || {}) }
+        interactions: { ...(window._npcInteractions || {}) },
+        memories: { ...(window._npcMemories || {}) }
       },
       missions: Array.isArray(window._missions) ? window._missions.map(m => ({ ...m })) : [],
       sideMissionOffers: window._sideMissionOffers ? { ...window._sideMissionOffers } : {}
@@ -3620,6 +3791,7 @@ function loadAppState() {
       window._npcTrust = social.npcTrust && typeof social.npcTrust === 'object' ? { ...social.npcTrust } : {};
       window._npcTalkCounts = social.talkCounts && typeof social.talkCounts === 'object' ? { ...social.talkCounts } : {};
       window._npcInteractions = social.interactions && typeof social.interactions === 'object' ? { ...social.interactions } : {};
+      window._npcMemories = social.memories && typeof social.memories === 'object' ? { ...social.memories } : {};
       if (Array.isArray(s.missions)) window._missions = s.missions.map(m => ({ ...m }));
       if (s.sideMissionOffers && typeof s.sideMissionOffers === 'object') window._sideMissionOffers = { ...s.sideMissionOffers };
       try { if (window.renderMissions) window.renderMissions(); } catch (e) {}
@@ -6251,10 +6423,10 @@ function worldGenerateBand(dir, amount, oldCols, oldRows) {
           else if (roll < 0.34) v = 'pine';
           else if (roll < 0.38) v = 'birch';
           else if (roll < 0.40) v = 'willow';
-          try { placeTree(c, r, v); placed++; } catch (e) {}
+          try { if (spawnGeneratedTree(c, r, v)) placed++; } catch (e) {}
         }
       } else if (b === 'marsh') {
-        if (roll < 0.28 * vegDensity) { try { placeTree(c, r, roll < 0.32 ? 'willow' : 'sedge'); placed++; } catch (e) {} }
+      if (roll < 0.28 * vegDensity) { try { if (spawnGeneratedTree(c, r, roll < 0.32 ? 'willow' : 'sedge')) placed++; } catch (e) {} }
       } else if (b === 'grass') {
         // Praderas: hierba rasa y algún arbusto; el suelo se ve (son cultivables).
         if (roll < 0.12 * vegDensity) { try { placeTree(c, r, roll < 0.04 ? 'bush' : (roll < 0.08 ? 'steppe_shrub' : 'sedge')); placed++; } catch (e) {} }
@@ -8243,6 +8415,84 @@ function simulateSmallAnimals(dt, now) {
   }
 }
 
+function simulateNpcMovers(dt, now) {
+  for (const ent of entities) {
+    if (!ent || ent.kind !== 'player' || !ent.moveTarget || isDownedEntity(ent, now)) continue;
+    if (typeof ent.x !== 'number') ent.x = Number(ent.col) || 0;
+    if (typeof ent.y !== 'number') ent.y = Number(ent.row) || 0;
+    const dx = ent.moveTarget.x - ent.x;
+    const dy = ent.moveTarget.y - ent.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 0.02) {
+      delete ent.moveTarget;
+      continue;
+    }
+    const step = (ent.speed || 1.2) * dt;
+    const ratio = Math.min(1, step / distance);
+    const nextX = ent.x + dx * ratio;
+    const nextY = ent.y + dy * ratio;
+    const nextCol = Math.floor(nextX);
+    const nextRow = Math.floor(nextY);
+    if (nextCol < 0 || nextRow < 0 || nextCol >= COLS || nextRow >= ROWS ||
+        (grid[nextRow] && grid[nextRow][nextCol]) || isRiver(nextCol, nextRow)) {
+      delete ent.moveTarget;
+      continue;
+    }
+    if (Math.abs(dx) > Math.abs(dy)) ent.dir = dx < 0 ? 'left' : 'right';
+    else ent.dir = dy < 0 ? 'up' : 'down';
+    ent.x = nextX;
+    ent.y = nextY;
+    ent.col = nextCol;
+    ent.row = nextRow;
+    ent._walkTime = (ent._walkTime || 0) + dt;
+    ent._walkFrame = Math.floor(ent._walkTime * 3) % 4;
+    ent._movingNow = true;
+    if (distance <= step) delete ent.moveTarget;
+    if (window.SceneManager) window.SceneManager.update(ent);
+  }
+}
+
+function simulateLivestock(dt, now) {
+  for (const ent of entities) {
+    if (!ent || ent.kind !== 'livestock') continue;
+    if (typeof ent.x !== 'number') ent.x = Number(ent.col) || 0;
+    if (typeof ent.y !== 'number') ent.y = Number(ent.row) || 0;
+
+    if (ent.moveTarget) {
+      const dx = ent.moveTarget.x - ent.x;
+      const dy = ent.moveTarget.y - ent.y;
+      const distance = Math.hypot(dx, dy);
+      const step = (ent.speed || 0.42) * dt;
+      if (distance <= step || distance < 0.02) {
+        ent.x = ent.moveTarget.x;
+        ent.y = ent.moveTarget.y;
+        delete ent.moveTarget;
+      } else {
+        ent.x += dx / distance * step;
+        ent.y += dy / distance * step;
+      }
+      ent.col = Math.floor(ent.x);
+      ent.row = Math.floor(ent.y);
+    }
+
+    updateLivestockState(ent, now);
+    const resting = ent._livestockState && ent._livestockState !== 'idle';
+    if (ent._released && !ent.moveTarget && !resting && (ent._outsideTurnAt || 0) < now) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 1.1 + Math.random() * 2.2;
+      ent.moveTarget = { x: ent.x + Math.cos(angle) * radius, y: ent.y + Math.sin(angle) * radius };
+      ent._outsideTurnAt = now + 2200 + Math.random() * 2800;
+    } else if (!ent._released && !ent.moveTarget && ent._livestockState === 'idle' &&
+               ent._fold && Math.random() < 0.003) {
+      ent.moveTarget = {
+        x: ent._fold.c + 0.55 + Math.random() * Math.max(0.3, ent._fold.w - 1.1),
+        y: ent._fold.r + 0.5 + Math.random() * Math.max(0.3, ent._fold.h - 1)
+      };
+    }
+    if (window.SceneManager) window.SceneManager.update(ent);
+  }
+}
+
 function advancePlayerMoveTiles(dxTiles, dyTiles) {
   const distance = Math.hypot(dxTiles, dyTiles);
   if (!distance) return false;
@@ -8380,6 +8630,8 @@ function updateFrame(frame) {
   try { fx.update(now); } catch (e) {}
   try { tickEnemies(now); } catch (e) { console.warn('tickEnemies:', e); }
   simulatePlayerMovement(gdt, now);
+  simulateNpcMovers(gdt, now);
+  simulateLivestock(gdt, now);
   simulateSmallAnimals(gdt, now);
   try { window.SceneManager && window.SceneManager.update(player); } catch (e) {}
 }
@@ -16467,11 +16719,11 @@ function generateMapInner(mapType, opts) {
             else if (roll<0.38) v='birch';
             else if (roll<0.40) v='willow';
             else v='sedge';
-            placeTree(c,r,v);
+            spawnGeneratedTree(c,r,v);
           }
         } else if (b==='marsh') {
           // Wetland: phragmites reeds and typha dominate
-          if (roll<0.28*vegDensity) placeTree(c,r,roll<0.32?'willow':'sedge');
+          if (roll<0.28*vegDensity) spawnGeneratedTree(c,r,roll<0.32?'willow':'sedge');
         } else if (b==='grass') {
           // Praderas: hierba y algún arbusto suelto. Poca cosa: son la mejor
           // tierra para labrar y el suelo tiene que verse.
@@ -18756,6 +19008,7 @@ function drawRainFloodCell(c, r, now, fallbackPoint) {
     const point = fallbackPoint || worldToScreen(c, r);
     const iso = viewMode === 'iso';
     const size = iso ? getIsoTileSize() : { w: getTileSize(), h: getTileSize() };
+    const neighbours = waterNeighboursFor(c, r, esAguaVisibleParaOrilla);
     ctx.save();
     ctx.globalAlpha = alpha * 0.84;
     ctx.fillStyle = '#337f9f';
@@ -18768,7 +19021,23 @@ function drawRainFloodCell(c, r, now, fallbackPoint) {
       ctx.closePath();
       ctx.fill();
     } else {
-      ctx.fillRect(point.x, point.y, size.w, size.h);
+      const cut = Math.max(1, Math.min(size.w, size.h) * 0.22);
+      const nw = !neighbours.N && !neighbours.W;
+      const ne = !neighbours.N && !neighbours.E;
+      const se = !neighbours.S && !neighbours.E;
+      const sw = !neighbours.S && !neighbours.W;
+      ctx.beginPath();
+      ctx.moveTo(point.x + (nw ? cut : 0), point.y);
+      ctx.lineTo(point.x + size.w - (ne ? cut : 0), point.y);
+      if (ne) ctx.lineTo(point.x + size.w, point.y + cut);
+      ctx.lineTo(point.x + size.w, point.y + size.h - (se ? cut : 0));
+      if (se) ctx.lineTo(point.x + size.w - cut, point.y + size.h);
+      ctx.lineTo(point.x + (sw ? cut : 0), point.y + size.h);
+      if (sw) ctx.lineTo(point.x, point.y + size.h - cut);
+      ctx.lineTo(point.x, point.y + (nw ? cut : 0));
+      if (nw) ctx.lineTo(point.x + cut, point.y);
+      ctx.closePath();
+      ctx.fill();
     }
     const sparse = (((c * 73856093) ^ (r * 19349663)) >>> 0) & 3;
     if (sparse === 0) {
@@ -18877,6 +19146,7 @@ function drawLiveBiomeTransition(c, r, x, y, w, h, iso) {
     : ((tileBiome[r] && tileBiome[r][c]) || 'alluvial');
   const kind = biomeEdgeKind(biome);
   if (kind === 'road') return;
+  if (NATURAL_BIOMES.has(kind) && !hasWaterBiomeNeighbour(r, c)) return;
   const size = Math.min(w, h);
   const seed = Math.imul(c + 4096, 73856093) ^ Math.imul(r + 4096, 19349663);
   textures.drawTransition(ctx, x, y, size, kind, biomeEdgeNeighbours(r, c), seed, {
@@ -21289,17 +21559,19 @@ function render(frame = null) {
           drawWaterLiveCell(c, r, x, y, w, h, now, true);
         } else {
           const biome = tileBiome[r][c] || 'sand';
-          if (biome === 'road') {
+          if (!paintSmoothNaturalBiome(ctx, x, y, w, h, c, r, true)) {
+            if (biome === 'road') {
             // Sendero orgánico recortado al rombo; las plazas conservan el empedrado.
-            drawPathCell(c, r, x, y, w, h, { kind: pathKindAt(c, r), iso: true });
-          } else if (biome === 'concrete_road') {
-            drawPathCell(c, r, x, y, w, h, { kind: 'concrete', iso: true });
-          } else if (biome === 'canal_road') {
-            // Corredor logístico: tierra apisonada transitable, no calzada
-            // (pintarlo con textura de camino parecía una carretera en el río).
-            drawDiamond(x, y, w, h, getBiomeFillColor('canal_road'), null, null);
-          } else {
-            drawDiamond(x, y, w, h, getGroundBaseColor(biome), null, null);
+              drawPathCell(c, r, x, y, w, h, { kind: pathKindAt(c, r), iso: true });
+            } else if (biome === 'concrete_road') {
+              drawPathCell(c, r, x, y, w, h, { kind: 'concrete', iso: true });
+            } else if (biome === 'canal_road') {
+              // Corredor logístico: tierra apisonada transitable, no calzada
+              // (pintarlo con textura de camino parecía una carretera en el río).
+              drawDiamond(x, y, w, h, getBiomeFillColor('canal_road'), null, null);
+            } else {
+              drawDiamond(x, y, w, h, getGroundBaseColor(biome), null, null);
+            }
           }
           // Detalle del terreno (dunas, guijarros, matas, flores, grietas…): una
           // capa fina cacheada por bioma. Antes eran sólo tres rectángulos verdes
@@ -21328,11 +21600,12 @@ function render(frame = null) {
           drawWaterLiveCell(c, r, x, y, tileSize, tileSize, now, false);
         } else {
           const biome = tileBiome[r][c] || 'sand';
+          const smoothPainted = paintSmoothNaturalBiome(ctx, x, y, tileSize, tileSize, c, r, false);
           // micro-tiles inside each tile for higher-detail landscapes
           // Allow subdivisions even when camera is busy if tileSize is large enough (zoomed in)
           const allowSubdivEvenBusy = tileSize > 24;
           const subdiv = (terrainLowDetail || (cameraBusy && !allowSubdivEvenBusy)) ? 1 : Math.min(4, Math.max(1, Math.floor(tileSize / 8)));
-          if (subdiv > 1) {
+          if (!smoothPainted && subdiv > 1) {
             const sw = tileSize / subdiv;
             for (let sy = 0; sy < subdiv; sy++) {
               for (let sx = 0; sx < subdiv; sx++) {
@@ -21347,13 +21620,13 @@ function render(frame = null) {
                   // (pintarlo con textura de camino parecía una carretera en el río).
                   if (sx === 0 && sy === 0) { ctx.fillStyle = getBiomeFillColor('canal_road'); ctx.fillRect(x, y, tileSize, tileSize); }
                   continue;
-                } else {
+                } else if (!smoothPainted) {
                   ctx.fillStyle = getGroundBaseColor(biome);
                 }
                 ctx.fillRect(nx, ny, Math.ceil(sw)+1, Math.ceil(sw)+1);
               }
             }
-          } else {
+          } else if (!smoothPainted) {
             if (biome === 'road' || biome === 'concrete_road') {
               // Sendero orgánico fuera de plazas; el empedrado se reserva a estas.
               drawPathCell(c, r, x, y, tileSize, tileSize, { kind: pathKindAt(c, r) });
@@ -21933,55 +22206,6 @@ function render(frame = null) {
       }
       // draw NPC using character pixels if a palette is present so NPCs look like the player
         const tileSize = getTileSize();
-        // smooth interpolation towards moveTarget (if present)
-        try {
-          if (isDownedEntity(ent, now)) {
-            if (ent.moveTarget) delete ent.moveTarget;
-          } else if (ent.moveTarget) {
-            const dx = ent.moveTarget.x - ent.x;
-            const dy = ent.moveTarget.y - ent.y;
-            // update facing based on movement vector
-            try {
-              if (Math.abs(dx) > Math.abs(dy)) {
-                ent.dir = (dx < 0) ? 'left' : 'right';
-              } else {
-                ent.dir = (dy < 0) ? 'up' : 'down';
-              }
-            } catch (e) {}
-            const dist = Math.hypot(dx, dy) || 0.0001;
-            const speedTiles = ent.speed || 1.2; // tiles per second
-            const step = speedTiles * dt; // world units per frame
-            if (dist <= step) {
-              ent.x = ent.moveTarget.x; ent.y = ent.moveTarget.y; ent.col = Math.floor(ent.x); ent.row = Math.floor(ent.y); delete ent.moveTarget;
-            } else {
-              // Calculate next position with collision check
-              let nextX = ent.x + (dx / dist) * step;
-              let nextY = ent.y + (dy / dist) * step;
-              const nextCol = Math.floor(nextX);
-              const nextRow = Math.floor(nextY);
-              
-              // Validate next position doesn't hit a building or river
-              let canMove = true;
-              if (nextCol >= 0 && nextCol < COLS && nextRow >= 0 && nextRow < ROWS) {
-                if (grid[nextRow] && grid[nextRow][nextCol]) canMove = false;
-                if (isRiver(nextCol, nextRow)) canMove = false;
-              } else {
-                canMove = false;
-              }
-              
-              if (canMove) {
-                ent.x = nextX; ent.y = nextY; ent.col = nextCol; ent.row = nextRow;
-              } else {
-                // Stop moving if collision detected
-                delete ent.moveTarget;
-              }
-            }
-            // update simple walking frame
-            ent._walkTime = (ent._walkTime || 0) + dt;
-            ent._walkFrame = Math.floor(ent._walkTime * 3) % 4;
-            ent._movingNow = true;
-          }
-        } catch (e) {}
       if (isOffscreen) return;
       try {
         const downedEnt = isDownedEntity(ent, now);
@@ -22139,35 +22363,6 @@ function render(frame = null) {
     } else if (ent.kind === 'livestock' && (ent.animalType === 'cow' || ent.animalType === 'pig' || ent.animalType === 'sheep')) {
       if (isOffscreen) return;
       const tile = getTileSize();
-      if (ent.moveTarget) {
-        const dx = ent.moveTarget.x - ent.x;
-        const dy = ent.moveTarget.y - ent.y;
-        const dist = Math.hypot(dx, dy);
-        const step = (ent.speed || 0.42) * Math.max(0, dt);
-        if (dist <= step || dist < 0.02) {
-          ent.x = ent.moveTarget.x;
-          ent.y = ent.moveTarget.y;
-          delete ent.moveTarget;
-        } else if (step > 0) {
-          ent.x += dx / dist * step;
-          ent.y += dy / dist * step;
-        }
-        ent.col = Math.floor(ent.x);
-        ent.row = Math.floor(ent.y);
-      }
-      const restingState = !!ent._livestockState && ent._livestockState !== 'idle';
-      if (ent._released && !ent.moveTarget && !restingState && (ent._outsideTurnAt || 0) < now) {
-        const a = Math.random() * Math.PI * 2;
-        const radius = 1.1 + Math.random() * 2.2;
-        ent.moveTarget = { x: ent.x + Math.cos(a) * radius, y: ent.y + Math.sin(a) * radius };
-        ent._outsideTurnAt = now + 2200 + Math.random() * 2800;
-      } else if (!ent._released && !ent.moveTarget && (ent._livestockState === 'idle') && Math.random() < 0.003) {
-        const fold = ent._fold;
-        ent.moveTarget = {
-          x: fold.c + 0.55 + Math.random() * Math.max(0.3, fold.w - 1.1),
-          y: fold.r + 0.5 + Math.random() * Math.max(0.3, fold.h - 1.0)
-        };
-      }
       const px = x + tile * 0.5;
       const py = y + tile * 0.82;
       const idleBob = Math.sin(now * 0.002 + (String(ent.id).length % 7)) * tile * 0.025;
@@ -22176,7 +22371,7 @@ function render(frame = null) {
         : (ent.size || 0.62);
       const sw = tile * livestockSize;
       const direction = livestockDirection(ent);
-      const livestockState = updateLivestockState(ent, now);
+      const livestockState = ent._livestockState || 'idle';
       spriteSinFiltro(_entitySortKey(ent), () => {
         if (ent.animalType === 'cow' || ent.animalType === 'pig') {
           const drawn = drawLivestockFrame(ctx, ent.animalType, px, py, sw, {
@@ -28717,7 +28912,8 @@ function iniciarEsperaDeFoco(ev) {
   _focoTimer = setTimeout(() => {
     _focoTimer = null;
     if (!rightDown || rightMoved) return;   // ya se soltó o se está arrastrando
-    try { iniciarFocoEntidad(ent); } catch (e) {}
+    const esNpc = ent && ent.kind === 'player' && !isDownedEntity(ent);
+    try { iniciarFocoEntidad(ent, esNpc); } catch (e) {}
   }, FOCO_ESPERA_MS);
 }
 
@@ -28725,7 +28921,7 @@ function cancelarEsperaDeFoco() {
   if (_focoTimer) { try { clearTimeout(_focoTimer); } catch (e) {} _focoTimer = null; }
 }
 
-function iniciarFocoEntidad(ent) {
+function iniciarFocoEntidad(ent, abrirDialogo = false) {
   if (!ent || !_puedeEnfocarEntidades()) return;
   cancelarEsperaDeFoco();
   // El gesto deja de ser un arrastre de zoom: se corta aquí para que la cámara no
@@ -28749,7 +28945,11 @@ function iniciarFocoEntidad(ent) {
   targetZoom = FOCO_ZOOM;
   markCameraInput();
   _desvanecerHudParaFoco();
-  _mostrarPanelDeFoco(ent);
+  if (abrirDialogo) {
+    try { iniciarConversacionDesdeFoco(ent); } catch (e) { openNpcDialogue(ent); }
+  } else {
+    _mostrarPanelDeFoco(ent);
+  }
 }
 
 function cerrarFocoEntidad() {
@@ -29385,6 +29585,7 @@ function drawTreesVisible() {
       if (tileBiome[r][c] !== 'forest') continue;
       if (entityTreeCells.has(r * COLS + c)) continue;
       const rnd = worldTileNoise(c, r, 0, 0);
+      if (worldTileNoise(c, r, 97, 101) >= 0.5) continue;
       // adapt tree density based on zoom and configured skip thresholds
       if (zoom < 0.7) {
         if (rnd < sampleCutoff) continue; // much sparser
@@ -29414,26 +29615,46 @@ function drawTreesVisible() {
       const jitterX = Math.floor((worldTileNoise(c, r, 5, 6) - 0.5) * (viewMode === 'iso' ? iso.w : tileSize) * 0.18);
       const cx = Math.floor(x + (viewMode === 'iso' ? 0 : tileSize * 0.5) + jitterX);
       const cy = Math.floor(y + (viewMode === 'iso' ? iso.h : tileSize) - 2);
-      // ── ARTE NUEVO (editor de entidades) ─────────────────────────────────
-      // Si los árboles del bosque tienen recortes del PNG (`treeN_sup`/`treeN_iso`),
-      // se dibuja el sprite en vez de la plantilla de píxeles de siempre.
-      const claveArteBosque = (idxForest >= 0 && idxForest <= 4) ? arteDeArbolPara('tree' + idxForest, c, r) : null;
+      // Preferimos los recortes nuevos del editor. El render clásico sólo entra
+      // cuando la variante nueva no existe o su bitmap aún no está materializado.
+      const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
+        ? arteDeArbolPara('tree' + idxForest, c, r)
+        : null;
       if (claveArteBosque) {
-        const lodF = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
-        const base = (viewMode === 'iso' ? iso.h : tileSize);
-        // Tamaño del árbol clásico de ESA celda (misma plantilla y escala que usaría
-        // el dibujado de siempre), para que el arte del PNG no salga más pequeño.
-        const baseEscala = (viewMode === 'iso') ? iso.w : tileSize;
-        const alto = alturaArteArbol(tpl, baseEscala, lodF, sizeJitter);
+        const base = viewMode === 'iso' ? iso.h : tileSize;
+        const baseEscala = viewMode === 'iso' ? iso.w : tileSize;
+        const alto = alturaArteArbol(tpl, baseEscala, lodFactor, sizeJitter);
         const aspecto = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)));
         const ancho = Math.max(base * 0.46, Math.round(alto * aspecto));
         const fase = treeSwayPhase(c, r);
-        if (!veryLowDetail && r >= _treePlayerRow) {
-          window._deferredForestTrees.push({ arte: claveArteBosque, w: ancho, h: alto, cx, cy: cy + 2, depth: r + 1, col: c, row: r, fase });
-        } else if (!dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85)) {
-          drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, { noShadow: true, sway: 0.8, phase: fase, plantTint: true });
+        const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[claveArteBosque];
+        const materializado = !!(def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)));
+        if (materializado) {
+          if (!veryLowDetail && r >= _treePlayerRow) {
+            window._deferredForestTrees.push({
+              arte: claveArteBosque,
+              w: ancho,
+              h: alto,
+              cx,
+              cy: cy + 2,
+              depth: r + 1,
+              col: c,
+              row: r,
+              fase
+            });
+          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85)) {
+            continue;
+          } else {
+            drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, {
+              noShadow: true,
+              sway: 0.8,
+              phase: fase,
+              plantTint: true
+            });
+            continue;
+          }
+          continue;
         }
-        continue;
       }
       // Balanceo: bitmap pre-renderizado de esa fase de viento → UN drawImage por
       // árbol, con coordenadas enteras y sin suavizado (nítido).
@@ -31932,6 +32153,7 @@ window._npcReputation = typeof window._npcReputation === 'number' ? window._npcR
 window._npcTrust = window._npcTrust || {};
 window._npcTalkCounts = window._npcTalkCounts || {};
 window._npcInteractions = window._npcInteractions || {};
+window._npcMemories = window._npcMemories || {};
 
 function reputacionTitulo() {
   const value = Number(window._npcReputation) || 0;
@@ -31953,6 +32175,51 @@ function cambiarReputacionNpc(npc, delta, trustDelta = 0) {
   } catch (e) {}
 }
 
+function confianzaNpc(npc) {
+  try {
+    const id = npc && npc.id ? String(npc.id) : '';
+    return id ? Number(window._npcTrust[id]) || 0 : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function actitudNpc(npc) {
+  const trust = confianzaNpc(npc);
+  const reputation = Number(window._npcReputation) || 0;
+  const hostility = !!(npc && (npc._hostile || npc._angry));
+  if (hostility || trust <= -14) return 'hostile';
+  if (trust <= -7 || reputation <= -25) return 'suspicious';
+  if (trust >= 12 || reputation >= 30) return 'devoted';
+  if (trust >= 5 || reputation >= 10) return 'warm';
+  return 'neutral';
+}
+
+function descripcionRelacionNpc(npc) {
+  const attitude = actitudNpc(npc);
+  const label = {
+    hostile: 'HOSTIL',
+    suspicious: 'DESCONFIADO',
+    neutral: 'NEUTRO',
+    warm: 'CONFIADO',
+    devoted: 'LEAL'
+  }[attitude] || 'NEUTRO';
+  return `${label} · ${confianzaNpc(npc) >= 0 ? '+' : ''}${confianzaNpc(npc)}`;
+}
+
+function recordarInteraccionNpc(npc, tone, text) {
+  try {
+    if (!npc || !npc.id) return;
+    const id = String(npc.id);
+    const memory = window._npcMemories[id] || { lastTone: '', history: [] };
+    memory.lastTone = tone;
+    memory.lastAt = Date.now();
+    memory.history = Array.isArray(memory.history) ? memory.history.slice(-5) : [];
+    if (text) memory.history.push(String(text).slice(0, 180));
+    window._npcMemories[id] = memory;
+  } catch (e) {}
+}
+
 function isSideMissionEligibleNpc(npc) {
   try {
     if (!npc || npc.isStoryNPC || npc.kind !== 'player') return false;
@@ -31968,7 +32235,7 @@ function isSideMissionEligibleNpc(npc) {
       for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) & 0xffff;
       npc._hasErrand = ((h % 100) < 15);      // ~15 % de los NPC
     }
-    return npc._hasErrand === true;
+    return npc._hasErrand === true || confianzaNpc(npc) >= 10;
   } catch (e) {
     return false;
   }
@@ -32381,6 +32648,27 @@ function createSecondaryMissionForNpc(npc) {
 
 function renderSideMissionOffer(npc, mission) {
   try {
+    if (!npc || !mission) return false;
+    window._sideMissionOffers[npc.id] = mission;
+    const nombre = npc.name || 'El vecino';
+    const relato = String(mission.desc || mission.title || 'Tengo un encargo para ti.')
+      .replace(/[«»]/g, '')
+      .replace(/ — .*$/, '');
+    const dlg = {
+      lines: [`${nombre} baja la voz. «${relato}»`, '¿Aceptas el encargo?'],
+      idx: 0,
+      npcName: nombre,
+      npcType: npc.npcType || 'villager',
+      npcRef: npc,
+      choiceAt: 1,
+      missionOffer: { mission, npcId: npc.id }
+    };
+    dlg.options = opcionesDeMision(npc, mission, dlg);
+    window._activeDialogue = dlg;
+    document.body.classList.add('dialogue-active');
+    return true;
+  } catch (e) {}
+  try {
     let panel = document.getElementById('side-mission-offer');
     if (!panel) {
       panel = document.createElement('div');
@@ -32465,9 +32753,59 @@ function renderSideMissionOffer(npc, mission) {
 function opcionesDialogoActivas(dlg) {
   try {
     if (!dlg || !dlg.options || !dlg.options.length) return false;
+    if (!lineaDialogoCompleta(dlg)) return false;
     if (dlg.choiceAt === undefined || dlg.choiceAt === null) return true;
     return dlg.idx >= dlg.choiceAt;
   } catch (e) { return false; }
+}
+
+function prepararEscrituraDialogo(dlg) {
+  try {
+    if (!dlg) return;
+    const line = String((dlg.lines && dlg.lines[dlg.idx]) || '');
+    const key = `${dlg.idx}:${line.length}:${line}`;
+    if (dlg._typeKey === key) return;
+    dlg._typeKey = key;
+    dlg._typeStartedAt = performance.now();
+    dlg._typeComplete = line.length === 0;
+    dlg._typeChars = line.length === 0 ? 0 : 1;
+  } catch (e) {}
+}
+
+function caracteresVisiblesDialogo(dlg) {
+  prepararEscrituraDialogo(dlg);
+  try {
+    const line = String((dlg.lines && dlg.lines[dlg.idx]) || '');
+    if (dlg._typeComplete) return line.length;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const charsPerSecond = dlg._typingSpeed || 34;
+    const elapsed = Math.max(0, performance.now() - (dlg._typeStartedAt || performance.now()));
+    const visible = reducedMotion ? line.length : Math.min(line.length, Math.floor(elapsed * charsPerSecond / 1000) + 1);
+    dlg._typeChars = visible;
+    if (visible >= line.length) dlg._typeComplete = true;
+    return visible;
+  } catch (e) {
+    return Infinity;
+  }
+}
+
+function lineaDialogoCompleta(dlg) {
+  prepararEscrituraDialogo(dlg);
+  try {
+    const line = String((dlg && dlg.lines && dlg.lines[dlg.idx]) || '');
+    return !!(dlg && (dlg._typeComplete || caracteresVisiblesDialogo(dlg) >= line.length));
+  } catch (e) {
+    return true;
+  }
+}
+
+function revelarLineaDialogo(dlg) {
+  if (!dlg) return false;
+  prepararEscrituraDialogo(dlg);
+  if (dlg._typeComplete) return false;
+  dlg._typeComplete = true;
+  dlg._typeChars = String((dlg.lines && dlg.lines[dlg.idx]) || '').length;
+  return true;
 }
 
 // ── OPCIONES DEL DIÁLOGO CON EL RATÓN ───────────────────────────────────────
@@ -32476,6 +32814,7 @@ function opcionesDialogoActivas(dlg) {
 // se ha pulsado. Se vacían en cada fotograma y cuando no hay diálogo.
 let _opcionesDialogoRects = [];
 let _opcionDialogoHover = -1;
+let _opcionDialogoMantenida = null;
 
 // Opción del diálogo que hay bajo un punto del lienzo (o null).
 function opcionDialogoEn(px, py) {
@@ -32528,21 +32867,22 @@ function opcionesDeMision(npc, mission, dlg) {
   };
   const nombreNpc = npc.name || dlg.npcName;
   const tipoNpc = npc.npcType || dlg.npcType;
+  const aceptar = (bonoConfianza = 3, textoFinal) => {
+    window._missions = window._missions || [];
+    if (!window._missions.some(m => m && m.id === mission.id)) window._missions.push(mission);
+    delete window._sideMissionOffers[npc.id];
+    npc._sideMissionRejectedUntil = 0;
+    cambiarReputacionNpc(npc, bonoConfianza + (actitudNpc(npc) === 'devoted' ? 1 : 0), 2 + bonoConfianza);
+    recordarInteraccionNpc(npc, 'commitment', mission.title);
+    if (mission.sigilo) { try { stealth.misionAceptada(); } catch (e) {} }
+    try { addLog(`Misión secundaria aceptada: ${mission.title}`); } catch (e) {}
+    notify(`Misión aceptada: ${mission.title}`);
+    try { if (window.renderMissions) window.renderMissions(); } catch (e) {}
+    cerrarCon(textoFinal || '«Gracias. Vuelve cuando lo hayas visto, y cumpliré mi palabra.»', nombreNpc, tipoNpc);
+  };
   return [
     { num: 1, text: 'Aceptar el encargo', action: () => {
-        try {
-          window._missions = window._missions || [];
-          if (!window._missions.some(m => m && m.id === mission.id)) window._missions.push(mission);
-          delete window._sideMissionOffers[npc.id];
-          npc._sideMissionRejectedUntil = 0;
-          // Los encargos de sigilo llevan la zona detrás: al aceptar hay que
-          // encender el objetivo, los vigías y el marcador del alijo.
-          if (mission.sigilo) { try { stealth.misionAceptada(); } catch (e) {} }
-          try { addLog(`Misión secundaria aceptada: ${mission.title}`); } catch (e) {}
-          notify(`Misión aceptada: ${mission.title}`);
-          try { if (window.renderMissions) window.renderMissions(); } catch (e) {}
-        } catch (e) {}
-        cerrarCon('«Gracias. Vuelve cuando lo hayas visto, y te pagaré lo prometido.»', nombreNpc, tipoNpc);
+        try { aceptar(3); } catch (e) {}
     }},
     { num: 2, text: '¿Y qué gano con eso?', action: () => {
         try {
@@ -32556,13 +32896,42 @@ function opcionesDeMision(npc, mission, dlg) {
           dlg.options = opcionesDeMision(npc, mission, dlg);
         } catch (e) {}
     }},
-    { num: 3, text: 'Ahora no puedo', action: () => {
+    { num: 3, text: 'Necesito saber por qué importa', action: () => {
+        const motivo = String(mission.reason || mission.desc || '').replace(/[«»]/g, '').replace(/ — .*$/, '');
+        dlg.lines = [`«${motivo} No te lo pediría si no fuera importante.»`, '¿Puedes ayudarme?'];
+        dlg.idx = 0;
+        dlg.choiceAt = 1;
+        dlg.npcName = nombreNpc;
+        dlg.npcType = tipoNpc;
+        dlg.options = opcionesDeMision(npc, mission, dlg);
+    }},
+    { num: 4, text: 'Haz el encargo más seguro y acepto', action: () => {
+        mission.radius = Math.max(Number(mission.radius) || 3, 4);
+        mission.reward = { ...(mission.reward || {}) };
+        aceptar(4, '«Trato hecho. Te marcaré mejor el lugar y no te pediré riesgos innecesarios.»');
+    }},
+    { num: 5, text: 'Ahora no puedo', action: () => {
         try {
           npc._sideMissionRejectedUntil = Date.now() + 3 * 60 * 1000;
           delete window._sideMissionOffers[npc.id];
+          cambiarReputacionNpc(npc, -1, -1);
+          recordarInteraccionNpc(npc, 'declined', mission.title);
           notify('Has dejado el encargo para luego');
         } catch (e) {}
         cerrarCon('«Está bien… ya encontraremos a alguien. Ve con cuidado.»', nombreNpc, tipoNpc);
+    }},
+    { num: 6, text: 'Resuélvelo tú. No soy tu criado.', action: () => {
+        try {
+          npc._sideMissionRejectedUntil = Date.now() + 12 * 60 * 1000;
+          delete window._sideMissionOffers[npc.id];
+          cambiarReputacionNpc(npc, -6, -4);
+          recordarInteraccionNpc(npc, 'aggressive', mission.title);
+          if (['guard', 'oficial_estraperlo'].includes(tipoNpc)) {
+            npc._alertedAt = Date.now();
+          }
+          notify(`${nombreNpc} no olvidará ese desprecio.`);
+        } catch (e) {}
+        cerrarCon('«Ya veo el tipo de persona que eres. No vuelvas a pedirme nada.»', nombreNpc, tipoNpc);
     }}
   ];
 }
@@ -32570,7 +32939,6 @@ function opcionesDeMision(npc, mission, dlg) {
 // ¿Se cuela un encargo en esta conversación? Aleatorio (no todas las charlas con
 // un vecino «con encargo» acaban en favor) y con calma entre uno y otro.
 function colarMisionEnDialogo(npc, dlg) {
-  if (!NARRATIVA) return false;   // MODO COLONIA: los vecinos no reparten encargos de guion.
   try {
     if (!npc || !dlg || npc.isStoryNPC) return false;
     // Los VIGÍAS de la zona no reparten encargos: ellos son el obstáculo.
@@ -32590,7 +32958,8 @@ function colarMisionEnDialogo(npc, dlg) {
       if (hasActiveSideMissionFromNpc(npc.id)) return false;
       if (npc._sideMissionRejectedUntil && Date.now() < npc._sideMissionRejectedUntil) return false;
       if (npc._missionPitchedAt && (Date.now() - npc._missionPitchedAt) < 8 * 60 * 1000) return false;
-      if (Math.random() > 0.78) return false;   // ~3 de cada 4 encuentros aptos
+      const trustChance = Math.max(0, confianzaNpc(npc)) * 0.01;
+      if (Math.random() > 0.72 + trustChance) return false;
       mission = window._sideMissionOffers[npc.id] || createSecondaryMissionForNpc(npc);
     }
     window._sideMissionOffers[npc.id] = mission;
@@ -32712,34 +33081,153 @@ const RESPUESTAS_POR_TIPO = {
   ]
 };
 
+const RESPUESTAS_UNIVERSALES = [
+  { texto: 'Háblame de ti. ¿Cómo acabaste aquí?', tone: 'friendly',
+    respuesta: 'Llegué buscando una vida sencilla. El lugar resultó complicado, como casi todo lo que merece la pena.' },
+  { texto: '¿Qué es lo que más teme la gente por aquí?', tone: 'curious',
+    respuesta: 'Al río que cambia sin avisar, a la guardia que acusa sin pruebas y al vecino que sonríe mientras te vende.' },
+  { texto: 'No necesito promesas; necesito hechos.', tone: 'assertive',
+    respuesta: 'Los hechos suelen empezar con alguien dispuesto a ensuciarse las manos. Veremos si hablas en serio.' },
+  { texto: '¿Hay algún rumor nuevo que merezca atención?', tone: 'curious',
+    respuesta: 'Siempre hay rumores. El truco es separar los que cuentan los cobardes de los que confirman los supervivientes.' },
+  { texto: 'Si algo sale mal, no esperaré a que termines de hablar.', tone: 'aggressive',
+    respuesta: 'Retira esa amenaza. No hay valor en asustar a quien no ha hecho nada por ti.' },
+  { texto: 'La próxima vez traigo té. Esta conversación necesitaba algo caliente.', tone: 'joke',
+    respuesta: 'Trae dos. Si voy a escucharte con atención, quiero una taza para el optimismo y otra para mis dudas.' },
+  { texto: '¿Necesitas ayuda con algo concreto?', tone: 'helpful',
+    respuesta: 'Puede que sí. Dame tiempo para pensar a quién puedo confiarle algo delicado.' },
+  { texto: 'Gracias por tu tiempo. Mantendré los ojos abiertos.', tone: 'friendly',
+    respuesta: 'Eso ya es más de lo que hacen muchos. Ve con cuidado y recuerda lo que has oído.' },
+  { texto: 'Dime la verdad aunque no sea cómoda.', tone: 'assertive',
+    respuesta: 'La verdad es que nadie vendrá a salvarnos. Si este lugar sobrevive, será porque aprendimos a hacerlo juntos.' },
+  { texto: 'Ya he oído suficiente. Apártate.', tone: 'aggressive',
+    respuesta: 'No empujes a la gente sólo porque crees que el mundo te debe paso. Algún día alguien no se apartará.' }
+];
+
+function respuestasConversacionConfiguradas(tipo) {
+  try {
+    const cfg = window.NPC_DIALOGUES && window.NPC_DIALOGUES.conversation;
+    if (!cfg || typeof cfg !== 'object') return [];
+    const typed = cfg.types && Array.isArray(cfg.types[tipo]) ? cfg.types[tipo] : [];
+    const universal = Array.isArray(cfg.universal) ? cfg.universal : [];
+    return typed.concat(universal);
+  } catch (e) {
+    return [];
+  }
+}
+
+function elegirRespuestaVisible(npc, dlg) {
+  const tipo = String((npc && npc.npcType) || 'villager');
+  const epoch = window._currentEpoch || 'mesopotamia';
+  const base = RESPUESTAS_POR_TIPO[tipo] || RESPUESTAS_POR_EPOCA[epoch] || RESPUESTAS_POR_EPOCA.mesopotamia;
+  const configured = respuestasConversacionConfiguradas(tipo);
+  const source = configured.concat(base, RESPUESTAS_UNIVERSALES)
+    .map((entry, index) => ({
+      texto: entry.texto || entry.text || '',
+      respuesta: entry.respuesta || entry.response || '',
+      tone: entry.tone || (index === 0 ? 'friendly' : index === 2 ? 'aggressive' : 'curious')
+    }))
+    .filter(entry => entry.texto && entry.respuesta);
+  const unique = source.filter((entry, index, list) => list.findIndex(other => other.texto === entry.texto) === index);
+  const id = String((npc && npc.id) || npc && npc.name || 'npc');
+  let seed = 0;
+  for (let i = 0; i < id.length; i++) seed = (seed * 31 + id.charCodeAt(i)) >>> 0;
+  seed = (seed +
+    Number(dlg._dialogueDepth || 0) * 7919 +
+    Number(dlg._dialogueVariant || 0) * 3571 +
+    Number(window._npcTalkCounts[id] || 0) * 101) >>> 0;
+  const sorted = unique.slice();
+  for (let i = sorted.length - 1; i > 0; i--) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [sorted[i], sorted[j]] = [sorted[j], sorted[i]];
+  }
+  const chosen = [];
+  const tones = new Set();
+  for (const item of sorted) {
+    if (chosen.length >= 3) break;
+    if (!tones.has(item.tone) || sorted.length - chosen.length <= 3 - chosen.length) {
+      chosen.push(item);
+      tones.add(item.tone);
+    }
+  }
+  for (const item of sorted) {
+    if (chosen.length >= 3) break;
+    if (!chosen.includes(item)) chosen.push(item);
+  }
+  return chosen;
+}
+
+function respuestaSegunRelacion(npc, tone, respuesta) {
+  const attitude = actitudNpc(npc);
+  if (tone === 'aggressive') {
+    if (attitude === 'hostile') return '«Otra amenaza y no volverás a hablarme. Largo.»';
+    if (attitude === 'suspicious') return '«Ya sabía que no podía confiar en ti. Acaba con esto y vete.»';
+    if (attitude === 'warm') return '«Eso no te pega. Tal vez todavía puedas retirar esas palabras.»';
+  }
+  if (tone === 'helpful' && attitude === 'suspicious') return '«¿Ahora quieres ayudar? Primero demuéstralo con algo más que palabras.»';
+  if (tone === 'friendly' && attitude === 'devoted') return '«Sabía que vendrías. Mi casa te debe más de lo que imaginas; pregunta por cualquier cosa.»';
+  if (tone === 'joke' && attitude === 'hostile') return '«No me hace gracia. No confundo una sonrisa con arrepentimiento.»';
+  return respuesta;
+}
+
+function aplicarConsecuenciaConversacion(npc, tone, text) {
+  const id = String((npc && npc.id) || 'npc');
+  const type = String((npc && npc.npcType) || 'villager');
+  const effects = {
+    friendly: { reputation: 2, trust: 2 },
+    helpful: { reputation: 3, trust: 3 },
+    curious: { reputation: 1, trust: 1 },
+    assertive: { reputation: 0, trust: 1 },
+    joke: { reputation: 1, trust: 1 },
+    aggressive: { reputation: -5, trust: -4 }
+  };
+  const effect = effects[tone] || effects.friendly;
+  const before = actitudNpc(npc);
+  cambiarReputacionNpc(npc, effect.reputation, effect.trust);
+  window._npcInteractions[id] = window._npcInteractions[id] || { cordial: 0, joke: 0, aggressive: 0, helpful: 0, curious: 0, assertive: 0 };
+  const counter = tone === 'friendly' ? 'cordial' : tone;
+  window._npcInteractions[id][counter] = (Number(window._npcInteractions[id][counter]) || 0) + 1;
+  recordarInteraccionNpc(npc, tone, text);
+  const after = actitudNpc(npc);
+  if (tone === 'aggressive' && npc && confianzaNpc(npc) <= -15) {
+    if (['guard', 'gate_guard', 'commissar', 'oficial_estraperlo'].includes(type)) {
+      npc._hostile = true;
+      npc._alertedAt = Date.now();
+      npc._nextAttack = Date.now() + 1200;
+      notify(`${npc.name || 'Ese NPC'} ha perdido la paciencia contigo.`, { focus: npc });
+    } else {
+      npc._fleeFromPlayerUntil = Date.now() + 20000;
+      npc.moveTarget = {
+        x: (Number(npc.x) || 0) + Math.sign((Number(npc.x) || 0) - Number(player.x || 0) || 1) * 7,
+        y: (Number(npc.y) || 0) + Math.sign((Number(npc.y) || 0) - Number(player.y || 0) || 1) * 7
+      };
+      notify(`${npc.name || 'Ese NPC'} se marcha y te rehuirá durante un tiempo.`);
+    }
+  } else if (before !== after) {
+    const relation = descripcionRelacionNpc(npc).split(' · ')[0].toLowerCase();
+    notify(`${npc.name || 'El NPC'} ahora se muestra ${relation}.`);
+  }
+}
+
 // El jugador dice su línea y, al continuar, el NPC responde a lo que ha dicho.
 function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
   try {
     const npcId = npc && npc.id ? String(npc.id) : 'npc';
     window._npcTalkCounts[npcId] = (Number(window._npcTalkCounts[npcId]) || 0) + 1;
     window._npcInteractions[npcId] = window._npcInteractions[npcId] || { cordial: 0, joke: 0, aggressive: 0 };
-    if (dlg._choiceTone === 'joke') {
-      window._npcInteractions[npcId].joke++;
-      cambiarReputacionNpc(npc, 2, 1);
-    } else if (dlg._choiceTone === 'aggressive') {
-      window._npcInteractions[npcId].aggressive++;
-      cambiarReputacionNpc(npc, -4, -2);
-    } else {
-      window._npcInteractions[npcId].cordial++;
-      cambiarReputacionNpc(npc, 3, 2);
-    }
-    try {
-      const titulo = window._npcReputation >= 25 ? 'ÍDOLO LOCAL' : (window._npcReputation >= 10 ? 'BIEN QUERIDO' : (window._npcReputation <= -10 ? 'MALA FAMA' : 'REPUTACIÓN'));
-      if (typeof notify === 'function') notify(`${titulo}: ${window._npcReputation >= 0 ? '+' : ''}${window._npcReputation}`);
-    } catch (e) {}
+    const tone = dlg._choiceTone || 'friendly';
+    aplicarConsecuenciaConversacion(npc, tone, texto);
+    const finalResponse = respuestaSegunRelacion(npc, tone, respuesta);
     dlg.options = null;
     dlg.choiceAt = undefined;
     dlg.npcName = nombreDelJugador();
     dlg.npcType = 'player';
     dlg.lines = [texto];
     dlg.idx = 0;
-    dlg._respuestaPendiente = respuesta;
+    dlg._respuestaPendiente = finalResponse;
     dlg._respuestaDeNpc = { nombre: (npc && npc.name) || dlg.npcName, tipo: (npc && npc.npcType) || 'villager' };
+    dlg._dialogueDepth = Number(dlg._dialogueDepth || 0) + 1;
   } catch (e) {}
 }
 
@@ -32749,14 +33237,16 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
     if (dlg.isCinematic || dlg.isPetInteraction) return;
     if (dlg.missionOffer) return;
     if (dlg.options && dlg.options.length) return;
-    const epoch = window._currentEpoch || 'mesopotamia';
-    const set = RESPUESTAS_POR_TIPO[String(npc.npcType || '')] || RESPUESTAS_POR_EPOCA[epoch] || RESPUESTAS_POR_EPOCA.mesopotamia;
+    if (Number(dlg._dialogueDepth || 0) >= 2) return;
+    const attitude = actitudNpc(npc);
+    if (attitude === 'hostile' && Number(dlg._dialogueDepth || 0) > 0) return;
+    const set = elegirRespuestaVisible(npc, dlg);
     if (!Array.isArray(set) || !set.length) return;
     dlg.choiceAt = Math.max(0, (dlg.lines || []).length - 1);
     dlg.options = set.slice(0, 3).map((r, i) => ({
-      num: i + 1, text: r.texto,
+      num: i + 1, text: r.texto, tone: r.tone,
       action: () => {
-        dlg._choiceTone = i === 1 ? 'joke' : (i === 2 ? 'aggressive' : 'cordial');
+        dlg._choiceTone = r.tone || 'friendly';
         decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta);
       }
     }));
@@ -32771,6 +33261,20 @@ function prepararConversacionConOpciones(npc, dlg) {
     if (!npc || !dlg) return;
     if (dlg.isCinematic || dlg.isPetInteraction) return;
     if (npc.isStoryNPC) return;
+    dlg._dialogueDepth = Number(dlg._dialogueDepth || 0);
+    npc._conversationVisits = (Number(npc._conversationVisits) || 0) + 1;
+    dlg._dialogueVariant = npc._conversationVisits;
+    const attitude = actitudNpc(npc);
+    if (attitude === 'hostile' || attitude === 'suspicious') {
+      const warning = attitude === 'hostile'
+        ? `${npc.name || 'Ese NPC'} endurece la mirada: «No confío en ti. Habla con cuidado.»`
+        : `${npc.name || 'Ese NPC'} te estudia en silencio. «Tus últimas palabras siguen pesando.»`;
+      dlg.lines = [warning].concat(dlg.lines || []);
+      dlg.idx = 0;
+    }
+    if (attitude === 'devoted' && dlg.lines && dlg.lines.length) {
+      dlg.lines[0] = `«Me alegra verte.» ${dlg.lines[0]}`;
+    }
     if (colarMisionEnDialogo(npc, dlg)) return;
     adjuntarRespuestasAlDialogo(npc, dlg);
   } catch (e) {}
@@ -32780,6 +33284,10 @@ function prepararConversacionConOpciones(npc, dlg) {
 window.MESO_DIALOGO = {
   activo: () => window._activeDialogue,
   opcionesActivas: () => opcionesDialogoActivas(window._activeDialogue),
+  seleccionMantenida: () => _opcionDialogoMantenida
+    ? { num: _opcionDialogoMantenida.num, hover: _opcionDialogoHover }
+    : null,
+  punto: (x, y) => getCanvasPointerPosition({ clientX: Number(x), clientY: Number(y) }),
   colarMision: (npc) => {
     const d = window._activeDialogue;
     if (!d || !npc) return false;
@@ -32877,7 +33385,7 @@ function openNpcDialogue(npc) {
   // If player is viewing from far away (or zoomed out), do not open the full
   // dialogue panel — instead show a short floating phrase to avoid UI freezes.
   try {
-    if (!shouldRenderDetailsForEntity(npc)) {
+    if (_focoEntidad !== npc && !shouldRenderDetailsForEntity(npc)) {
       try {
         const ph = fraseAleatoriaDeNpc(npc.npcType);
         if (ph) {
@@ -33055,6 +33563,10 @@ function getNpcMissionMarkerType(ent) {
 function advanceDialogue() {
   const dlg = window._activeDialogue;
   if (!dlg) return;
+  if (revelarLineaDialogo(dlg)) {
+    _dialogoTragarClicHasta = performance.now() + 150;
+    return;
+  }
   // Con una decisión activa (misión o respuesta) no se pasa de línea: hay que
   // elegir. Antes, pulsar E cerraba el diálogo y se perdía la elección.
   if (opcionesDialogoActivas(dlg)) return;
@@ -33072,6 +33584,8 @@ function advanceDialogue() {
       dlg.idx = 0;
       dlg.options = null;
       dlg.choiceAt = undefined;
+      dlg._typingSpeed = dlg._choiceTone === 'aggressive' ? 42 : 34;
+      try { adjuntarRespuestasAlDialogo(dlg.npcRef, dlg); } catch (e) {}
       return;
     }
     // Trigger story chapter advance when story NPC's last line is finished
@@ -33116,7 +33630,7 @@ function drawDialoguePanel(ctx, W, H) {
   // Si no hay opciones activas no hay nada que pulsar (se limpia cada fotograma
   // para que un clic no use las zonas del diálogo anterior).
   _opcionesDialogoRects = [];
-  _opcionDialogoHover = -1;
+  if (!_opcionDialogoMantenida) _opcionDialogoHover = -1;
   const typeKey = String(
     dlg.npcType ||
     (dlg.npcRef && dlg.npcRef.npcType) ||
@@ -33136,9 +33650,12 @@ function drawDialoguePanel(ctx, W, H) {
     cinematic:  { panel: 'rgba(4,4,6,0.95)', border: '#8A8A8A', header: '#E8E8E8', text: '#F2F2F2', divider: 'rgba(220,220,220,0.25)', option: '#EAEAEA', footer: 'rgba(220,220,220,0.72)', footerEnd: 'rgba(240,170,170,0.84)' }
   };
   const theme = DIALOGUE_THEME[typeKey] || DIALOGUE_THEME.villager;
-  const line = dlg.lines[dlg.idx] || '';
+  const speakerRef = dlg.npcType === 'player' ? player : (dlg.npcRef || null);
+  const fullLine = String(dlg.lines[dlg.idx] || '');
+  const line = fullLine.slice(0, caracteresVisiblesDialogo(dlg));
   const hasOptions = opcionesDialogoActivas(dlg);
-  const panW = Math.min(W - 40, 720);
+  const panW = Math.min(W - 40, 820);
+  const portraitW = speakerRef ? Math.min(104, Math.max(78, panW * 0.14)) : 0;
   // ENTEROS: con la `px` fraccionaria (W impar) cada letra se dibujaba sobre un
   // borde de píxel y el texto del diálogo salía medio borroso.
   const px = Math.round((W - panW) / 2);
@@ -33166,13 +33683,13 @@ function drawDialoguePanel(ctx, W, H) {
   let fuenteTexto = 15, lineH = 22, filasTexto = [];
   for (let i = 0; i < 4; i++) {
     ctx.font = fuenteTexto + 'px ' + FUENTE_ETIQUETA;
-    filasTexto = envolverTexto(ctx, line, panW - 28);
+    filasTexto = envolverTexto(ctx, line, panW - portraitW - 38);
     const alto = cabeceraH + filasTexto.length * lineH + 10 + optBlockH + pieH;
     if (alto <= altoMax || fuenteTexto <= 12) break;
     fuenteTexto -= 1; lineH -= 1;
   }
   const altoTexto = filasTexto.length * lineH;
-  const panH = Math.max(120, Math.min(altoMax, cabeceraH + altoTexto + 10 + optBlockH + pieH));
+  const panH = Math.max(156, Math.min(altoMax, cabeceraH + Math.max(altoTexto, portraitW) + 10 + optBlockH + pieH));
   // Las charlas iniciadas desde el foco mantienen al personaje en escena; el
   // diálogo baja a modo subtítulo para no taparlo. El resto de escenas conserva
   // el encuadre central, importante para cinemáticas y mensajes del sistema.
@@ -33237,12 +33754,28 @@ function drawDialoguePanel(ctx, W, H) {
     ctx.fillStyle = theme.footer;
     ctx.font = '10px monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`${reputacionTitulo()} · ${window._npcReputation >= 0 ? '+' : ''}${window._npcReputation}`, px + panW - 14, py + 24);
+    const relation = dlg.npcRef && dlg.npcType !== 'player'
+      ? descripcionRelacionNpc(dlg.npcRef)
+      : `${reputacionTitulo()} · ${window._npcReputation >= 0 ? '+' : ''}${window._npcReputation}`;
+    ctx.fillText(relation, px + panW - 14, py + 24);
   } catch (e) {}
   // Thin gold divider
   ctx.strokeStyle = theme.divider;
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(px + 14, py + 32); ctx.lineTo(px + panW - 14, py + 32); ctx.stroke();
+  if (speakerRef) {
+    const portraitSize = Math.max(58, portraitW - 18);
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.strokeStyle = theme.divider;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(px + 12, py + 42, portraitW, portraitW, 10);
+    ctx.fill();
+    ctx.stroke();
+    try { _dibujarRetratoDeEntidad(ctx, speakerRef, px + 12 + portraitW * 0.5, py + 42 + portraitW * 0.53, portraitSize); } catch (e) {}
+    ctx.restore();
+  }
   // Texto del NPC: se dibujan TODAS las líneas medidas arriba (antes se
   // descartaban sin aviso las que no cabían en el alto fijo del panel).
   ctx.fillStyle = theme.text;
@@ -33250,7 +33783,13 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   let ty = py + 56;
-  for (const fila of filasTexto) { ctx.fillText(fila, px + 14, ty); ty += lineH; }
+  for (const fila of filasTexto) { ctx.fillText(fila, px + portraitW + 26, ty); ty += lineH; }
+  if (!lineaDialogoCompleta(dlg) && Math.floor(performance.now() / 380) % 2 === 0) {
+    const lastRow = filasTexto[filasTexto.length - 1] || '';
+    ctx.fillStyle = theme.header;
+    ctx.font = fuenteTexto + 'px ' + FUENTE_ETIQUETA;
+    ctx.fillText('▌', px + portraitW + 26 + ctx.measureText(lastRow).width + 2, ty - lineH);
+  }
   
   // Render options if available
   if (hasOptions) {
@@ -33263,7 +33802,7 @@ function drawDialoguePanel(ctx, W, H) {
     const count = optWrap.length;
     const gap = 10;
     const sideMargin = Math.max(14, Math.min(42, W * 0.04));
-    let cardW = Math.min(224, Math.max(108, (W - sideMargin * 2 - gap * (count - 1)) / Math.max(1, count)));
+    let cardW = Math.min(224, Math.max(72, (W - sideMargin * 2 - gap * (count - 1)) / Math.max(1, count)));
     if (count > 4) cardW = Math.min(cardW, 184);
     const textMaxW = cardW - 48;
     const rowsByOption = optWrap.map(o => {
@@ -33310,10 +33849,11 @@ function drawDialoguePanel(ctx, W, H) {
         h: Math.round(cardH)
       };
       _opcionesDialogoRects.push(rect);
-      const hover = Number.isFinite(ratonX) && Number.isFinite(ratonY) &&
+      const underPointer = Number.isFinite(ratonX) && Number.isFinite(ratonY) &&
         ratonX >= rect.x && ratonX <= rect.x + rect.w &&
         ratonY >= rect.y && ratonY <= rect.y + rect.h;
-      _opcionDialogoHover = hover ? o.num : _opcionDialogoHover;
+      const hover = underPointer || (!!_opcionDialogoMantenida && _opcionDialogoHover === o.num);
+      if (underPointer) _opcionDialogoHover = o.num;
       ctx.save();
       ctx.shadowColor = hover ? 'rgba(240,205,130,0.28)' : 'rgba(0,0,0,0.35)';
       ctx.shadowBlur = hover ? 22 : 12;
@@ -33350,7 +33890,7 @@ function drawDialoguePanel(ctx, W, H) {
       ctx.fillStyle = theme.footer;
       ctx.font = '9px monospace';
       ctx.textAlign = 'right';
-      ctx.fillText('PULSA ' + o.num, rect.x + rect.w - 10, rect.y + rect.h - 9);
+      ctx.fillText('SUELTA ' + o.num, rect.x + rect.w - 10, rect.y + rect.h - 9);
       ctx.restore();
     }
   }
@@ -33361,7 +33901,7 @@ function drawDialoguePanel(ctx, W, H) {
   ctx.fillStyle = isLast && !hasOptions ? theme.footerEnd : theme.footer;
   ctx.textAlign = 'right';
   const footerText = hasOptions
-    ? 'Elige con el ratón o pulsa el número'
+    ? 'Mantén y mueve el ratón · suelta para elegir'
     : `[${dlg.idx + 1}/${dlg.lines.length}]  Clic ${isLast ? 'Cerrar' : 'Continuar'}`;
   ctx.fillText(footerText, px + panW - 12, py + panH - 10);
   ctx.restore();
@@ -35235,20 +35775,58 @@ function elegirOpcionDialogo(opt) {
 function elegirOpcionDialogoDesdeEvento(e, isClick = false) {
   try {
     const dlg = window._activeDialogue;
-    if (!dlg || !opcionesDialogoActivas(dlg)) return false;
-    if (isClick && performance.now() < _dialogoPointerChoiceUntil) return true;
     const ptr = getCanvasPointerPosition(e);
     const opt = opcionDialogoEn(ptr.x, ptr.y);
+    if (!dlg || !opcionesDialogoActivas(dlg)) return false;
+    if (isClick && performance.now() < _dialogoPointerChoiceUntil) return true;
     if (!opt) return false;
-    if (!isClick) _dialogoPointerChoiceUntil = performance.now() + 400;
+    if (isClick) {
+      _opcionDialogoHover = opt.num;
+      return elegirOpcionDialogo(opt);
+    }
+    _opcionDialogoMantenida = { num: opt.num, pointerId: e.pointerId, dialogue: dlg };
+    _opcionDialogoHover = opt.num;
+    _dialogoPointerChoiceUntil = performance.now() + 900;
     try { e.preventDefault(); } catch (err) {}
     try { e.stopImmediatePropagation(); } catch (err) {}
-    elegirOpcionDialogo(opt);
     return true;
   } catch (err) { return false; }
 }
 document.addEventListener('pointerdown', e => { elegirOpcionDialogoDesdeEvento(e, false); }, true);
-document.addEventListener('click', e => { elegirOpcionDialogoDesdeEvento(e, true); }, true);
+document.addEventListener('pointermove', e => {
+  try {
+    const hold = _opcionDialogoMantenida;
+    if (!hold || (hold.pointerId !== undefined && hold.pointerId !== e.pointerId)) return;
+    const ptr = getCanvasPointerPosition(e);
+    const opt = opcionDialogoEn(ptr.x, ptr.y);
+    if (opt) _opcionDialogoHover = opt.num;
+  } catch (err) {}
+}, true);
+document.addEventListener('pointerup', e => {
+  try {
+    const hold = _opcionDialogoMantenida;
+    _opcionDialogoMantenida = null;
+    if (!hold || hold.dialogue !== window._activeDialogue) return;
+    if (hold.pointerId !== undefined && hold.pointerId !== e.pointerId) return;
+    const dlg = window._activeDialogue;
+    if (!dlg || !opcionesDialogoActivas(dlg)) return;
+    const ptr = getCanvasPointerPosition(e);
+    const underPointer = opcionDialogoEn(ptr.x, ptr.y);
+    const opt = underPointer || (dlg.options || []).find(o => o.num === (_opcionDialogoHover || hold.num));
+    if (!opt) return;
+    _dialogoPointerChoiceUntil = performance.now() + 500;
+    try { e.preventDefault(); } catch (err) {}
+    try { e.stopImmediatePropagation(); } catch (err) {}
+    elegirOpcionDialogo(opt);
+  } catch (err) {
+    _opcionDialogoMantenida = null;
+  }
+}, true);
+document.addEventListener('click', e => {
+  if (performance.now() < _dialogoPointerChoiceUntil) {
+    try { e.preventDefault(); e.stopImmediatePropagation(); } catch (err) {}
+  }
+}, true);
 function clicConsumidoPorDialogo() {
   try {
     if (performance.now() < _dialogoTragarClicHasta) return true;
@@ -35307,21 +35885,7 @@ canvas.addEventListener('pointerdown', e => {
     }
     e.preventDefault();
     e.stopPropagation();
-    _dialogoPointerChoiceUntil = performance.now() + 400;
-    elegirOpcionDialogo(elegida);
-  } catch (err) {}
-}, true);
-canvas.addEventListener('click', e => {
-  try {
-    const dlg = window._activeDialogue;
-    if (!dlg || !opcionesDialogoActivas(dlg)) return;
-    if (performance.now() < _dialogoPointerChoiceUntil) return;
-    const ptr = getCanvasPointerPosition(e);
-    const elegida = opcionDialogoEn(ptr.x, ptr.y);
-    if (!elegida) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    elegirOpcionDialogo(elegida);
+    if (!_opcionDialogoMantenida) elegirOpcionDialogoDesdeEvento(e, false);
   } catch (err) {}
 }, true);
 // Cursor de mano sobre las opciones (para que se vea que se pueden pulsar).
@@ -35333,7 +35897,9 @@ canvas.addEventListener('mousemove', e => {
       return;
     }
     const ptr = getCanvasPointerPosition(e);
-    const sobre = !!opcionDialogoEn(ptr.x, ptr.y);
+    const opt = opcionDialogoEn(ptr.x, ptr.y);
+    const sobre = !!opt;
+    if (opt && (_opcionDialogoMantenida || e.buttons)) _opcionDialogoHover = opt.num;
     if (sobre !== _cursorSobreOpcion) {
       _cursorSobreOpcion = sobre;
       canvas.style.cursor = sobre ? 'pointer' : '';
