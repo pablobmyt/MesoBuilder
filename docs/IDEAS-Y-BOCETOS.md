@@ -1,7 +1,10 @@
 # IDEAS Y BOCETOS — Adapa y el diluvio
 
-> ⚠️ **CONGELADO (2026-10-13).** El juego ya no tiene narrativa: estos bocetos quedan
-> como archivo, no como plan. El planteamiento vigente está en `docs/DISEÑO.md`.
+> **REACTIVADO EN MODO HISTORIA (2026-12-07).** Estos bocetos alimentan el guion
+> que se ofrece al crear una partida de historia; el modo libre sigue usando sólo
+> la colonia en tiempo real. El puente entre épocas ya tiene decisión canónica:
+> misiones, constelaciones dispersas, cristal, dimensión etérea, portal y URSS
+> (ver `docs/GUION-NARRATIVO.md`).
 
 > Documento de **trabajo**: aquí van las ideas, los bocetos de escena y las
 > decisiones que aún no son canon. No describe código ni sistemas: sólo guion.

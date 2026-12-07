@@ -21,14 +21,14 @@
 (población como puntuación) → subes de hito (Aldea → Villa → Ciudad → Capital) → aguantas la
 crecida del río cada 6 días y los saqueos.
 
-**Historia del proyecto:** nació como juego narrativo multipóca (Mesopotamia / URSS / medieval).
-El 2026-10-13 se retira la narrativa y las otras épocas quedan **congeladas**, no borradas, mediante
-un único interruptor al principio de `engine/game-engine.js`:
+**Historia del proyecto:** ofrece dos modos separados. El modo libre conserva la colonia en tiempo
+real; el modo historia reactiva el guion de Adapa. Cada partida fija su modo al arrancar:
 
 ```js
-const MODO_COLONIA = true;               // colonia en tiempo real
-const NARRATIVA = !MODO_COLONIA;         // false: sin prólogo, actos ni cinemáticas
-const CONSTRUIR_EN_JUEGO = MODO_COLONIA; // se construye sin entrar en modo edición
+const MODO_HISTORIA = localStorage.getItem('meso.gameMode') === 'story';
+const MODO_COLONIA = !MODO_HISTORIA;
+const NARRATIVA = MODO_HISTORIA;
+const CONSTRUIR_EN_JUEGO = MODO_COLONIA;
 ```
 
 ---

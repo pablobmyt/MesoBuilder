@@ -1,13 +1,12 @@
-# DISEÑO — MesoBuilder (colonia en tiempo real)
+# DISEÑO — MesoBuilder
 
-> **Decisión del 2026-10-13.** Se retira toda la narrativa (prólogo, actos, cinemáticas,
-> NPCs de guion, misiones de historia) y el juego pasa a ser **una colonia en tiempo real
-> en Mesopotamia**: construir, producir, crecer y defender. Las épocas soviética y
-> medieval quedan congeladas.
+> **Decisión del 2026-12-07.** El proyecto vuelve a ofrecer dos modos:
+> **libre**, centrado en construir, producir, crecer y defender; e **historia**,
+> que recupera a Adapa, el prólogo y los actos de Adapa y el diluvio. Ambos
+> comienzan en Mesopotamia; las épocas soviética y medieval siguen congeladas.
 >
-> Este documento manda: si algo del juego no está aquí, está **congelado** o pendiente de
-> decidir. Sustituye en la práctica a `docs/GUION-NARRATIVO.md` y `docs/IDEAS-Y-BOCETOS.md`
-> (se conservan sólo como archivo de lo que hubo).
+> Este documento manda sobre los sistemas comunes. El detalle narrativo vive en
+> `docs/GUION-NARRATIVO.md`.
 
 ---
 
@@ -16,9 +15,9 @@
 > *Funda una aldea junto al Éufrates, hazla crecer con tus manos y aguanta la crecida y
 > los saqueos.*
 
-Sin protagonista con nombre, sin profecía y sin diálogos que cuenten una historia: **el
-mundo es el contenido** y lo que cuenta es lo que el jugador construye.
-La apariencia del colono se puede personalizar; su nombre no se solicita ni se muestra.
+En modo libre no hay protagonista fijado ni profecía: **el mundo es el contenido** y lo
+que cuenta es lo que el jugador construye. Su aspecto se puede personalizar. En modo
+historia, en cambio, se juega con Adapa y se siguen los objetivos del guion.
 
 ## 2. Bucle
 
@@ -63,10 +62,10 @@ escenario, no tu economía. Sin esto la partida se "ganaba" sola con las ciudade
 | Agricultura (labrar, sembrar, cosechar) | **VIVO** | primer "edificio" a mano del jugador |
 | Interiores, observatorio, editor de entidades y de mapas | **VIVO** | herramientas y detalle |
 | Combate básico (golpe, huir) y lobos de noche | **VIVO** | amenaza personal, no de ciudad |
-| Narrativa: prólogo, actos, cinemáticas, intros, NPCs de guion | **MUERTO** | apagado por el interruptor, no borrado |
-| Misiones de historia y encargos de guion | **MUERTO** | no se ofrecen |
+| Narrativa: prólogo, actos, cinemáticas, intros, NPCs de guion | **VIVO EN HISTORIA** | se activa al elegir Modo historia |
+| Misiones de historia y encargos de guion | **VIVO EN HISTORIA** | el progreso viaja con el guardado |
 | Época soviética y medieval | **CONGELADO** | no se eligen en el menú (una sola época: Mesopotamia) |
-| Modo historia / modo libre | **CONGELADO** | el menú va directo a colonia |
+| Modo historia / modo libre | **VIVO** | se eligen al crear una partida y quedan guardados |
 | Sigilo (zona vigilada, vigías, coberturas) | **CONGELADO** | se queda el recinto como sitio del mundo, sin misión |
 | Acción-RPG (Dash/Heal/Beacon, nivel, SPECIAL) | **CONGELADO** | candidato a borrar |
 | Turnos/AP a mano («Siguiente Turno», 9 acciones de turno) | **CONGELADO** | el día ya pasa solo: el botón sobra |
@@ -76,15 +75,16 @@ escenario, no tu economía. Sin esto la partida se "ganaba" sola con las ciudade
 
 ## 4. Cómo está implementado el corte
 
-Un solo interruptor, arriba del todo en `engine/game-engine.js`:
+Una selección leída al arrancar en `engine/game-engine.js`:
 
 ```js
-const MODO_COLONIA = true;        // colonia en tiempo real
-const NARRATIVA = !MODO_COLONIA;  // false: sin historia
-const CONSTRUIR_EN_JUEGO = MODO_COLONIA;  // se construye sin entrar en modo edición
+const MODO_HISTORIA = localStorage.getItem('meso.gameMode') === 'story';
+const MODO_COLONIA = !MODO_HISTORIA;
+const NARRATIVA = MODO_HISTORIA;
+const CONSTRUIR_EN_JUEGO = MODO_COLONIA;
 ```
 
-Con `NARRATIVA = false`:
+En modo libre (`NARRATIVA = false`):
 
 * el prólogo en casa **no arranca** (la casa del jugador sí se construye: es su punto de
   partida), y con él se caen la familia, la patrulla, el aviso de "prepara un cultivo" y

@@ -195,7 +195,8 @@ export function createDebugTools(deps) {
     water: '#2d5f8a', deep_water: '#1e4468', riparian: '#4c7a4c', alluvial: '#8d7f5a',
     steppe: '#9a8f6a', hills: '#7d7360', grass: '#5e8f4a', saline: '#a8a08c',
     marsh: '#5d7a63', road: '#cdbd8e', concrete_road: '#a2a8b0', canal_road: '#6f8ea0',
-    sand: '#c2b184', forest: '#3f6b3a', savanna: '#a8a05c', tundra: '#b4b8a8'
+    sand: '#c2b184', forest: '#3f6b3a', savanna: '#a8a05c', tundra: '#b4b8a8',
+    oasis: '#4f9b58', oasis_water: '#318fb3', deep_desert: '#dcc07f', badlands: '#785a45'
   };
   function legend() {
     return { buildings: { ...BUILDING_COLORS }, biomes: { ...BIOME_COLORS } };

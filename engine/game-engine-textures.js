@@ -674,18 +674,24 @@ export function createTextures(deps = {}) {
     alluvial: ['#D1A86A', '#B08A50', '#A8B56A'],
     steppe: ['#C8A055', '#A88F4E', '#C0A860'],
     saline: ['#E8D8B8', '#CFD6DA', '#F3EBDD'],
+    oasis: ['#4F9B58', '#6DAE5B', '#3F8046'],
+    oasis_water: ['#318FB3'],
+    deep_desert: ['#DCC07F', '#CFAE67', '#E6CF96'],
+    badlands: ['#785A45', '#654A39', '#94705A'],
     road: ['#8B7B5B']
   };
   const BIOME_BLEND_COLOR = {
     mesopotamia: {
       water: '#2A72C3', grass: '#7AAA60', riparian: '#5A8C38',
       alluvial: '#D1A86A', steppe: '#C8A055', saline: '#E8D8B8',
-      sand: '#C4A878', forest: '#4A8A3A', hills: '#B09060', marsh: '#3A6B52'
+      sand: '#C4A878', forest: '#4A8A3A', hills: '#B09060', marsh: '#3A6B52',
+      oasis: '#4F9B58', oasis_water: '#318FB3', deep_desert: '#DCC07F', badlands: '#785A45'
     },
     urss: {
       water: '#4F6B87', grass: '#78A06E', riparian: '#5E8A5F',
       alluvial: '#7FA06F', steppe: '#6E8A62', saline: '#C7CEC4',
-      sand: '#739070', forest: '#3F6844', hills: '#647C62', marsh: '#4F7A63'
+      sand: '#739070', forest: '#3F6844', hills: '#647C62', marsh: '#4F7A63',
+      oasis: '#5D9A64', oasis_water: '#4F8398', deep_desert: '#A59B72', badlands: '#5B5A50'
     }
   };
 

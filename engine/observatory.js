@@ -37,15 +37,12 @@ const CLAVE_REGISTRO = 'meso.observatorio.estrellas';
 // ancho que alto: la lente enseña una ventana de él y hay que moverse para
 // recorrerlo (por eso apuntar tiene sentido).
 //
-// OJO con estas dos medidas: `CAMPO_ALTO` es IGUAL a `VENTANA_BASE`, así que con
-// el aumento mínimo la lente abarca el cielo entero de arriba abajo y el apuntado
-// vertical queda clavado en el centro (el eje que se recorre es el horizontal).
-// Al acercar la vista entran los desplazamientos verticales. Si `CAMPO_ALTO`
-// fuese mayor que la ventana, las constelaciones de los bordes NO se podrían
-// centrar nunca (el apuntado se recorta al campo) y el anillo de alineación no
-// llegaría a cerrarse: quedaban figuras imposibles de fijar.
+// El campo vertical es el doble de la ventana para que, en historia, las
+// constelaciones puedan repartirse por un plano real con desplazamiento en X/Y.
+// En modo libre siguen teniendo el trazado clásico, pero el instrumento conserva
+// el mismo rango navegable.
 const CAMPO_ANCHO = 4200;
-const CAMPO_ALTO = 1150;
+const CAMPO_ALTO = 2300;
 const VENTANA_BASE = 1150;      // unidades de campo que abarca la lente
 const FOV_MIN = 1.0;
 const FOV_MAX = 2.1;
@@ -63,11 +60,9 @@ const ESCALA_FIGURA = 1.55;
 // traducción, el relato y los datos de observación. El `patron` es la figura en
 // unidades de campo (±90) y `enlaces` son las líneas que la unen.
 //
-// `x`/`y` reparten las figuras por el campo: 340 unidades de separación en
-// horizontal (todas dentro del tramo que el apuntado puede alcanzar: 575…3625)
-// con ±35 de vaivén vertical para que el cielo no parezca una fila de sellos.
-// El radio de la mira son 218 unidades con la vista sin acercar, así que en
-// cualquier punto la figura MÁS CERCANA es una sola y sin ambigüedad.
+// En Modo libre `x`/`y` mantienen la lectura clásica. En Modo historia,
+// `posicionConstelacion()` las redistribuye en una cuadrícula de 3×3 que hay que
+// recorrer con la referencia de la misión activa.
 export const CONSTELACIONES = [
   {
     id: 'mulmul', x: 620, y: 540,
@@ -377,6 +372,13 @@ export function createObservatory(deps = {}) {
   const getHora = typeof deps.getHora === 'function' ? deps.getHora : () => 22;
   const getEpoch = typeof deps.getEpoch === 'function' ? deps.getEpoch : () => 'mesopotamia';
   const sonido = typeof deps.sfx === 'function' ? deps.sfx : () => {};
+  const getStoryMode = typeof deps.getStoryMode === 'function' ? deps.getStoryMode : () => false;
+  const canRegisterConstellation = typeof deps.canRegisterConstellation === 'function'
+    ? deps.canRegisterConstellation : () => true;
+  const onConstellationRegistered = typeof deps.onConstellationRegistered === 'function'
+    ? deps.onConstellationRegistered : () => false;
+  const getActiveReference = typeof deps.getActiveReference === 'function'
+    ? deps.getActiveReference : () => null;
 
   const estrellas = crearEstrellasFondo();
   const descubiertas = new Set();
@@ -403,6 +405,19 @@ export function createObservatory(deps = {}) {
     // Trazado de la última pasada: lo usan el ratón y el teclado.
     proyectadas: []
   };
+
+  function posicionConstelacion(c) {
+    if (!getStoryMode()) return { x: c.x, y: c.y };
+    const index = Math.max(0, CONSTELACIONES.findIndex(item => item.id === c.id));
+    return {
+      x: 650 + (index % 3) * 1450,
+      y: 600 + Math.floor(index / 3) * 540
+    };
+  }
+
+  function puedeRegistrar(c) {
+    return !!c && (!getStoryMode() || canRegisterConstellation(c.id));
+  }
 
   // ── Registro de constelaciones descubiertas ───────────────────────────────
   try {
@@ -467,7 +482,9 @@ export function createObservatory(deps = {}) {
     let mejor = null, mejorD = Infinity;
     const rMax = radioMira(L);
     for (const c of CONSTELACIONES) {
-      const p = aPantalla(c.x, c.y, L);
+      if (!puedeRegistrar(c)) continue;
+      const pos = posicionConstelacion(c);
+      const p = aPantalla(pos.x, pos.y, L);
       const d = Math.hypot(p.x - L.cx, p.y - L.cy);
       if (d < mejorD) { mejorD = d; mejor = c; }
     }
@@ -491,7 +508,13 @@ export function createObservatory(deps = {}) {
       const o = opts || {};
       // Si se entra por una puerta concreta, se abre mirando a donde estaba.
       if (Number.isFinite(o.x) && Number.isFinite(o.y)) { est.apX = o.x; est.apY = o.y; }
-      else { est.apX = CAMPO_ANCHO * 0.5; est.apY = CAMPO_ALTO * 0.5; }
+      else if (getStoryMode()) {
+        const ref = getActiveReference();
+        const target = ref && CONSTELACIONES.find(item => item.id === ref.constellationId);
+        const pos = target ? posicionConstelacion(target) : { x: CAMPO_ANCHO * 0.5, y: CAMPO_ALTO * 0.5 };
+        est.apX = pos.x + 520;
+        est.apY = pos.y + 220;
+      } else { est.apX = CAMPO_ANCHO * 0.5; est.apY = 575; }
       limitarApuntado();
       // Al abrir, se deja el registro estelar a la vista para recordar lo hecho.
       const n = descubiertas.size;
@@ -660,13 +683,20 @@ export function createObservatory(deps = {}) {
     if (est.fijada) {
       const base = 1 / 6;                            // ~6 s de lectura a velocidad normal
       est.revelado = Math.min(1, est.revelado + dt * base * factorLuz());
-      if (est.revelado >= 1 && !descubiertas.has(est.fijada.id)) registrarDescubrimiento(est.fijada);
+      if (est.revelado >= 1 &&
+          (!descubiertas.has(est.fijada.id) ||
+           (getStoryMode() && canRegisterConstellation(est.fijada.id)))) {
+        registrarDescubrimiento(est.fijada);
+      }
     }
   }
 
   function fijar(c) {
     try {
-      if (!c) return;
+      if (!c || !puedeRegistrar(c)) {
+        if (getStoryMode() && c) notificar('Esta figura no pertenece a la referencia activa. Revisa la tablilla de misión.');
+        return;
+      }
       est.fijada = c;
       est.revelado = 0;
       est.destello = 1;
@@ -677,6 +707,8 @@ export function createObservatory(deps = {}) {
 
   function registrarDescubrimiento(c) {
     try {
+      const firstStoryRecord = getStoryMode() && onConstellationRegistered(c.id);
+      if (getStoryMode() && !firstStoryRecord && !descubiertas.has(c.id)) return;
       descubiertas.add(c.id);
       persistirRegistro();
       const primera = descubiertas.size;
@@ -831,8 +863,9 @@ export function createObservatory(deps = {}) {
       const progresoLineas = esFijada ? suavizar(tramo(est.revelado, 0.02, 0.30)) : 0;
 
       // Puntos de la figura, agrandados para el dibujo (ver ESCALA_FIGURA).
-      const ex = (dx) => c.x + dx * ESCALA_FIGURA;
-      const ey = (dy) => c.y + dy * ESCALA_FIGURA;
+      const pos = posicionConstelacion(c);
+      const ex = (dx) => pos.x + dx * ESCALA_FIGURA;
+      const ey = (dy) => pos.y + dy * ESCALA_FIGURA;
 
       // Líneas
       if (progresoLineas > 0.01) {
@@ -1025,7 +1058,8 @@ export function createObservatory(deps = {}) {
       g.stroke();
       const sx = (w - 10) / CAMPO_ANCHO, sy = (h - 10) / CAMPO_ALTO;
       for (const c of CONSTELACIONES) {
-        const cx2 = x + 5 + c.x * sx, cy2 = y + 5 + c.y * sy;
+        const pos = posicionConstelacion(c);
+        const cx2 = x + 5 + pos.x * sx, cy2 = y + 5 + pos.y * sy;
         const conocida = descubiertas.has(c.id);
         g.fillStyle = conocida ? '#E8C55C' : 'rgba(180,200,230,0.35)';
         g.beginPath(); g.arc(cx2, cy2, conocida ? 2.2 : 1.4, 0, DOS_PI); g.fill();
@@ -1081,6 +1115,19 @@ export function createObservatory(deps = {}) {
         g.fillStyle = 'rgba(240,235,215,0.9)';
         const intro = envolver(g, 'Apunta con la mira a una figura del cielo y manténla centrada. Cuando el anillo se cierre, la tablilla te contará qué es.', anchoTexto);
         intro.forEach((l) => { g.fillText(l, P.x + pad, y); y += 19; });
+        if (getStoryMode()) {
+          const ref = getActiveReference();
+          y += 8;
+          g.font = 'bold 11px ui-monospace, monospace';
+          g.fillStyle = '#7FD7FF';
+          g.fillText('REFERENCIA DE LA MISIÓN', P.x + pad, y);
+          y += 17;
+          g.font = '12px sans-serif';
+          g.fillStyle = 'rgba(225,240,255,0.9)';
+          const clueLines = envolver(g, ref ? ref.reference : 'Completa una misión principal para obtener una nueva referencia astronómica.', anchoTexto);
+          clueLines.forEach((line) => { g.fillText(line, P.x + pad, y); y += 18; });
+          y += 6;
+        }
         y += 10;
         // Registro: lista de lo ya observado y lo que falta.
         g.font = 'bold 11px ui-monospace, monospace';
@@ -1234,7 +1281,8 @@ export function createObservatory(deps = {}) {
     apuntarA: (id) => {
       const c = CONSTELACIONES.find((x) => x.id === id);
       if (!c) return null;
-      est.apX = c.x; est.apY = c.y;
+      const pos = posicionConstelacion(c);
+      est.apX = pos.x; est.apY = pos.y;
       limitarApuntado();
       return { x: est.apX, y: est.apY };
     },

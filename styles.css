@@ -1748,7 +1748,36 @@ body.free-mode #btn-demolish {
 
 /* â”€â”€ DIALOGUE ACTIVE â€” hide DOM panels over the canvas dialogue â”€â”€ */
 body.dialogue-active #inventory-panel,
-body.dialogue-active #crafting-panel {
+body.dialogue-active #crafting-panel,
+body.dialogue-active #panel,
+body.dialogue-active #char-card,
+body.dialogue-active #task-panel,
+body.dialogue-active #entity-info,
+body.dialogue-active #selection-overlay,
+body.dialogue-active #notif,
+body.dialogue-active #tooltip,
+body.dialogue-active #zoom-control,
+body.dialogue-active #time-control-widget,
+body.dialogue-active #bottom-hud-dock,
+body.dialogue-active #entity-focus-panel,
+body.dialogue-active #story-objective-overlay,
+body.dialogue-active #colonia-hud {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.meso-dialogue-camera > *:not(#app):not(canvas),
+body.meso-dialogue-camera #app > *:not(#main),
+body.meso-dialogue-camera #main > *:not(canvas) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.time-portal-active > *:not(#app):not(#main),
+body.time-portal-active #app > *:not(#main),
+body.time-portal-active #main > *:not(canvas) {
+  opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
 }

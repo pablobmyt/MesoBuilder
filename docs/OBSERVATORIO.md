@@ -93,15 +93,22 @@ relato: Las Estrellas (Pléyades), El Toro del Cielo (Tauro), El Verdadero Pasto
 Anu (Orión), El Viejo (Perseo), El Cayado (Auriga), Los Grandes Gemelos (Géminis),
 El León (Leo), El Surco (Virgo) y El Escorpión (Escorpio).
 
-Están repartidas por un cielo de 4200 × 1150 (unidades de campo) a 340 unidades de
-separación. Dos detalles que **no conviene romper** al añadir figuras:
+Están repartidas por un cielo de 4200 × 2300 (unidades de campo). En Modo historia
+se colocan por un plano de 3 × 3; en Modo libre conservan la banda histórica.
+Dos detalles que **no conviene romper** al añadir figuras:
 
-- `CAMPO_ALTO` tiene que ser **igual o menor** que `VENTANA_BASE`. Si el cielo es más
-  alto que la lente, el apuntado se recorta antes de llegar a los bordes y esas
-  figuras **no se pueden centrar nunca** (el anillo no cierra): ya pasó con El León y
-  El Surco.
-- La coordenada `y` de las figuras debe caer dentro del tramo alcanzable. Con la vista
-  sin acercar el apuntado vertical está clavado en el centro (575); al acercar se abre.
+- `CAMPO_ALTO` es mayor que `VENTANA_BASE`; `limitarApuntado()` debe permitir
+  que la mira alcance la primera y la última fila.
+- Las coordenadas de las figuras deben caer entre 575 y 1725 en Y para la ventana
+  base. La cuadrícula narrativa usa 600, 1140 y 1680, con margen para el anillo.
+
+  > **Canon narrativo (2026-12-07):** en Modo historia las constelaciones dejan de
+  > formar una fila de búsqueda directa. Se dispersarán en un plano estelar y cada
+  > misión principal entregará una referencia para localizar una figura concreta.
+  > Tras registrar todas las del ciclo, el observatorio crea un cristal del tiempo.
+  > Ese cristal activa el portal hacia la siguiente época. La primera transición
+  > jugable Mesopotamia → URSS ya está implementada; el registro lineal se conserva
+  > únicamente para el Modo libre.
 
 Para añadir una constelación basta con meter otra entrada en `CONSTELACIONES` con su
 `patron` (puntos en ±90) y sus `enlaces` (pares de índices). El `patron` son datos: el

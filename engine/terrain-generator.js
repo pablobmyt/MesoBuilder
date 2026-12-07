@@ -101,7 +101,8 @@ export const TERRAIN_PROFILES = {
 
 // Biomas que existen en el motor (para validar/mapear desde el editor).
 export const TERRAIN_BIOMES = [
-  'water', 'riparian', 'hills', 'forest', 'marsh', 'saline', 'steppe', 'alluvial'
+  'water', 'riparian', 'hills', 'forest', 'marsh', 'saline', 'steppe',
+  'alluvial', 'oasis', 'oasis_water', 'deep_desert', 'badlands'
 ];
 
 function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
@@ -182,6 +183,47 @@ export function createTerrainGenerator(opts = {}) {
     return epochId === 'urss' ? 'urss' : (epochId === 'medieval' ? 'medieval' : 'mesopotamia');
   }
 
+  function forEachOasisCenterNear(col, row, seed, visit) {
+    const cellW = 240;
+    const cellH = 180;
+    const gx = Math.floor(col / cellW);
+    const gy = Math.floor(row / cellH);
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const tx = gx + ox;
+        const ty = gy + oy;
+        const jitterX = Math.floor(valueNoise2D(tx * 0.91, ty * 0.73, seed + 1701) * 150);
+        const jitterY = Math.floor(valueNoise2D(tx * 0.67, ty * 1.07, seed + 2707) * 95);
+        if (visit(tx * cellW + 42 + jitterX, ty * cellH + 40 + jitterY) === false) return;
+      }
+    }
+  }
+
+  function specialBiomeAt(col, row, seed, rivers, profile) {
+    let oasisBiome = null;
+    forEachOasisCenterNear(col, row, seed, (centerX, centerY) => {
+      const dx = (col - centerX) / 1.22;
+      const dy = row - centerY;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= 3.2) { oasisBiome = 'oasis_water'; return false; }
+      if (distance <= 9) { oasisBiome = 'oasis'; return false; }
+      if (distance <= 14 && !oasisBiome) oasisBiome = 'riparian';
+      return true;
+    });
+    if (oasisBiome) return oasisBiome;
+
+    let distRiver = Infinity;
+    const spans = riverSpanAt(rivers, row, seed, profile);
+    for (const span of spans) {
+      distRiver = Math.min(distRiver, Math.abs(col - span.center) - span.half);
+    }
+    if (distRiver <= 32) return null;
+    const region = fbm(col / 175, row / 145, seed + 9011, 3);
+    if (region < 0.30) return 'deep_desert';
+    if (region > 0.70) return 'badlands';
+    return null;
+  }
+
   /** Ríos verticales del motor: [{base, name}] (Río Don y Río Ob Nord). */
   function riverSpanAt(rivers, row, seed, profile) {
     const out = [];
@@ -214,6 +256,8 @@ export function createTerrainGenerator(opts = {}) {
       if (d < distRiver) distRiver = d;
     }
     if (distRiver <= 0) return 'water';
+    const special = specialBiomeAt(col, row, seed, rivers, P);
+    if (special) return special;
 
     // Coordenadas normalizadas por la REFERENCIA FIJA (no por el tamaño actual).
     const x = (col + 0.5) / REF_W;
@@ -275,7 +319,7 @@ export function createTerrainGenerator(opts = {}) {
         const row = r0 + r;
         const biome = biomeAt(col, row, cfg);
         counts[biome] = (counts[biome] || 0) + 1;
-        if (biome === 'water') water++;
+        if (biome === 'water' || biome === 'oasis_water') water++;
         setCell(col, row, biome);
       }
     }
@@ -290,6 +334,10 @@ export function createTerrainGenerator(opts = {}) {
     let h = 0.3 + 0.3 * fbm(x * 2.6, y * 2.6, seed + 331, 3) + 0.12 * valueNoise2D(x * 6.5, y * 6.5, seed + 517);
     const biome = cfg.biome;
     if (biome === 'alluvial' || biome === 'marsh' || biome === 'riparian') h *= 0.35;
+    else if (biome === 'oasis') h *= 0.28;
+    else if (biome === 'oasis_water') h = 0.05;
+    else if (biome === 'deep_desert') h = Math.max(0.34, h - 0.06);
+    else if (biome === 'badlands') h = Math.max(0.76, h);
     else if (biome === 'steppe') h = Math.max(h, 0.42);
     else if (biome === 'hills') h = Math.max(h, 0.78);
     return clamp01(h);
@@ -304,6 +352,7 @@ export function createTerrainGenerator(opts = {}) {
     riverCenterAt,
     riverWidthAt,
     riverSpanAt,
+    specialBiomeAt,
     spansAt,
     profileFor,
     epochKey,

@@ -111,6 +111,7 @@ export function placeFox(col, row) {
 export function tickEntities(now) {
   // NPC roaming inside villages and periodic chatter
   try {
+    if (window._activeDialogue) return;
     if (!window._VILLAGES || window._VILLAGES.length === 0) return;
     for (let i = entities.length - 1; i >= 0; i--) {
       const en = entities[i];

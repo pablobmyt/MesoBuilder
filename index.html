@@ -621,15 +621,15 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           <div class="ui-section">
             <h4 class="ui-section__title">Modo de juego</h4>
             <div id="menu-mode-row" class="ui-cards" role="radiogroup" aria-label="Modo de juego">
-              <button type="button" id="menu-mode-free" class="ui-card is-active" data-mode="free" role="radio">
-                <span class="ui-card__name">Colonia</span>
-                <span class="ui-card__desc">Construye, produce y defiende. Es el modo activo del proyecto.</span>
+              <button type="button" id="menu-mode-free" class="ui-card is-active" data-mode="free" role="radio" aria-checked="true">
+                <span class="ui-card__name">Modo libre</span>
+                <span class="ui-card__desc">Construye, produce y defiende tu propia colonia sin seguir el guion.</span>
                 <span class="ui-card__mods">Disponible</span>
               </button>
-              <button type="button" id="menu-mode-story" class="ui-card is-blocked" data-mode="story" role="radio" disabled aria-disabled="true">
-                <span class="ui-card__name">Historia</span>
-                <span class="ui-card__desc">Guion narrativo. Congelado hasta cerrar el bucle de colonia.</span>
-                <span class="ui-badge">No disponible</span>
+              <button type="button" id="menu-mode-story" class="ui-card" data-mode="story" role="radio" aria-checked="false">
+                <span class="ui-card__name">Modo historia</span>
+                <span class="ui-card__desc">Vive la historia de Adapa, reúne el aviso de Kidu-Lam y prepárate para el diluvio.</span>
+                <span class="ui-card__mods">Protagonista y guion fijos</span>
               </button>
             </div>
             <select id="menu-epoch" hidden aria-hidden="true">
@@ -1231,6 +1231,14 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     // aunque la última sesión sea vieja (si no, se quedaba sin mundo).
     try { window._forceLoadSave = !!(opts && opts.loadSave); } catch (e) {}
     try {
+      if (opts && opts.loadSave) {
+        const savedMode = localStorage.getItem('meso.lastGameMode');
+        if (savedMode === 'story' || savedMode === 'free') {
+          localStorage.setItem('meso.gameMode', savedMode);
+        }
+      }
+    } catch (e) {}
+    try {
       const editorMode = !!(opts && opts.editorMode);
       window._standaloneEditorMode = editorMode;
       window._pureMapEditorMode = editorMode;
@@ -1629,7 +1637,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       set('ng-sum-animals', ngDensityWord(da && da.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((da && da.value) || '1.0'));
       set('ng-sum-veg', ngDensityWord(dv && dv.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((dv && dv.value) || '1.0'));
       set('ng-sum-map', (meta && meta.name) ? 'Dise\u00f1o manual \u00b7 ' + meta.name : 'Generaci\u00f3n procedural');
-      set('ng-sum-mode', 'Colonia \u00b7 Mesopotamia');
+      const selectedMode = (window._getMenuMode && window._getMenuMode()) || 'free';
+      set('ng-sum-mode', selectedMode === 'story'
+        ? 'Historia \u00b7 Adapa y el diluvio'
+        : 'Libre \u00b7 Tu propia colonia');
     } catch (e) {}
   }
 
@@ -2470,10 +2481,14 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     const URSS_NAMES = { scribe:'Konstantin Markov', scout:'Nadezhda Sokolova', builder:'Gavril Denisov', priest:'Arkady Volkov', merchant:'Irina Petrova' };
     const URSS_TITLES = { scribe:'Línea Dura del Partido', scout:'Exploradora de Frontera', builder:'Reformista Campesino', priest:'Mariscal de Acero', merchant:'Intendente Estatal' };
 
-    // Modo de juego. MODO COLONIA (2026-10-13): siempre «libre» (colonia sin
-    // narrativa); el modo historia queda congelado.
+    // Modo de juego: «libre» conserva la colonia actual y «story» activa el
+    // guion. El modo libre es el valor inicial para no sorprender a quien regresa.
     function getMenuMode() {
-      return 'free';
+      try {
+        return localStorage.getItem('meso.gameMode') === 'story' ? 'story' : 'free';
+      } catch (e) {
+        return 'free';
+      }
     }
 
     function getMenuPresets() {
@@ -2511,13 +2526,16 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
      * · libre: se puede elegir oficio, colores, ropa, nombre y época.
      */
     function setMenuMode(mode) {
-      const story = false;   // MODO COLONIA: el modo historia queda congelado.
-      try { localStorage.setItem('meso.gameMode', 'free'); } catch (e) {}
+      const normalizedMode = mode === 'story' ? 'story' : 'free';
+      const story = normalizedMode === 'story';
+      try { localStorage.setItem('meso.gameMode', normalizedMode); } catch (e) {}
 
       const bStory = document.getElementById('menu-mode-story');
       const bFree = document.getElementById('menu-mode-free');
       if (bStory) bStory.classList.toggle('is-active', story);
       if (bFree) bFree.classList.toggle('is-active', !story);
+      if (bStory) bStory.setAttribute('aria-checked', story ? 'true' : 'false');
+      if (bFree) bFree.setAttribute('aria-checked', story ? 'false' : 'true');
 
       // Época: en historia la fija el guion (Mesopotamia en el Acto I y II).
       const epochSelect = document.getElementById('menu-epoch');
@@ -2576,6 +2594,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       try { if (window._renderMenuCharEditor) window._renderMenuCharEditor(); } catch (e) {}
       try { renderMenuPresets(); updateMenuPreview(); } catch (e) {}
       try { if (window._syncMenuCharacterUiForEpoch) window._syncMenuCharacterUiForEpoch(); } catch (e) {}
+      try { refreshNewGameSummary(); } catch (e) {}
     }
     window._setMenuMode = setMenuMode;
     window._getMenuMode = getMenuMode;
@@ -3134,7 +3153,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
                        (function () { try { return localStorage.getItem('meso.gameMode'); } catch (e) { return null; } })() || 'story';
       try { localStorage.setItem('meso.gameMode', gameMode); } catch (e) {}
       try {
-        const epoch = 'mesopotamia';   // MODO COLONIA: una sola época (URSS y medieval congeladas).
+        const epoch = gameMode === 'story'
+          ? 'mesopotamia'
+          : ((document.getElementById('menu-epoch') && document.getElementById('menu-epoch').value) || 'mesopotamia');
         localStorage.setItem('meso.currentEpoch', epoch);
       } catch (e) {}
       try { localStorage.setItem('meso.menuDensities', JSON.stringify(densities)); } catch (e) {}

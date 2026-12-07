@@ -1,12 +1,11 @@
-> ⚠️ **CONGELADO (2026-10-13).** El juego ya no cuenta una historia: este documento
-> se conserva como archivo de lo que hubo (y como fuente de piezas sueltas: un NPC, una
-> escena, un motivo). Lo que manda hoy es `docs/DISEÑO.md` (colonia en tiempo real, sin
-> narrativa). El guion se apaga en el motor con `NARRATIVA = false` (arriba de
-> `engine/game-engine.js`), no se ha borrado.
+> **REACTIVADO (2026-12-07).** El menú vuelve a ofrecer dos partidas distintas:
+> **Modo libre**, que conserva la colonia en tiempo real, y **Modo historia**,
+> que usa este guion, fija a Adapa y guarda el progreso narrativo. El motor lee
+> `meso.gameMode` al arrancar y sólo una de las dos vías entra en `NARRATIVA`.
 
 GUION NARRATIVO — ADAPA Y EL DILUVIO
 =====================================
-Operación Zigurat · canon único · revisión 2026-09-28
+Operación Zigurat · canon único · revisión 2026-12-07
 
 Este documento sustituye a los dos borradores que había sueltos (el de
 «Operación Zigurat» y la sinopsis del MANUAL). Los unifica con lo que el motor
@@ -37,19 +36,16 @@ QUÉ HABÍA Y QUÉ FALTABA (para revisar)
 Premisa
 -------
 Un pulso geomagnético en 1926, durante una prueba hidroeléctrica soviética en
-Novozarya, activa una anomalía en los sedimentos del río. La señal no abre un
-portal fantástico: desincroniza zonas concretas del valle y hace que dos capas
-de tiempo coexistan durante breves ventanas. En la capa antigua aparece
-Mesopotamia tardía (Nínagara, el rey Ur-Nammu); en la moderna, la URSS de
-entreguerras (Novozarya). Los personajes no «viajan» con luces ni magia:
-atraviesan corredores donde la geología, el agua y el frío alteran relojes,
-brújulas y memoria operativa.
+Novozarya, activa una anomalía temporal que abre portales entre épocas. La
+anomalía no se manifiesta en los ríos, esclusas, depósitos de arcilla ni en otros
+accidentes naturales: sus accesos son **portales físicos** que conducen a una
+dimensión intermedia. En la capa antigua aparece Mesopotamia tardía (Nínagara,
+el rey Ur-Nammu); en la moderna, la URSS de entreguerras (Novozarya).
 
 Y hay una segunda lectura, que es la que sostiene el juego: **Adapa ya ha
 cruzado antes**. El prólogo en casa (el campo, la familia, las patrullas) es
 uno de esos cruces, y por eso el jugador repite gestos que no recuerda haber
-hecho. La anomalía no es un portal: es una grieta que va gastando a quien la
-usa.
+hecho. Cada uso del portal profundiza la pérdida de memoria de Adapa.
 
 Tono
 ----
@@ -59,13 +55,90 @@ lo raro se explica con instrumentos, o no se explica.
 
 Reglas del fenómeno temporal
 ----------------------------
-1) Las ventanas se abren cerca de cauces, esclusas y depósitos de arcilla.
-2) Cuanto mayor el caudal, mayor la deriva temporal.
-3) Los objetos masivos no cruzan bien; personas y mensajes sí, si van por rutas
-   estables. De ahí que la logística (no la fuerza) sea la mecánica central.
-4) Cada cruce deja ruido en radio y «ecos» de arquitectura en el terreno
-   (justifica el zigurat hidráulico y los restos soviéticos enterrados).
-5) Cada cruce le cuesta memoria a Adapa (§7.3).
+1) Las ventanas temporales son portales y no aparecen vinculadas a ríos,
+   esclusas ni depósitos de arcilla.
+2) Un portal sólo se puede activar con el cristal del tiempo correspondiente
+   a la época de origen.
+3) El cristal se obtiene al completar el conjunto de constelaciones asignadas
+   a las misiones principales de esa época.
+4) Cada cruce lleva primero a la dimensión del portal y después al punto de
+   entrada de otra época. El primer salto confirmado es Mesopotamia → URSS.
+5) Cada cruce deja ruido instrumental y «ecos» visuales de la otra época, y le
+   cuesta memoria a Adapa (§7.3).
+
+───────────────────────────────────────────────────────────────
+PUENTE ENTRE ÉPOCAS · OBSERVATORIO, CRISTAL Y PORTAL 🟡
+───────────────────────────────────────────────────────────────
+Objetivo narrativo: convertir el progreso de las misiones en la llave que permite
+abandonar una época y entrar conscientemente en otra.
+Estado de implementación: primera pasada jugable completada el 2026-12-07. El
+flujo Mesopotamia → URSS funciona de extremo a extremo; permanecen abiertos el
+pulido visual, más referencias por época y la segunda transición histórica.
+
+1. **Completar una misión principal**
+   Al terminar una misión establecida, no se obtiene el cristal inmediatamente.
+   La recompensa narrativa desbloquea una referencia astronómica: fragmento de
+   tablilla, esquema, coordenadas o relación con otras estrellas.
+
+2. **Ir al observatorio**
+   El jugador debe acudir al observatorio. El cielo deja de presentar las
+   constelaciones como una fila: se distribuyen por un plano estelar.
+
+3. **Encontrar la constelación asignada**
+   Usando la referencia obtenida en la misión, el jugador debe localizar,
+   reconocer y fijar la constelación correspondiente. La misión asignada y la
+   referencia astronómica forman una pareja guardada; apuntar a una figura
+   arbitraria no cuenta como progreso.
+
+4. **Registrar todas las constelaciones**
+   Cada constelación localizada queda asociada a la misión que la desbloqueó.
+   Cuando todas las constelaciones del conjunto actual han sido encontradas, el
+   observatorio produce **un cristal del tiempo**. El cristal pertenece a ese
+   tránsito: no es un objeto decorativo ni un coleccionable sin uso.
+
+5. **Insertar el cristal en el portal**
+   El portal permanece inerte hasta recibir el cristal. El jugador debe llevarlo
+   hasta el acceso de la dimensión y colocarlo en su soporte.
+
+6. **Ascensión a la dimensión del portal**
+   Al usar el acceso, Adapa se eleva y asciende desde el mapa. La cámara se
+   separa del mundo sólido y entra en una dimensión cuyo suelo no es totalmente
+   real: plataformas, partículas y trazas translúcidas flotan y se desplazan bajo
+   el personaje. El desplazamiento por esta dimensión puede ser de salto,
+   levitación o impulso suave; el suelo debe transmitir inestabilidad, pero el
+   trayecto tiene que ser legible.
+
+7. **Activación**
+   Al alcanzar el portal, introducir el cristal y cerrar el ritual del acceso:
+   - el personaje se mantiene en primer plano;
+   - el mundo etéreo se oscurece;
+   - el portal empieza a reproducir su animación isométrica;
+   - una luz azul se expande como aura alrededor del marco;
+   - al terminar la activación se cruza caminando o flotando hacia el centro.
+
+   Referencia visual de arte y animación: `data/sheets/Portal Isometrico.gif`.
+
+8. **Cambio de época**
+   La primera transición completa lleva a **Novozarya, URSS**, usando el mapa,
+   el contenido y los sistemas soviéticos ya construidos. Antes del control se
+   presenta una breve transición que muestre que el cristal se ha consumido o
+   sincronizado; el guardado conserva la nueva época y el avance del portal.
+
+Reglas jugables de este puente
+-------------------------------
+- Una misión completada desbloquea una referencia, no una constelación ya
+  resuelta ni el cristal.
+- Sólo se puede reclamar la constelación de una misión cuya referencia esté
+  activa o localizada.
+- El mapa estelar es bidimensional: las figuras quedan dispersas por un plano,
+  no en una secuencia lineal.
+- La referencia debe permitir deducir la figura sin convertir la tarea en pulsar
+  una lista. Puede incluir forma, vecindad, orientación, brillo y distancia.
+- El cristal no aparece antes de completar todo el conjunto del ciclo.
+- La ascensión es una escena jugable o cinemática interactiva; no un teletransporte
+  instantáneo desde el observatorio.
+- La animación del portal sólo comienza tras insertar el cristal.
+- Al entrar, cambia la época del mundo. Mesopotamia → URSS es el primer destino.
 
 Personajes del canon ✅
 -----------------------
@@ -284,6 +357,26 @@ SISTEMAS NARRATIVOS
   líneas exclusivas si Adapa ha cruzado N veces. Buen sitio para la primera
   decisión moral: creer a la sacerdotisa o a la comisaria sobre la causa.
 
+7.5 Puente entre épocas: observatorio, cristal y portal ✅ primera pasada
+  Las misiones principales desbloquean referencias astronómicas. El jugador
+  lleva cada referencia al observatorio, recorre el plano estelar disperso y
+  registra la constelación asignada. Al completar todas las constelaciones del
+  ciclo se fabrica un cristal del tiempo. El cristal se inserta en un portal de
+  una dimensión etérea, lo activa y cambia de época. El arte canónico del portal
+  es `data/sheets/Portal Isometrico.gif`.
+
+  Implementado:
+    · vincular misiones y constelaciones mediante ids estables;
+    · guardar referencias obtenidas, figuras registradas y cristal creado;
+    · sustituir la disposición lineal del observatorio por un plano navegable;
+    · crear la dimensión de ascensión con suelo flotante/etéreo;
+    · reproducir el GIF como sprite animado, añadir aura azul y bloqueos de estado;
+    · consumir o sincronizar el cristal y cargar la época URSS;
+    · incluir el estado completo del portal en el guardado.
+
+  Pendiente de ampliación: más pares misión–constelación, efectos sonoros propios
+  de la dimensión, rutas alternativas de plataformas y la siguiente transición.
+
 Regla de escritura (aplicable a cada misión nueva)
   · Responde a una pregunta concreta: qué sabemos del fenómeno, qué necesita la
     gente esta semana, qué infraestructura evita el colapso.
@@ -312,16 +405,19 @@ Lo que ya está en el motor (canon, no tocar sin querer)
      objetivo (brújula + marca en el suelo).
 
 Pendientes del guion, por orden de rentabilidad
-  1. **Escena 9 (la crecida anunciada)**: es la escena que une los dos borradores
+  1. **Puente entre épocas**: misiones → referencias → constelaciones dispersas
+     → cristal → dimensión etérea → portal animado → URSS.
+  2. **Escena 9 (la crecida anunciada)**: es la escena que une los dos borradores
      y hoy no existe. Se puede montar con un objeto (tablilla) en la capital.
-  2. **Memoria de Adapa (§7.3)**: es el sistema que da sentido al prólogo.
+  3. **Memoria de Adapa (§7.3)**: es el sistema que da sentido al prólogo.
      Empezar por la barra del HUD y descontar en las cinemáticas de capítulo.
-  3. **Confianza (§7.2)**: alimenta las ramas de diálogo y los finales.
-  4. **Acto III**: crisis de tres botones + el reloj. Requiere antes decidir cómo
-     se viaja entre capas temporales (¿puentes esclusa como puntos fijos?).
-  5. **Acto IV**: tres epílogos. Son textos, no sistemas: se pueden escribir ya y
+  4. **Confianza (§7.2)**: alimenta las ramas de diálogo y los finales.
+  5. **Acto III**: crisis de tres botones + el reloj. El portal sustituye los
+     puentes esclusa como método de viaje entre épocas; la crisis decide qué
+     infraestructura queda preparada antes del cruce.
+  6. **Acto IV**: tres epílogos. Son textos, no sistemas: se pueden escribir ya y
      dejarlos listos para cuando existan las banderas.
-  6. **Tutorial narrativo**: el primer acto ya es guiado, pero conviene escribir
+  7. **Tutorial narrativo**: el primer acto ya es guiado, pero conviene escribir
      una línea de intención por objetivo libre para que ninguna tarea se sienta
      como relleno.
 

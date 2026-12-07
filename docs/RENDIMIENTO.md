@@ -1031,12 +1031,12 @@ del mundo y que `noCacheBlit` permanece desactivado. La mediana debe medirse con
 
 ## 19. Arranque de vistas y simulación estable
 
-* `entity-views.json` registra 172 descriptores, pero no materializa sus 25 hojas
-  ni todos los recortes. El motor precarga las rutas críticas/animadas y deja el
-  resto como `lazyCrop`.
-* Al pedir una vista, se carga una sola hoja, se recortan todas las vistas
-  necesarias de esa hoja y se libera la hoja completa. La caché final retiene
-  únicamente los `ImageBitmap` usados, no el PNG completo.
+* `entity-views.json` registra 172 descriptores. Durante la pantalla de carga se
+  decodifican todos sus recortes como `ImageBitmap` residentes y se liberan las
+  hojas originales no animadas. Al entrar en el mundo no queda ningún
+  `lazyCrop` pendiente; cambiar de zoom sólo escala recursos ya cargados.
+* El arranque precalienta también las 118 fuentes pixeladas. De este modo el
+  primer encuadre, el paneo y el cambio de zoom no compiten con la rasterización.
 * `SceneManager` mantiene un `WeakMap` entidad→bucket. `ensureBuilt()` actualiza
   como máximo 384 entidades por fotograma en vez de muestrear posiciones y
   reconstruir todo el índice; el cursor completa 3.000 entidades en 8 frames.
@@ -1050,7 +1050,35 @@ del mundo y que `noCacheBlit` permanece desactivado. La mediana debe medirse con
   render sólo elige animación y dibujo; el spatial hash se actualiza desde el
   movimiento, no desde las consultas de visibilidad.
 
-## 20. Lluvia, sprites lazy y regresiones corregidas
+## 20. Mapas grandes: caché sectorizada y LOD de zoom (2026-12-07)
+
+La partida de prueba mide 600×400 celdas. El terreno ortogonal ya no se mantiene
+como un único lienzo de 67 MP: se divide en sectores de 16×16 celdas, con un
+máximo de 32 sectores residentes. El overview de baja resolución se usa bajo el
+umbral de zoom lejano; al acercar sólo se preparan los sectores visibles.
+
+Los assets siguen cargados y conservan su imagen a cualquier distancia. Bajo
+`0.48×` se usa una ruta rápida: el `ImageBitmap` residente se dibuja directamente,
+sin sombra, balanceo, volumen, tintes ni creación de lienzos temporales. No se
+sustituye el sprite por una figura geométrica.
+
+Con la caché sectorizada, `cacheTerrenoLista` acepta el overview lejano como
+respaldo válido. El vigilante no intenta reconstruir toda la caché mientras se
+explora un rango de zoom que no necesita detalle completo.
+
+Verificación en la misma partida tras recargar:
+
+* `cacheTerrenoLista: true`, `mapCacheDirty: false`,
+  `noCacheBlit: false`; la caché se usa y el mapa se ve completo, sin huecos
+  apreciables.
+* A zoom lejano el render conserva los sprites reales y elimina trabajo gráfico
+  secundario (sombras, balanceo y rasterización temporal).
+* A zoom cercano: alrededor de 60 objetos visibles y render síncrono de 1–2 ms.
+* Los 172 recortes quedan residentes; `lazyCropsRemaining: 0`.
+* El recorte residente completo de prueba tardó unos 768 ms dentro de la
+  pantalla de carga; no interfiere con el primer fotograma jugable.
+
+## 21. Lluvia, sprites lazy y regresiones corregidas
 
 Un `lazyCrop` no puede considerarse un sprite pintable: `hasRegisteredSprite` podía
 devolver `true` y `drawTreesVisible` abandonaba entonces el respaldo clásico,
@@ -1068,3 +1096,35 @@ En tormenta:
 * inundación por lluvia: deja de redibujar un tile de agua completo por celda;
   usa una capa azul simple y sólo anima una de cada cuatro celdas;
 * la profundidad de la crecida y los charcos conservan su lógica de simulación.
+
+## 22. Mapas nuevos de 2.048 × 2.048: validación ortográfica
+
+Los mapas nuevos usan 2.048 × 2.048 celdas (4.194.304 en total); las partidas
+guardadas mantienen las dimensiones con las que fueron creadas. Para la vista
+ortográfica, el terreno se cachea a resolución nativa en sectores de 16 × 16
+celdas y se conserva un máximo de 32 sectores en LRU. Así no hace falta crear
+un lienzo único de 65.536 × 65.536 píxeles.
+
+Prueba en un origen local aislado para no tocar la partida guardada existente:
+
+* El mundo nuevo quedó en 2.048 × 2.048, con 122.389 entidades.
+* La preparación hasta «Mundo listo» tardó aproximadamente 15,5 s en esta
+  ejecución; no es una cifra comparable entre equipos.
+* En ortográfica, la vista tuvo 16 sectores listos; `cacheTerrenoLista: true`,
+  `mapCacheDirty: false`, escala 1 y watchdog del terreno correcto.
+* Con la caché caliente, `P.frame(30)` dio mediana 9,5 ms, mínimo 8,5 ms y
+  máximo 54,5 ms. Es una medición síncrona de `render()`, no un FPS real; no se
+  afirma que el bucle completo mantenga 60 FPS.
+
+La caché isométrica de un mundo grande también respeta el límite de 64 MiP
+(10.575 × 6.345 píxeles, escala 0,161), pero pintar sus 4,19 millones de celdas
+en segundo plano mantenía trabajo activo durante demasiado tiempo. Ahora se
+cachea primero la zona visible y se conserva la máscara de celdas pintadas; al
+mover la cámara, se cachean las nuevas zonas gradualmente y las celdas pendientes
+usan el pintado directo de respaldo. No se ejecuta una pasada de fondo por todo el
+mundo, y `mapCacheDirty` vuelve a `false` al quedar lista la zona inicial.
+
+En la misma prueba isométrica, la caché parcial quedó estable (`cacheBusy: false`,
+`mapCacheDirty: false`, `cacheTerrenoParcial: true`) y `P.frame(30)` dio mediana
+12,6 ms, mínimo 11,6 ms y máximo 59,2 ms. Sigue siendo una medición síncrona de
+`render()`, no FPS del juego completo; tampoco representa una garantía de 60 FPS.

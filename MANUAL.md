@@ -34,11 +34,10 @@
 
 ## 1. Visión del proyecto
 
-> **Planteamiento vigente (2026-10-13): `docs/DISEÑO.md`.** MesoBuilder es una **colonia
-> en tiempo real en Mesopotamia**, sin narrativa: fundas una aldea junto al río, la haces
-> crecer con tus manos y la defiendes. Toda la historia (prólogo en casa, actos,
-> cinemáticas, NPCs de guion) está apagada por el interruptor `NARRATIVA = false` del
-> motor, y las épocas URSS y medieval quedan congeladas (una sola época: Mesopotamia).
+> **Planteamiento vigente (2026-12-07): `docs/DISEÑO.md`.** MesoBuilder ofrece
+> **Modo libre**, con la colonia en tiempo real, y **Modo historia**, con Adapa,
+> prólogo, actos y NPCs de guion. Ambos comparten el mundo y los sistemas de
+> juego, pero cada partida guarda su modo por separado.
 
 **MesoBuilder** es un juego de construcción y gestión de una colonia ambientado en la
 Mesopotamia (~2350 a.C.). El jugador es el fundador de un asentamiento nuevo: coloca
@@ -782,9 +781,9 @@ desde la propia opción `K` o con `Esc`.
 
 ## 7. Historia principal
 
-> ⚠️ **CONGELADO (2026-10-13).** El juego ya no cuenta una historia (ver `docs/DISEÑO.md`).
-> Lo de abajo se conserva como referencia de lo que hubo; en el motor está apagado con
-> `NARRATIVA = false`.
+> **VIGENTE EN MODO HISTORIA.** Al crear una partida, Historia reactiva Adapa,
+> el prólogo, los NPCs de guion, los actos y sus cinemáticas. El modo libre
+> conserva la colonia sin narrativa.
 
 ### Sinopsis
 

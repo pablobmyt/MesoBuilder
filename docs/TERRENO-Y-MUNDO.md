@@ -26,7 +26,7 @@ que se ha portado al motor en un módulo compartido y se usa para el mapa inicia
 
 ```js
 import { createTerrainGenerator } from './terrain-generator.js';
-const gen = createTerrainGenerator({ refCols: 180, refRows: 120 }); // referencia FIJA
+const gen = createTerrainGenerator({ refCols: 600, refRows: 400 }); // referencia FIJA
 
 gen.biomeAt(col, row, { seed, epoch, rivers });   // bioma de una celda
 gen.heightAt(col, row, { seed, biome });          // altura 0..1
@@ -53,15 +53,26 @@ vistas. Los umbrales son los del editor (`mesopotamia`, `urss`, `medieval`).
 
 ## 3. El mundo que crece
 
-El mapa (180×120) es sólo **el trozo generado hasta ahora**:
+El mapa nuevo (600×400, 240.000 celdas) es sólo **el trozo generado al empezar**:
 
 * `COLS` y `ROWS` son `let` (antes `const`).
 * Cuando el jugador entra en `WORLD_EDGE_MARGIN` (**10** celdas) de un borde, se
-  añade una banda corta de `WORLD_BAND` (**2**) celdas con el mismo generador
-  (`expandWorld`). Tope de seguridad: `WORLD_MAX` 1024.
+  añade una banda corta de `WORLD_BAND` (**8**) celdas con el mismo generador
+  (`expandWorld`). Tope de seguridad: `WORLD_MAX` 2048.
 * **PRECARGA**: el mundo añade el terreno a 10 celdas del borde en franjas
   pequeñas, con 20 s de enfriamiento entre ampliaciones. Así la banda está lista
   antes de que el jugador alcance el límite sin repetir copias del mapa.
+
+El mapa combina regiones de gran escala:
+
+* **Oasis**: laguna pequeña, anillo fértil y vegetación de ribera. Son cultivables
+  y se marcan como lugares naturales en el mapa.
+* **Desierto profundo**: extensiones de arena cálida. Se pueden atravesar más
+  despacio, pero no admiten cultivo ni construcción.
+* **Badlands**: riscos y barrancos pedregosos no habitables, con piedra suelta y
+  movimientos más lentos.
+* La generación conserva dos grandes ríos entre esas regiones, creando rutas
+  largas y pasos obligados entre ciudades, oasis y territorios hostiles.
 * **Coordenadas estables**: al crecer por oeste/norte se desplazan las rejillas,
   pero `originShiftC/R` conserva la coordenada lógica original. El generador,
   ríos, texturas, densidad y variante visual de árboles siguen usando esas
