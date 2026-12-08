@@ -443,6 +443,11 @@ la rejilla). Se montan en el panel **«5 · Animaciones»**:
 | **Personajes**, al moverse | `andar_<vista>`, `correr_<vista>` (esprintando), `parado_<vista>` (quieto) | `correr_*` sin clip cae a `andar_*` de **la misma** vista |
 | Personajes, verbos | `saludar_*`, `bailar_*`, `sentarse_*`, `coger_*`, `acariciar_*`, `comer_*`, `celebrar_*`, `atacar_*` | ninguna: si no existe, se dibuja el recorte fijo de esa dirección |
 | **Edificios y árboles** | la animación de **su vista** que se llame `bucle`, `idle` o `parado` | si no hay ninguna de esas, la primera que tenga esa vista |
+| **Caza soviético** | `parado_<dirección>`, `despegar_<dirección>`, `volar_<dirección>` | si falta el clip, se usa el sprite fijo |
+
+El caza usa ocho direcciones (`n`, `ne`, `e`, `se`, `s`, `sw`, `w`, `nw`).
+Sus clips y su hoja se editan en la entidad `soviet_fighter_jet` y se cargan
+desde el fichero guardado, igual que los de las demás entidades.
 
 Los verbos son los del juego (el panel «🎭 Acciones V» y las poses): si dibujas
 `bailar_sur`, el personaje baila ESA animación cuando le mandas bailar. La vista

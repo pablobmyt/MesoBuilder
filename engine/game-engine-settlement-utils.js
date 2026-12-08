@@ -883,7 +883,7 @@ export function createSettlementPlanner(deps) {
     // Farolas en las intersecciones, una de cada dos: alineadas y equidistantes.
     fullCols.forEach((c, i) => {
       fullRows.forEach((r, j) => {
-        if ((i + j) % 2 !== 0) return;
+        if ((i + j) % (soviet ? 3 : 2) !== 0) return;
         props.push({ subtype: lamp, c, r, size: 1 });
       });
     });
@@ -949,9 +949,22 @@ export function createSettlementPlanner(deps) {
    */
   function planSettlement(opts) {
     const type = String(opts.type || 'village');
-    const cfg = TEMPLATES[type];
-    if (!cfg) return null;
+    const baseCfg = TEMPLATES[type];
+    if (!baseCfg) return null;
     const epoch = opts.epoch === 'urss' ? 'urss' : 'mesopotamia';
+    const cfg = epoch === 'urss'
+      ? {
+          ...baseCfg,
+          block: {
+            w: Math.max(baseCfg.block.w, type === 'capital' ? 9 : 7),
+            h: Math.max(baseCfg.block.h, type === 'capital' ? 9 : 7)
+          },
+          street: Math.max(baseCfg.street, type === 'capital' ? 4 : 3),
+          setback: Math.max(baseCfg.setback, 1),
+          blockGap: Math.max(baseCfg.blockGap, 3),
+          maxBuildingsPerBlock: type === 'capital' ? 2 : (baseCfg.maxBuildingsPerBlock || 2)
+        }
+      : baseCfg;
     const rng = typeof opts.random === 'function' ? opts.random : makeRng(opts.seed || (Date.now() ^ (opts.cx * 7919) ^ (opts.cy * 104729) ^ 0x9e3779b9));
     const geo = buildGeometry(cfg);
     const cx = Math.round(Number(opts.cx) || 0);

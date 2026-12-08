@@ -5,6 +5,7 @@
   "main": "electron/main.js",
   "scripts": {
     "audit-sprites": "node tools/audit-sprites.js",
+    "audit-urss-sprites": "node tools/audit-urss-sprites.js",
     "audit-assets": "node tools/audit-assets.js",
     "dev": "node scripts/dev-server.js",
     "syntax-check": "node tools/syntax_check.js",
@@ -41,7 +42,12 @@
       "docs/**/*",
       "electron/**/*",
       "engine/**/*",
+      "node_modules/pixi.js/dist/pixi.min.js",
+      "node_modules/pixi.js/dist/packages/unsafe-eval.min.js",
       "data/**/*",
+      "!data/**/*.exe",
+      "!data/**/*.zip",
+      "!data/**/*.7z",
       "miniJuegos/**/*"
     ],
     "win": {
@@ -55,5 +61,8 @@
       ],
       "artifactName": "MesoBuilder.${ext}"
     }
+  },
+  "dependencies": {
+    "pixi.js": "^8.14.3"
   }
 }

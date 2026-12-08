@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "MesoBuilder debug tools",
-  "savedAt": "2026-12-06T02:31:29.771Z",
+  "savedAt": "2026-12-07T18:24:59.597Z",
   "sprites": {},
   "buildings": {
     "granary": {
@@ -113,9 +113,15 @@
       "hitbox": {
         "x": -0.6314593658212929,
         "y": 0.07747315570747858,
-        "w": 2.3509759960316527,
+        "w": 2,
         "h": 0.9837852761973085
       }
+    },
+    "soviet_block": {
+      "scale": 1,
+      "offsetX": 0,
+      "offsetY": 0,
+      "hitbox": null
     }
   },
   "entities": {}

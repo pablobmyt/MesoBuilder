@@ -102,6 +102,7 @@ export function createDebugTools(deps) {
     scaleSelectionBy: (delta) => adjustVisual('scale', num(delta, 0.05)),
     setVisual,
     undo,
+    testSovietJet: () => spawnSovietJetTest(),
     refreshPanel,
     draw,
     listSprites: () => getSpriteKeys(),
@@ -1020,6 +1021,55 @@ export function createDebugTools(deps) {
     } catch (e) { deps.notify('Error colocando sprite.'); }
   }
 
+  function spawnSovietJetTest() {
+    try {
+      const engine = eng();
+      const cursor = state.cursor && state.cursor.world;
+      const player = engine.player;
+      const centerX = num(cursor ? cursor.x : player && player.x, 0);
+      const centerY = num(cursor ? cursor.y : player && player.y, 0);
+      const now = Date.now();
+      for (let i = entities.length - 1; i >= 0; i--) {
+        if (entities[i] && entities[i]._debugJet) entities.splice(i, 1);
+      }
+      const jet = {
+        id: 'ambient-jet-debug-' + now,
+        kind: 'ambient',
+        subtype: 'soviet_fighter_jet',
+        name: 'Caza de prueba',
+        col: Math.floor(centerX),
+        row: Math.floor(centerY),
+        x: centerX,
+        y: centerY,
+        size: 2,
+        nonInteractive: true,
+        _debugJet: true,
+        _jetMode: 'parked',
+        _flyAngle: 0,
+        _takeoffAt: now + 250,
+        _patrolCenterX: centerX,
+        _patrolCenterY: centerY,
+        _flyRadius: 7,
+        _flyPhase: 0
+      };
+      entities.push(jet);
+      try { if (window.SceneManager && window.SceneManager.rebuild) window.SceneManager.rebuild(entities); } catch (e) {}
+      setSelection({
+        type: 'entity',
+        ref: jet,
+        collection: 'entities',
+        label: 'caza soviético · prueba'
+      });
+      deps.centerCameraOn(centerX, centerY);
+      deps.render();
+      deps.notify('Caza colocado: despegue y vuelta de prueba iniciados.');
+      return jet;
+    } catch (e) {
+      deps.notify('No se pudo iniciar la prueba del caza.');
+      return null;
+    }
+  }
+
   // ── Entrada ───────────────────────────────────────────────────────────────
   function pointOnCanvas(ev) {
     try {
@@ -1486,6 +1536,7 @@ export function createDebugTools(deps) {
       <div class="mdp-row"><span>Acciones</span>
         <button class="mdp-btn" data-act2="teleport">Traer jugador aquí</button>
         <button class="mdp-btn" data-act2="center">Centrar sel.</button>
+        <button class="mdp-btn" data-act2="testJet" style="border-color:#a65b5b;color:#ffd9d9" title="Coloca un caza en el cursor, lo hace despegar y entrar en órbita">Probar caza</button>
       </div>
     `;
   }
@@ -1830,6 +1881,8 @@ export function createDebugTools(deps) {
             } catch (e) {}
           } else if (act === 'center') {
             centerOnSelection();
+          } else if (act === 'testJet') {
+            spawnSovietJetTest();
           }
         });
       });

@@ -538,6 +538,21 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
         <!-- II · Mundo -->
         <section id="menu-panel-world" class="ng-panel" data-panel="world" data-display="block" style="display:none">
+          <div id="menu-dev-map-section" class="ui-section" hidden>
+            <h4 class="ui-section__title">Mapa de inicio (DES)</h4>
+            <p class="ui-section__note">Elige el escenario donde se generar&aacute; y aparecer&aacute; el jugador.</p>
+            <div class="ui-row">
+              <label class="ui-row__label" for="menu-epoch">Mapa</label>
+              <div class="ui-row__control">
+                <select id="menu-epoch">
+                  <option value="mesopotamia">Mesopotamia</option>
+                  <option value="urss">Antigua URSS</option>
+                  <option value="medieval">Edad Media</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           <div class="ui-section">
             <h4 class="ui-section__title">Preset del mundo</h4>
             <p class="ui-section__note">Fija de golpe poblaci&oacute;n, fauna y vegetaci&oacute;n. Despu&eacute;s puedes ajustar cada una por separado.</p>
@@ -632,16 +647,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
                 <span class="ui-card__mods">Protagonista y guion fijos</span>
               </button>
             </div>
-            <select id="menu-epoch" hidden aria-hidden="true">
-              <option value="mesopotamia">Mesopotamia</option>
-              <option value="urss">Antigua URSS</option>
-              <option value="medieval">Edad Media</option>
-            </select>
           </div>
           <div class="ui-section">
             <h4 class="ui-section__title">Reglas fijas</h4>
             <div class="ui-summary">
-              <div class="ui-summary__row"><span class="ui-summary__key">&Eacute;poca</span><span class="ui-summary__val">Mesopotamia &mdash; valle del r&iacute;o</span></div>
+              <div class="ui-summary__row"><span class="ui-summary__key">&Eacute;poca</span><span id="ng-rule-epoch" class="ui-summary__val">Mesopotamia &mdash; valle del r&iacute;o</span></div>
               <div class="ui-summary__row"><span class="ui-summary__key">Mundo</span><span class="ui-summary__val">Generaci&oacute;n procedural, salvo que cargues un dise&ntilde;o manual.</span></div>
               <div class="ui-summary__row"><span class="ui-summary__key">Progreso</span><span class="ui-summary__val">Se guarda en la cach&eacute; local y sustituye a la partida anterior.</span></div>
             </div>
@@ -1453,6 +1463,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   // (selects, ranges y checkbox) que quedan ocultos en el DOM.
   const NG_STEPS = ['character', 'world', 'rules', 'summary'];
   const NG_PRESET_LABELS = { calm: 'Tranquilo', balanced: 'Equilibrado', alive: 'Muy vivo', custom: 'Personalizado' };
+  const NG_MAP_LABELS = { mesopotamia: 'Mesopotamia', urss: 'Antigua URSS', medieval: 'Edad Media' };
   let ngStepIndex = 0;
 
   function syncUiKitControls(root) {
@@ -1636,7 +1647,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       set('ng-sum-npc', ngDensityWord(dn && dn.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((dn && dn.value) || '1.0'));
       set('ng-sum-animals', ngDensityWord(da && da.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((da && da.value) || '1.0'));
       set('ng-sum-veg', ngDensityWord(dv && dv.value, 'Escasa', 'Equilibrada', 'Abundante') + ' \u00b7 ' + ((dv && dv.value) || '1.0'));
-      set('ng-sum-map', (meta && meta.name) ? 'Dise\u00f1o manual \u00b7 ' + meta.name : 'Generaci\u00f3n procedural');
+      const developerToolsEnabled = !window.__mesoPreload || window.__mesoPreload.developerToolsEnabled !== false;
+      const epochSelect = document.getElementById('menu-epoch');
+      const selectedMap = NG_MAP_LABELS[(epochSelect && epochSelect.value) || 'mesopotamia'] || 'Mesopotamia';
+      set('ng-rule-epoch', developerToolsEnabled ? selectedMap : 'Mesopotamia \u2014 valle del r\u00edo');
+      set('ng-sum-map', (meta && meta.name)
+        ? 'Dise\u00f1o manual \u00b7 ' + meta.name
+        : (developerToolsEnabled ? selectedMap : 'Generaci\u00f3n procedural'));
       const selectedMode = (window._getMenuMode && window._getMenuMode()) || 'free';
       set('ng-sum-mode', selectedMode === 'story'
         ? 'Historia \u00b7 Adapa y el diluvio'
@@ -1675,7 +1692,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         : 'Nada se genera hasta confirmar: puedes volver atr\u00e1s cuando quieras.';
     }
     if (current === 'character') { try { if (window._renderMenuCharEditor) window._renderMenuCharEditor(); } catch (e) {} }
-    if (current === 'summary') refreshNewGameSummary();
+    if (current === 'rules' || current === 'summary') refreshNewGameSummary();
     const body = document.getElementById('ng-body');
     if (body) body.scrollTop = 0;
     syncUiKitControls(modal);
@@ -2894,6 +2911,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     const mapDesignClearBtn = document.getElementById('menu-map-design-clear');
     const artStyleSelect = document.getElementById('menu-art-style');
     const artStyleNote = document.getElementById('menu-art-style-note');
+    const developerToolsEnabled = !window.__mesoPreload || window.__mesoPreload.developerToolsEnabled !== false;
+    const devMapSection = document.getElementById('menu-dev-map-section');
+    if (devMapSection) devMapSection.hidden = !developerToolsEnabled;
 
     // ── ESTILO DE ARTE ─────────────────────────────────────────────────────
     // Las vistas recortadas son el único estilo. Se migra cualquier valor
@@ -3153,9 +3173,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
                        (function () { try { return localStorage.getItem('meso.gameMode'); } catch (e) { return null; } })() || 'story';
       try { localStorage.setItem('meso.gameMode', gameMode); } catch (e) {}
       try {
-        const epoch = gameMode === 'story'
+        const epoch = gameMode === 'story' && !developerToolsEnabled
           ? 'mesopotamia'
-          : ((document.getElementById('menu-epoch') && document.getElementById('menu-epoch').value) || 'mesopotamia');
+          : ((epochSelect && epochSelect.value) || 'mesopotamia');
         localStorage.setItem('meso.currentEpoch', epoch);
       } catch (e) {}
       try { localStorage.setItem('meso.menuDensities', JSON.stringify(densities)); } catch (e) {}

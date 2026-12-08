@@ -214,15 +214,20 @@ export function createWeatherSystem(options = {}) {
       const size = tileSize * (0.22 + puddle.amount * 0.3);
       if (point.x < -size || point.x > W + size || point.y < -size || point.y > H + size) continue;
       const ripple = 0.96 + Math.sin(state.elapsed * 2.4 + puddle.seed * 17) * 0.05;
+      const radiusX = size * ripple;
+      const centerY = point.y + (iso ? tileSize * 0.05 : 0);
+      const rotation = puddle.seed * 3;
+      fillPath.moveTo(point.x + Math.cos(rotation) * radiusX, centerY + Math.sin(rotation) * radiusX);
       fillPath.ellipse(
         point.x,
-        point.y + (iso ? tileSize * 0.05 : 0),
-        size * ripple,
+        centerY,
+        radiusX,
         size * 0.42,
-        puddle.seed * 3,
+        rotation,
         0,
         Math.PI * 2
       );
+      fillPath.closePath();
       drawn++;
     }
     ctx.globalAlpha = 0.5;

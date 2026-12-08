@@ -641,6 +641,24 @@ body.product-build #toolbar .developer-tools {
   min-height: 0;
 }
 
+#pixi-terrain-canvas {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
+  display: none;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
+body.pixi-terrain-active #pixi-terrain-canvas {
+  display: block;
+}
+
+body.pixi-terrain-active #gameCanvas {
+  position: relative;
+  z-index: 2;
+}
+
 /* â”€â”€ RIGHT PANEL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 #panel {
   width: 200px;
@@ -1397,6 +1415,228 @@ body.product-build #toolbar .developer-tools {
   .inventory-hero { flex-direction: column; gap: 12px; }
 }
 
+/* Panel DEV: mismo lenguaje visual amplio y modular que el inventario. */
+#dev-panel.dev-panel {
+  position: fixed !important;
+  top: 46px !important;
+  left: 16px !important;
+  right: auto !important;
+  width: min(1040px, calc(100vw - 32px)) !important;
+  max-height: calc(100vh - 62px) !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  border: 1px solid rgba(232, 213, 163, 0.24) !important;
+  border-radius: 16px !important;
+  background:
+    radial-gradient(circle at 82% 0%, rgba(216, 164, 78, 0.11), transparent 34%),
+    linear-gradient(145deg, rgba(31, 29, 24, 0.985), rgba(13, 14, 13, 0.985)) !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+  color: #e8e1d2;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  z-index: 100100 !important;
+}
+
+.dev-panel-header {
+  min-height: 48px;
+  padding: 10px 14px 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.dev-panel-title { display: flex; align-items: center; gap: 10px; }
+.dev-panel-title strong, .dev-panel-title small { display: block; }
+.dev-panel-title strong { color: #f2ead7; font-size: 0.82rem; letter-spacing: 0.02em; }
+.dev-panel-title small { margin-top: 2px; color: #817e75; font-size: 0.64rem; }
+.dev-panel-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(220, 180, 90, 0.3);
+  border-radius: 9px;
+  background: rgba(210, 164, 69, 0.1);
+  color: #e0bd6c;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.dev-panel-close {
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  color: #aaa69c;
+  font: 1rem "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.dev-panel-close:hover { border-color: rgba(220, 180, 90, 0.34); color: #f0dfb2; }
+
+.dev-panel-hero {
+  padding: 16px 18px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.dev-panel-hero h2 { margin: 0; color: #f3eee2; font-size: 1.35rem; font-weight: 650; }
+.dev-panel-hero p { max-width: 570px; margin: 5px 0 0; color: #a29d92; font-size: 0.74rem; line-height: 1.45; }
+.dev-panel-summary > div { min-width: 74px; }
+
+.dev-panel-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 14px;
+  max-height: calc(100vh - 210px);
+  padding: 14px 16px 16px;
+  overflow: hidden;
+}
+.dev-panel-main, .dev-panel-side {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.dev-section-card {
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 13px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 35%),
+    rgba(4, 5, 4, 0.34);
+  overflow: hidden;
+}
+.dev-section-heading {
+  padding: 11px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.018);
+}
+.dev-section-heading h3 { margin: 0; color: #e8dfce; font-size: 0.76rem; font-weight: 650; }
+.dev-section-heading p { margin: 3px 0 0; color: #79766d; font-size: 0.63rem; }
+.dev-section-content {
+  padding: 11px 12px 12px;
+  color: #c9c4b9;
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+#dev-panel label {
+  margin: 0 !important;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: #c9c4b8;
+  cursor: pointer;
+}
+#dev-panel label:hover { background: rgba(255, 255, 255, 0.035); }
+#dev-panel input[type="checkbox"] { accent-color: #c69f52; }
+#dev-panel input[type="number"],
+#dev-panel input[type="text"],
+#dev-panel textarea {
+  min-height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.25);
+  color: #eee5d3;
+  font: 0.69rem "Segoe UI", system-ui, sans-serif;
+}
+
+#dev-panel button {
+  min-height: 32px;
+  padding: 7px 10px !important;
+  margin: 0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: #ddd6c7 !important;
+  font: 600 0.68rem "Segoe UI", system-ui, sans-serif !important;
+  text-align: left !important;
+  cursor: pointer;
+}
+#dev-panel button:hover {
+  border-color: rgba(220, 180, 90, 0.34) !important;
+  background: rgba(220, 180, 90, 0.075) !important;
+  color: #f3e6bf !important;
+}
+#dev-panel button.active {
+  border-color: rgba(220, 180, 90, 0.45) !important;
+  background: rgba(210, 164, 69, 0.12) !important;
+  color: #f2dfaa !important;
+}
+
+#dev-panel hr { margin: 10px 0 !important; border-color: rgba(255, 255, 255, 0.055) !important; }
+#dev-panel .dev-section-content > div[style*="font-weight"] {
+  margin: 10px 0 7px !important;
+  color: #c49e52;
+  font-size: 0.64rem !important;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+#dev-panel .dev-segmented { gap: 7px !important; }
+#dev-panel .dev-segmented button { flex: 1; text-align: center !important; }
+#dev-panel .dev-button-grid { gap: 7px !important; }
+#dev-panel .dev-weather-panel {
+  margin-top: 7px !important;
+  padding: 11px !important;
+  border-color: rgba(255, 255, 255, 0.075) !important;
+  border-radius: 10px !important;
+  background: rgba(0, 0, 0, 0.2) !important;
+}
+
+#dev-panel .dev-inventory-grid {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 7px !important;
+  max-height: 270px !important;
+  padding: 2px !important;
+  background: transparent !important;
+}
+#dev-panel .dev-item-row {
+  min-width: 0;
+  min-height: 48px;
+  padding: 7px;
+  display: grid !important;
+  grid-template-columns: 28px 30px 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px !important;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.2);
+}
+#dev-panel .dev-item-row canvas { width: 24px !important; height: 24px !important; }
+#dev-panel .dev-item-row span {
+  min-width: 0;
+  color: #d9d2c4;
+  font-size: 0.64rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dev-panel .dev-item-row button { min-height: 27px; padding: 3px !important; text-align: center !important; }
+#dev-panel .dev-item-actions { display: grid !important; grid-template-columns: 1fr 1fr; gap: 7px !important; }
+
+@media (max-width: 800px) {
+  #dev-panel.dev-panel { left: 10px !important; width: calc(100vw - 20px) !important; }
+  .dev-panel-hero { flex-direction: column; }
+  .dev-panel-layout {
+    grid-template-columns: 1fr;
+    max-height: calc(100vh - 235px);
+    overflow-y: auto;
+  }
+  .dev-panel-main, .dev-panel-side { overflow: visible; padding-right: 0; }
+}
+
+@media (max-width: 520px) {
+  #dev-panel .dev-inventory-grid { grid-template-columns: 1fr !important; }
+  .dev-panel-summary { width: 100%; }
+  .dev-panel-summary > div { flex: 1; min-width: 0; }
+}
+
 /* Free mode tweaks */
 body.free-mode #gameCanvas { cursor: default; }
 body.free-mode .build-btn, body.free-mode #btn-demolish { opacity: 0.6; pointer-events: none; }
@@ -2008,6 +2248,10 @@ body.theme-urw #gameCanvas {
   /* El búfer ya va a la resolución física de la pantalla: no hay reescalado que
      «pixelar», y forzarlo sólo dejaba dientes de sierra en los textos. */
   image-rendering: auto;
+}
+
+body.pixi-terrain-active #gameCanvas {
+  background: transparent;
 }
 
 body.theme-urw #panel {

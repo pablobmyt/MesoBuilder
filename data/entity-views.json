@@ -730,14 +730,34 @@
       "hoja": "data/sheets/Redil.png"
     },
     "soviet_block": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 43,
+          "y": 32,
+          "w": 900,
+          "h": 772
+        },
+        "sup": {
+          "x": 40,
+          "y": 852,
+          "w": 908,
+          "h": 404
+        }
+      },
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/Soviet_Block.png"
     },
-    "soviet_fighter_jet": {
+    "longhouse": {
       "sistema": "antiguo",
       "vistas": {},
-      "ajusteHuella": true
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {}
     },
     "euphrates_poplar": {
       "sistema": "antiguo",
@@ -1207,10 +1227,24 @@
       "animaciones": {}
     },
     "crate_stack": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": { "x": 1111, "y": 778, "w": 203, "h": 142 },
+        "sup": { "x": 1360, "y": 775, "w": 122, "h": 145 }
+      },
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "hoja": "data/sheets/SpriteGeneral.png"
+    },
+    "guard_booth": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": { "x": 65, "y": 691, "w": 256, "h": 237 },
+        "sup": { "x": 383, "y": 724, "w": 209, "h": 188 }
+      },
+      "ajusteHuella": true,
+      "animaciones": {},
+      "hoja": "data/sheets/SpriteGeneral.png"
     },
     "concrete_road": {
       "sistema": "antiguo",
@@ -1230,9 +1264,26 @@
       "animaciones": {}
     },
     "checkpoint_gate": {
-      "sistema": "antiguo",
-      "vistas": {},
-      "ajusteHuella": true
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 69,
+          "y": 692,
+          "w": 253,
+          "h": 235
+        },
+        "sup": {
+          "x": 386,
+          "y": 722,
+          "w": 210,
+          "h": 193
+        }
+      },
+      "ajusteHuella": true,
+      "subentidades": [],
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/SpriteGeneral.png"
     },
     "beast": {
       "sistema": "antiguo",
@@ -1301,23 +1352,68 @@
       "hoja": "data/sheets/Termas.png"
     },
     "lamp_post": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 903,
+          "y": 24,
+          "w": 109,
+          "h": 294
+        },
+        "sup": {
+          "x": 1149,
+          "y": 28,
+          "w": 134,
+          "h": 297
+        }
+      },
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "subentidades": [],
+      "variantes": [],
+      "hoja": "data/sheets/SpriteGeneral.png"
     },
     "fountain": {
       "sistema": "antiguo",
       "vistas": {},
       "ajusteHuella": true
     },
-    "longhouse": {
-      "sistema": "antiguo",
-      "vistas": {},
+    "soviet_fighter_jet": {
+      "sistema": "nuevo",
+      "vistas": {
+        "sup": { "x": 0, "y": 0, "w": 64, "h": 64 },
+        "iso": { "x": 0, "y": 0, "w": 64, "h": 64 }
+      },
       "ajusteHuella": true,
       "subentidades": [],
       "variantes": [],
-      "animaciones": {}
+      "hoja": "data/sheets/soviet_fighter_jet.png",
+      "animaciones": {
+        "parado_n": { "vista": "n", "fps": 4, "bucle": true, "cuadros": [{ "x": 0, "y": 0, "w": 64, "h": 64 }, { "x": 0, "y": 256, "w": 64, "h": 64 }, { "x": 0, "y": 512, "w": 64, "h": 64 }] },
+        "parado_ne": { "vista": "ne", "fps": 4, "bucle": true, "cuadros": [{ "x": 64, "y": 0, "w": 64, "h": 64 }, { "x": 64, "y": 256, "w": 64, "h": 64 }, { "x": 64, "y": 512, "w": 64, "h": 64 }] },
+        "parado_e": { "vista": "e", "fps": 4, "bucle": true, "cuadros": [{ "x": 128, "y": 0, "w": 64, "h": 64 }, { "x": 128, "y": 256, "w": 64, "h": 64 }, { "x": 128, "y": 512, "w": 64, "h": 64 }] },
+        "parado_se": { "vista": "se", "fps": 4, "bucle": true, "cuadros": [{ "x": 192, "y": 0, "w": 64, "h": 64 }, { "x": 192, "y": 256, "w": 64, "h": 64 }, { "x": 192, "y": 512, "w": 64, "h": 64 }] },
+        "parado_s": { "vista": "s", "fps": 4, "bucle": true, "cuadros": [{ "x": 0, "y": 64, "w": 64, "h": 64 }, { "x": 0, "y": 320, "w": 64, "h": 64 }, { "x": 0, "y": 576, "w": 64, "h": 64 }] },
+        "parado_sw": { "vista": "sw", "fps": 4, "bucle": true, "cuadros": [{ "x": 64, "y": 64, "w": 64, "h": 64 }, { "x": 64, "y": 320, "w": 64, "h": 64 }, { "x": 64, "y": 576, "w": 64, "h": 64 }] },
+        "parado_w": { "vista": "w", "fps": 4, "bucle": true, "cuadros": [{ "x": 128, "y": 64, "w": 64, "h": 64 }, { "x": 128, "y": 320, "w": 64, "h": 64 }, { "x": 128, "y": 576, "w": 64, "h": 64 }] },
+        "parado_nw": { "vista": "nw", "fps": 4, "bucle": true, "cuadros": [{ "x": 192, "y": 64, "w": 64, "h": 64 }, { "x": 192, "y": 320, "w": 64, "h": 64 }, { "x": 192, "y": 576, "w": 64, "h": 64 }] },
+        "despegar_n": { "vista": "n", "fps": 10, "bucle": false, "cuadros": [{ "x": 0, "y": 0, "w": 64, "h": 64 }, { "x": 0, "y": 128, "w": 64, "h": 64 }, { "x": 0, "y": 384, "w": 64, "h": 64 }, { "x": 0, "y": 640, "w": 64, "h": 64 }] },
+        "despegar_ne": { "vista": "ne", "fps": 10, "bucle": false, "cuadros": [{ "x": 64, "y": 0, "w": 64, "h": 64 }, { "x": 64, "y": 128, "w": 64, "h": 64 }, { "x": 64, "y": 384, "w": 64, "h": 64 }, { "x": 64, "y": 640, "w": 64, "h": 64 }] },
+        "despegar_e": { "vista": "e", "fps": 10, "bucle": false, "cuadros": [{ "x": 128, "y": 0, "w": 64, "h": 64 }, { "x": 128, "y": 128, "w": 64, "h": 64 }, { "x": 128, "y": 384, "w": 64, "h": 64 }, { "x": 128, "y": 640, "w": 64, "h": 64 }] },
+        "despegar_se": { "vista": "se", "fps": 10, "bucle": false, "cuadros": [{ "x": 192, "y": 0, "w": 64, "h": 64 }, { "x": 192, "y": 128, "w": 64, "h": 64 }, { "x": 192, "y": 384, "w": 64, "h": 64 }, { "x": 192, "y": 640, "w": 64, "h": 64 }] },
+        "despegar_s": { "vista": "s", "fps": 10, "bucle": false, "cuadros": [{ "x": 0, "y": 64, "w": 64, "h": 64 }, { "x": 0, "y": 192, "w": 64, "h": 64 }, { "x": 0, "y": 448, "w": 64, "h": 64 }, { "x": 0, "y": 704, "w": 64, "h": 64 }] },
+        "despegar_sw": { "vista": "sw", "fps": 10, "bucle": false, "cuadros": [{ "x": 64, "y": 64, "w": 64, "h": 64 }, { "x": 64, "y": 192, "w": 64, "h": 64 }, { "x": 64, "y": 448, "w": 64, "h": 64 }, { "x": 64, "y": 704, "w": 64, "h": 64 }] },
+        "despegar_w": { "vista": "w", "fps": 10, "bucle": false, "cuadros": [{ "x": 128, "y": 64, "w": 64, "h": 64 }, { "x": 128, "y": 192, "w": 64, "h": 64 }, { "x": 128, "y": 448, "w": 64, "h": 64 }, { "x": 128, "y": 704, "w": 64, "h": 64 }] },
+        "despegar_nw": { "vista": "nw", "fps": 10, "bucle": false, "cuadros": [{ "x": 192, "y": 64, "w": 64, "h": 64 }, { "x": 192, "y": 192, "w": 64, "h": 64 }, { "x": 192, "y": 448, "w": 64, "h": 64 }, { "x": 192, "y": 704, "w": 64, "h": 64 }] },
+        "volar_n": { "vista": "n", "fps": 10, "bucle": true, "cuadros": [{ "x": 0, "y": 128, "w": 64, "h": 64 }, { "x": 0, "y": 384, "w": 64, "h": 64 }, { "x": 0, "y": 640, "w": 64, "h": 64 }] },
+        "volar_ne": { "vista": "ne", "fps": 10, "bucle": true, "cuadros": [{ "x": 64, "y": 128, "w": 64, "h": 64 }, { "x": 64, "y": 384, "w": 64, "h": 64 }, { "x": 64, "y": 640, "w": 64, "h": 64 }] },
+        "volar_e": { "vista": "e", "fps": 10, "bucle": true, "cuadros": [{ "x": 128, "y": 128, "w": 64, "h": 64 }, { "x": 128, "y": 384, "w": 64, "h": 64 }, { "x": 128, "y": 640, "w": 64, "h": 64 }] },
+        "volar_se": { "vista": "se", "fps": 10, "bucle": true, "cuadros": [{ "x": 192, "y": 128, "w": 64, "h": 64 }, { "x": 192, "y": 384, "w": 64, "h": 64 }, { "x": 192, "y": 640, "w": 64, "h": 64 }] },
+        "volar_s": { "vista": "s", "fps": 10, "bucle": true, "cuadros": [{ "x": 0, "y": 192, "w": 64, "h": 64 }, { "x": 0, "y": 448, "w": 64, "h": 64 }, { "x": 0, "y": 704, "w": 64, "h": 64 }] },
+        "volar_sw": { "vista": "sw", "fps": 10, "bucle": true, "cuadros": [{ "x": 64, "y": 192, "w": 64, "h": 64 }, { "x": 64, "y": 448, "w": 64, "h": 64 }, { "x": 64, "y": 704, "w": 64, "h": 64 }] },
+        "volar_w": { "vista": "w", "fps": 10, "bucle": true, "cuadros": [{ "x": 128, "y": 192, "w": 64, "h": 64 }, { "x": 128, "y": 448, "w": 64, "h": 64 }, { "x": 128, "y": 704, "w": 64, "h": 64 }] },
+        "volar_nw": { "vista": "nw", "fps": 10, "bucle": true, "cuadros": [{ "x": 192, "y": 192, "w": 64, "h": 64 }, { "x": 192, "y": 448, "w": 64, "h": 64 }, { "x": 192, "y": 704, "w": 64, "h": 64 }] }
+      }
     },
     "farm_plot": {
       "sistema": "nuevo",
@@ -2259,10 +2355,14 @@
       "hoja": "data/sheets/Zigurat.png"
     },
     "ussr_flag": {
-      "sistema": "antiguo",
-      "vistas": {},
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": { "x": 101, "y": 363, "w": 144, "h": 281 },
+        "sup": { "x": 395, "y": 362, "w": 143, "h": 281 }
+      },
       "ajusteHuella": true,
-      "animaciones": {}
+      "animaciones": {},
+      "hoja": "data/sheets/SpriteGeneral.png"
     },
     "steel_foundry": {
       "sistema": "antiguo",
@@ -2342,6 +2442,64 @@
       "variantes": [],
       "animaciones": {},
       "hoja": "data/sheets/Estatua.png"
+    },
+    "soviet_monument": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": { "x": 72, "y": 14, "w": 214, "h": 318 },
+        "sup": { "x": 372, "y": 14, "w": 181, "h": 306 }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/SpriteGeneral.png"
+    },
+    "soviet_streetlight": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": { "x": 904, "y": 25, "w": 106, "h": 294 },
+        "sup": { "x": 1385, "y": 36, "w": 108, "h": 285 }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/SpriteGeneral.png"
+    },
+    "soviet_superblock": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": {
+          "x": 121,
+          "y": 7,
+          "w": 562,
+          "h": 926
+        },
+        "sup": {
+          "x": 898,
+          "y": 0,
+          "w": 626,
+          "h": 922
+        }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/Superblock.png"
+    },
+    "soviet_superblock_b": {
+      "sistema": "nuevo",
+      "vistas": {
+        "iso": { "x": 121, "y": 7, "w": 562, "h": 926 },
+        "sup": { "x": 898, "y": 0, "w": 626, "h": 922 }
+      },
+      "subentidades": [],
+      "ajusteHuella": true,
+      "variantes": [],
+      "animaciones": {},
+      "hoja": "data/sheets/Superblock.png"
     }
   }
 }

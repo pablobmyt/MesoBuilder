@@ -51,6 +51,15 @@ export async function generateSpriteImages(progress) {
         if (window._SPRITE_IMAGES[k]) continue;
         if (progress && progress.update) progress.update(Math.floor(60 + (i / Math.max(1, keys.length)) * 30), `Generando sprites... (${i+1}/${keys.length})`);
         const v = cache[k];
+        if ((typeof ImageBitmap === 'function' && v instanceof ImageBitmap) ||
+            (typeof OffscreenCanvas === 'function' && v instanceof OffscreenCanvas) ||
+            (typeof HTMLCanvasElement !== 'undefined' && v instanceof HTMLCanvasElement)) {
+          window._SPRITE_IMAGES[k] = v;
+          if ((i % 32) === 31) {
+            try { await new Promise(r => setTimeout(r, 0)); } catch (e) {}
+          }
+          continue;
+        }
         const tmp = document.createElement('canvas'); tmp.width = v.width || 32; tmp.height = v.height || 32;
         const tc = tmp.getContext('2d'); tc.clearRect(0,0,tmp.width,tmp.height);
         try { tc.drawImage(v, 0, 0, tmp.width, tmp.height); } catch (e) {}

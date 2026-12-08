@@ -386,6 +386,12 @@ const PERSONAJE_DIRECCIONES = [
   { id: 'este', nombre: 'Mirando al ESTE (derecha)' },
   { id: 'oeste', nombre: 'Mirando al OESTE (izquierda)' }
 ];
+const CAZA_DIRECCIONES = [
+  { id: 'n', nombre: 'Norte' }, { id: 'ne', nombre: 'Noreste' },
+  { id: 'e', nombre: 'Este' }, { id: 'se', nombre: 'Sureste' },
+  { id: 's', nombre: 'Sur' }, { id: 'sw', nombre: 'Suroeste' },
+  { id: 'w', nombre: 'Oeste' }, { id: 'nw', nombre: 'Noroeste' }
+];
 
 const est = {
   hoja: 'data/sheets/casa.png',   // ruta que hay AHORA en el lienzo
@@ -1873,13 +1879,15 @@ function pintarVistaSelect() {
   const antes = sel.value;
   sel.innerHTML = '';
   if (!est.sel) return;
-  const lista = esPersonaje(est.sel) ? PERSONAJE_DIRECCIONES : EDIFICIOS_DIRECCIONES;
+  const lista = est.sel === 'soviet_fighter_jet' ? CAZA_DIRECCIONES :
+    (esPersonaje(est.sel) ? PERSONAJE_DIRECCIONES : EDIFICIOS_DIRECCIONES);
   lista.forEach((s) => {
     const o = document.createElement('option');
     o.value = s.id; o.textContent = s.nombre;
     sel.appendChild(o);
   });
-  sel.value = lista.some((s) => s.id === antes) ? antes : est.slot || lista[0].id;
+  sel.value = lista.some((s) => s.id === antes) ? antes :
+    (lista.some((s) => s.id === est.slot) ? est.slot : lista[0].id);
 }
 
 function pintarAnimaciones() {
@@ -2076,7 +2084,33 @@ $('varianteIntercambiarSprite').addEventListener('click', () => {
     aviso('Sprites intercambiados entre las variantes');
   } else aviso('Elige otra variante para intercambiar sprites', true);
 });
-$('zoom').addEventListener('input', (e) => { est.zoom = Number(e.target.value); $('zoomTxt').textContent = est.zoom + '×'; dibujar(); });
+function cambiarZoom(valor) {
+  est.zoom = Math.max(1, Math.min(10, Number(valor) || 1));
+  $('zoom').value = String(est.zoom);
+  $('zoomTxt').textContent = est.zoom + '×';
+  dibujar();
+}
+
+$('zoom').addEventListener('input', (e) => cambiarZoom(e.target.value));
+$('lienzo').addEventListener('wheel', (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey)) return;
+  ev.preventDefault();
+  if (!est.hojaImg || ev.deltaY === 0) return;
+  const cv = $('lienzo');
+  const b = cv.getBoundingClientRect();
+  const sec = cv.parentElement;
+  const zoomAnterior = est.zoom;
+  const xImagen = (ev.clientX - b.left) / zoomAnterior;
+  const yImagen = (ev.clientY - b.top) / zoomAnterior;
+  const direccion = ev.deltaY < 0 ? 1 : -1;
+  const zoomNuevo = Math.max(1, Math.min(10, zoomAnterior + direccion));
+  if (zoomNuevo === zoomAnterior) return;
+  cambiarZoom(zoomNuevo);
+  if (sec) {
+    sec.scrollLeft += xImagen * (zoomNuevo - zoomAnterior);
+    sec.scrollTop += yImagen * (zoomNuevo - zoomAnterior);
+  }
+}, { passive: false });
 $('buscar').addEventListener('input', pintarLista);
 $('sysAntiguo').addEventListener('click', () => { if (!est.sel) return; def(est.sel).sistema = 'antiguo'; pintarLista(); pintarSlots(); });
 $('sysNuevo').addEventListener('click', () => { if (!est.sel) return; def(est.sel).sistema = 'nuevo'; pintarLista(); pintarSlots(); });

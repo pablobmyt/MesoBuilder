@@ -209,7 +209,7 @@ export const DEFAULT_STRUCTURES = {
     epochs: ['mesopotamia'],
     weight: 3,
     maxPerMap: 2,
-    minSpacing: 18,
+    minSpacing: 24,
     biomes: ['alluvial', 'grass', 'steppe'],
     roadToNearest: true,
     pieces: [
@@ -349,7 +349,7 @@ export const DEFAULT_STRUCTURES = {
     epochs: ['urss'],
     weight: 3,
     maxPerMap: 2,
-    minSpacing: 20,
+    minSpacing: 24,
     biomes: ['alluvial', 'steppe', 'grass', 'road', 'concrete_road'],
     roadToNearest: true,
     pieces: [
@@ -379,7 +379,7 @@ export const DEFAULT_STRUCTURES = {
     epochs: ['urss'],
     weight: 1,
     maxPerMap: 1,
-    minSpacing: 32,
+    minSpacing: 38,
     biomes: ['alluvial', 'grass', 'steppe'],
     roadToNearest: true,
     pieces: [
@@ -408,7 +408,7 @@ export const DEFAULT_STRUCTURES = {
     epochs: ['urss'],
     weight: 2,
     maxPerMap: 1,
-    minSpacing: 30,
+    minSpacing: 36,
     biomes: ['steppe', 'alluvial', 'hills'],
     roadToNearest: true,
     pieces: [

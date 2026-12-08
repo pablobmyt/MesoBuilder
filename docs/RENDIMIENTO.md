@@ -39,6 +39,63 @@ Activar el HUD de rendimiento muestra FPS, draw calls, entidades visibles y
 partículas activas/reutilizables. `_perfSections` sigue midiendo las secciones
 individuales del frame.
 
+## Prototipo PixiJS del terreno (experimental)
+
+`engine/pixi-terrain-renderer.js` presenta mediante PixiJS/WebGL tanto los
+chunks de mapas ortogonales grandes como las cachés completas ortogonales e
+isométricas. El resto del frame continúa renderizándose en Canvas 2D y se
+compone como capa superior.
+
+- Activación automática al arrancar en el navegador y en Electron.
+- Desactivación puntual: `?pixiTerrain=0`.
+- Desde consola: `MESO_PIXI.enable()`, `MESO_PIXI.disable()` o
+  `MESO_PIXI.status()`.
+
+Si PixiJS, WebGL o el polyfill compatible con CSP no pueden iniciarse, el juego
+vuelve automáticamente al renderizador Canvas 2D. Esta ruta cubre las cachés de
+terreno; interiores, mapa general y observatorio conservan Canvas 2D.
+
+Para la carga del terreno, la cola se ordena por distancia a la cámara y usa un
+respaldo barato mientras llega el chunk detallado. PixiJS recibe los chunks o
+las cachés completas directamente: el canvas con entidades y efectos ya no se
+sube a la GPU en cada frame. Las reconstrucciones repetidas con la misma huella
+se fusionan, y la caché WebGL conserva temporalmente los sectores cercanos para
+evitar subirlos de nuevo al volver a una zona.
+
+La capa Canvas 2D es transparente cuando el terreno WebGL está activo: el fondo
+del tema no debe taparlo. Los charcos usan subtrazados cerrados independientes
+para no formar polígonos entre charcos alejados.
+
+Las cachés completas se presentan en teselas WebGL de hasta 1024×1024, sólo en
+la zona visible, reteniendo hasta 24 salvo las necesarias para cubrir la vista.
+Las teselas se actualizan cuando
+cambia la caché, incluida su construcción parcial; no se suben lienzos de
+decenas de millones de píxeles por cada repintado. Al cambiar al overview se
+ocultan las teselas de la vista anterior.
+
+En isométrico, las zonas aún no cacheadas muestran el color base del bioma
+mientras el detalle se completa por turnos de unos 3,5 ms. El fotograma no
+repite las mezclas detalladas de todas las celdas pendientes. Para comparar
+épocas se deben usar la misma vista, zoom y clima, midiendo tanto zonas nuevas
+como zonas ya cacheadas con `MESO_DEBUG.testDraw.perf.sections()`.
+
+Al alejar el zoom por debajo de 0.82 no se conserva ni se publica ninguna caché
+rectangular. Se usa exclusivamente el overview de terreno hasta que esté listo;
+esto evita que una caché de la vista anterior forme bloques sobre el mapa al
+alternar vistas o alejar el plano.
+
+Las vistas de entidad también se registran sin materializar sus recortes. Sólo
+los sprites que entran en pantalla se convierten a `ImageBitmap`; los demás
+conservan la referencia al rectángulo del PNG. La precarga no vuelve a recorrer
+ni copiar todos los `ImageBitmap` ya existentes, y los iconos de la biblioteca se
+precalientan en lotes pequeños mediante `requestIdleCallback`.
+
+El zoom ya no elimina elementos mediante muestreo o probabilidad. A larga
+distancia se conserva cada edificio, entidad, cultivo y árbol con una
+representación mínima de 1–3 píxeles o en el atlas lejano; al acercarse se
+sustituye por el sprite completo sin cambiar la población del mapa. El atlas
+lejano también contiene la vegetación generada desde el bioma forestal.
+
 ## 1. El síntoma
 
 «Cuando pongo un cultivo con la azada, el juego pega un bajón de FPS brutal.»
@@ -1062,6 +1119,11 @@ Los assets siguen cargados y conservan su imagen a cualquier distancia. Bajo
 sin sombra, balanceo, volumen, tintes ni creación de lienzos temporales. No se
 sustituye el sprite por una figura geométrica.
 
+Además, edificios, árboles y decorado fijo se componen una vez en dos atlas:
+2.400×1.600 ortogonal y 4.000×2.424 isométrico. A zoom lejano se pega uno con un
+solo `drawImage`; los recursos recolectables, NPCs, animales, caballos y efectos
+permanecen dinámicos para no dibujar objetos fantasma ni congelar estado vivo.
+
 Con la caché sectorizada, `cacheTerrenoLista` acepta el overview lejano como
 respaldo válido. El vigilante no intenta reconstruir toda la caché mientras se
 explora un rango de zoom que no necesita detalle completo.
@@ -1075,8 +1137,13 @@ Verificación en la misma partida tras recargar:
   secundario (sombras, balanceo y rasterización temporal).
 * A zoom cercano: alrededor de 60 objetos visibles y render síncrono de 1–2 ms.
 * Los 172 recortes quedan residentes; `lazyCropsRemaining: 0`.
-* El recorte residente completo de prueba tardó unos 768 ms dentro de la
-  pantalla de carga; no interfiere con el primer fotograma jugable.
+* El atlas isométrico se construye en unos 850 ms durante la carga. Tras ello,
+  a `0.08×` el perfil medido dibuja el atlas y 44 objetos dinámicos a ~60 FPS,
+  sin construir una caché isométrica completa de 67 MP.
+* A `2,5×` isométrico, la caché sólo pinta la zona visible. La medición estable
+  fue 60 FPS con 16,7 ms de mediana y 3,7 ms de render síncrono.
+* A zoom ortogonal lejano, el render síncrono bajó a 2,8 ms; a zoom cercano, a
+  1,9 ms.
 
 ## 21. Lluvia, sprites lazy y regresiones corregidas
 

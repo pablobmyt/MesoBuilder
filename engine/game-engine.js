@@ -800,11 +800,13 @@ function stopIntroMusicMIDI() {
 // This file is now loaded as an ES module from index.html
 
 import { entities, rabbits, foxes, graves, placeResource, placeRabbit, placeFox, spawnNPC, placeTree, createGrave } from './entities.js';
+import * as pixiTerrainRenderer from './pixi-terrain-renderer.js';
 // Iconos propios (monocromos, `currentColor`) en lugar de emojis: ver engine/icons.js
 import { icono as iconoUI, ICONOS as ICONOS_UI, dibujarIcono } from './icons.js';
 
 const canvas  = document.getElementById('gameCanvas');
 const ctx     = canvas.getContext('2d');
+let _pixiTerrainFrame = false;
 let _canvasInstrumentation = null;
 function setCanvasInstrumentation(enabled) {
   const proto = (typeof CanvasRenderingContext2D !== 'undefined') ? CanvasRenderingContext2D.prototype : null;
@@ -1150,6 +1152,7 @@ function evictTerrainChunks() {
 }
 
 async function buildTerrainChunk(entry) {
+  const startedBuild = performance.now();
   const bounds = terrainChunkBounds(entry.chunkCol, entry.chunkRow);
   if (!bounds) return;
   const canvasChunk = document.createElement('canvas');
@@ -1176,6 +1179,8 @@ async function buildTerrainChunk(entry) {
   entry.originR = bounds.originR;
   entry.status = 'ready';
   entry.lastUse = ++_terrainChunkLastUse;
+  window._terrainChunkBuilds = (window._terrainChunkBuilds || 0) + 1;
+  window._terrainChunkBuildMs = Math.round(performance.now() - startedBuild);
   evictTerrainChunks();
 }
 
@@ -1184,6 +1189,17 @@ async function processTerrainChunkQueue() {
   _terrainChunkWorkerActive = true;
   try {
     while (_terrainChunkQueue.length) {
+      const center = screenToWorld(anchoVista() * 0.5, altoVista() * 0.5) ||
+        { col: player.col || 0, row: player.row || 0 };
+      _terrainChunkQueue.sort((a, b) => {
+        const ac = a.chunkCol * TERRAIN_CHUNK_CELLS + TERRAIN_CHUNK_CELLS * 0.5;
+        const ar = a.chunkRow * TERRAIN_CHUNK_CELLS + TERRAIN_CHUNK_CELLS * 0.5;
+        const bc = b.chunkCol * TERRAIN_CHUNK_CELLS + TERRAIN_CHUNK_CELLS * 0.5;
+        const br = b.chunkRow * TERRAIN_CHUNK_CELLS + TERRAIN_CHUNK_CELLS * 0.5;
+        const ad = Math.abs(ac - center.col) + Math.abs(ar - center.row);
+        const bd = Math.abs(bc - center.col) + Math.abs(br - center.row);
+        return ad - bd;
+      });
       const entry = _terrainChunkQueue.shift();
       if (_terrainChunkCache.get(entry.key) !== entry || entry.status !== 'queued') continue;
       entry.status = 'building';
@@ -1217,20 +1233,38 @@ function requestTerrainChunk(chunkCol, chunkRow) {
 }
 
 function visibleTerrainChunks() {
+  // A zoom lejano el overview representa todo el mundo. Mientras se construye,
+  // el render usa el respaldo simple por celda; nunca se deben pedir cientos de
+  // chunks sólo para cubrir una pantalla alejada.
+  if (zoom < 0.82) return { chunks: [], allReady: true };
   const visible = visibleTerrainCellRect(1);
   const chunkC0 = Math.floor(visible.c0 / TERRAIN_CHUNK_CELLS);
   const chunkC1 = Math.floor(visible.c1 / TERRAIN_CHUNK_CELLS);
   const chunkR0 = Math.floor(visible.r0 / TERRAIN_CHUNK_CELLS);
   const chunkR1 = Math.floor(visible.r1 / TERRAIN_CHUNK_CELLS);
   const chunks = [];
+  const pending = [];
   let allReady = true;
   for (let chunkRow = chunkR0; chunkRow <= chunkR1; chunkRow++) {
     for (let chunkCol = chunkC0; chunkCol <= chunkC1; chunkCol++) {
-      const entry = requestTerrainChunk(chunkCol, chunkRow);
+      pending.push({ chunkCol, chunkRow });
+    }
+  }
+  const center = screenToWorld(anchoVista() * 0.5, altoVista() * 0.5) ||
+    { col: player.col || 0, row: player.row || 0 };
+  pending.sort((a, b) => {
+    const distance = (item) => {
+      const c = item.chunkCol * TERRAIN_CHUNK_CELLS + TERRAIN_CHUNK_CELLS * 0.5;
+      const r = item.chunkRow * TERRAIN_CHUNK_CELLS + TERRAIN_CHUNK_CELLS * 0.5;
+      return Math.abs(c - center.col) + Math.abs(r - center.row);
+    };
+    return distance(a) - distance(b);
+  });
+  for (const item of pending) {
+      const entry = requestTerrainChunk(item.chunkCol, item.chunkRow);
       if (!entry || entry.status !== 'ready') { allReady = false; continue; }
       entry.lastUse = ++_terrainChunkLastUse;
       chunks.push(entry);
-    }
   }
   return { chunks, allReady };
 }
@@ -1242,6 +1276,16 @@ function terrainChunkCacheCoversVisible() {
 function drawVisibleTerrainChunks(targetCtx) {
   const visible = visibleTerrainChunks();
   const scale = zoom;
+  if (_pixiTerrainFrame) {
+    pixiTerrainRenderer.stageTerrain(
+      visible.chunks.map((entry) => ({ ...entry, tileSize: TILE })),
+      camX,
+      camY,
+      scale
+    );
+    window._terrainCachePartial = !visible.allReady;
+    return visible.allReady;
+  }
   for (const entry of visible.chunks) {
     const dx = camX + entry.originC * TILE * scale;
     const dy = camY + entry.originR * TILE * scale;
@@ -1280,6 +1324,12 @@ let _terrainOverviewDirty = true;
 let _terrainOverviewRevision = 0;
 let _terrainOverviewBuildToken = 0;
 let _terrainOverviewBuilding = false;
+let _staticWorldOverviewCanvas = null;
+let _staticWorldOverviewView = 'ortho';
+let _staticWorldOverviewReady = false;
+let _staticWorldOverviewBuilding = false;
+let _staticWorldOverviewRevision = 0;
+let _staticWorldOverviewTimer = 0;
 const TERRAIN_OVERVIEW_CELL_PX = 8;
 const TERRAIN_OVERVIEW_MAX_PIXELS = 16 * 1024 * 1024;
 function terrainOverviewCellSize() {
@@ -1287,6 +1337,264 @@ function terrainOverviewCellSize() {
     TERRAIN_OVERVIEW_CELL_PX,
     Math.floor(Math.sqrt(TERRAIN_OVERVIEW_MAX_PIXELS / Math.max(1, COLS * ROWS)))
   ));
+}
+
+function markStaticWorldOverviewDirty() {
+  _staticWorldOverviewRevision++;
+  _staticWorldOverviewReady = false;
+  if (zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
+    clearTimeout(_staticWorldOverviewTimer);
+    _staticWorldOverviewTimer = setTimeout(() => {
+      try { rebuildStaticWorldOverview(); } catch (e) {}
+    }, 500);
+  }
+}
+
+function staticOverviewImageKeyForEntity(ent) {
+  if (!ent) return null;
+  if (ent.kind === 'tree') {
+    const index = pickForestTreeTemplateIndex(ent.variant || ent.subtype, ent.col, ent.row);
+    return index >= 0 && index <= 4 ? arteDeArbolPara('tree' + index, ent.col, ent.row) : null;
+  }
+  if (ent.kind === 'resource') {
+    const iso = String(ent.subtype || '') + '_iso';
+    return hasRegisteredSprite(iso) ? iso : String(ent.subtype || '');
+  }
+  if (ent.kind === 'ambient') {
+    const subtype = String(ent.subtype || '');
+    return claveDeArteDeArbol(subtype) || subtype || null;
+  }
+  return null;
+}
+
+function paintStaticOverviewSprite(g, key, centerX, centerY, widthCells, heightCells, cellPx) {
+  try {
+    const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[key];
+    const source = def && def.sourceImage;
+    let image = source && source.image;
+    let sx = source ? source.x : 0;
+    let sy = source ? source.y : 0;
+    let sw = source ? source.width : 0;
+    let sh = source ? source.height : 0;
+    if (!image && def && Array.isArray(def.pixels) && def.pixels.length) {
+      const bitmap = getSpriteSourceBitmap(
+        key,
+        def.pixels,
+        def.gridW || def.grid || 9,
+        def.gridH || def.grid || 9
+      );
+      if (bitmap) {
+        image = bitmap.cv;
+        sw = bitmap.w;
+        sh = bitmap.h;
+      }
+    }
+    if (!image || !(sw > 0) || !(sh > 0)) return false;
+    const width = Math.max(0.8, widthCells * cellPx);
+    const height = Math.max(0.8, heightCells * cellPx);
+    const aspect = sw / sh;
+    let drawW = width;
+    let drawH = height;
+    if (drawW / drawH > aspect) drawW = drawH * aspect;
+    else drawH = drawW / aspect;
+    const x = centerX * cellPx - drawW * 0.5;
+    const y = centerY * cellPx - drawH;
+    g.drawImage(image, sx, sy, sw, sh, x, y, drawW, drawH);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function rebuildStaticWorldOverview() {
+  if (_staticWorldOverviewBuilding) return false;
+  _staticWorldOverviewBuilding = true;
+  const revision = ++_staticWorldOverviewRevision;
+  const cellPx = Math.max(1, Math.min(4, terrainOverviewCellSize()));
+  const atlasView = viewMode;
+  const isoTileW = 8;
+  const isoTileH = isoTileW * ISO_RATIO;
+  const isoWidth = Math.ceil((COLS + ROWS) * isoTileW * 0.5);
+  const isoHeight = Math.ceil((COLS + ROWS) * isoTileH * 0.5 + 24);
+  const isoMinX = -Math.ceil(ROWS * isoTileW * 0.5);
+  const isoMinY = -Math.ceil(isoTileH);
+  const canvas = document.createElement('canvas');
+  canvas.width = atlasView === 'iso' ? isoWidth : COLS * cellPx;
+  canvas.height = atlasView === 'iso' ? isoHeight : ROWS * cellPx;
+  canvas._cellPixels = cellPx;
+  canvas._isoTileW = isoTileW;
+  canvas._isoTileH = isoTileH;
+  canvas._isoMinX = isoMinX;
+  canvas._isoMinY = isoMinY;
+  const g = canvas.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  const started = performance.now();
+  let painted = 0;
+  try {
+    for (const base of getBuildingRenderIndex()) {
+      if (revision !== _staticWorldOverviewRevision) return false;
+      const type = base.info.type;
+      if (PATH_BUILDING_TYPES.has(type)) continue;
+      let key = resolveBuildingSpriteKey(type);
+      const variant = viewMode === 'iso' ? (key + '_iso') : (key + '_sup');
+      if (hasRegisteredSprite(variant)) key = variant;
+      if (!key) continue;
+      const size = getBuildingSize(type);
+      if (atlasView === 'iso') {
+        const px = (base.col - base.row) * isoTileW * 0.5 - isoMinX;
+        const py = (base.col + base.row + size.h) * isoTileH * 0.5 - isoMinY;
+        const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[key];
+        const source = def && def.sourceImage;
+        let image = source && source.image;
+        let sx = source ? source.x : 0, sy = source ? source.y : 0;
+        let sw = source ? source.width : 0, sh = source ? source.height : 0;
+        if (!image && def && Array.isArray(def.pixels) && def.pixels.length) {
+          const bitmap = getSpriteSourceBitmap(key, def.pixels, def.gridW || def.grid || 9, def.gridH || def.grid || 9);
+          if (bitmap) { image = bitmap.cv; sw = bitmap.w; sh = bitmap.h; }
+        }
+        if (image) {
+          const w = Math.max(isoTileW * 0.8, size.w * isoTileW * 0.55);
+          const aspect = sw / sh;
+          const h = w / Math.max(0.2, aspect);
+          g.drawImage(image, sx, sy, sw, sh, px - w * 0.5, py - h, w, h);
+        }
+      } else {
+        paintStaticOverviewSprite(
+          g,
+          key,
+          base.col + size.w * 0.5,
+          base.row + size.h,
+          size.w * 1.1,
+          size.h * 1.35,
+          cellPx
+        );
+      }
+      painted++;
+      if ((painted % 48) === 0) { try { await cederHilo(); } catch (e) {} }
+    }
+    for (const ent of (entities || [])) {
+      if (revision !== _staticWorldOverviewRevision) return false;
+      if (!ent || ent._flyLoop || ent.subtype === 'soviet_fighter_jet' ||
+          !['tree', 'ambient'].includes(ent.kind)) continue;
+      const key = staticOverviewImageKeyForEntity(ent);
+      if (!key) continue;
+      const x = Number.isFinite(ent.x) ? ent.x + 0.5 : (Number(ent.col) || 0) + 0.5;
+      const y = Number.isFinite(ent.y) ? ent.y + 1 : (Number(ent.row) || 0) + 1;
+      const tree = ent.kind === 'tree';
+      if (atlasView === 'iso') {
+        const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[key];
+        const source = def && def.sourceImage;
+        let image = source && source.image;
+        let sx = source ? source.x : 0, sy = source ? source.y : 0;
+        let sw = source ? source.width : 0, sh = source ? source.height : 0;
+        if (!image && def && Array.isArray(def.pixels) && def.pixels.length) {
+          const bitmap = getSpriteSourceBitmap(key, def.pixels, def.gridW || def.grid || 9, def.gridH || def.grid || 9);
+          if (bitmap) { image = bitmap.cv; sw = bitmap.w; sh = bitmap.h; }
+        }
+        if (image) {
+          const px = (x - (y - 1)) * isoTileW * 0.5 - isoMinX;
+          const py = (x + y) * isoTileH * 0.5 - isoMinY;
+          const w = isoTileW * (tree ? 1.15 : 0.65);
+          const h = w / Math.max(0.2, sw / sh);
+          g.drawImage(image, sx, sy, sw, sh, px - w * 0.5, py - h, w, h);
+        }
+      } else {
+        paintStaticOverviewSprite(g, key, x, y, tree ? 1.35 : 0.75, tree ? 1.85 : 0.7, cellPx);
+      }
+      painted++;
+      if ((painted % 72) === 0) { try { await cederHilo(); } catch (e) {} }
+    }
+    const explicitTrees = new Set();
+    for (const ent of (entities || [])) {
+      if (!ent || ent.kind !== 'tree') continue;
+      const col = Number.isFinite(ent.col) ? Math.floor(ent.col) : Math.floor(Number(ent.x) || 0);
+      const row = Number.isFinite(ent.row) ? Math.floor(ent.row) : Math.floor(Number(ent.y) || 0);
+      explicitTrees.add(row * COLS + col);
+    }
+    let overviewForestPainted = 0;
+    g.fillStyle = '#39772f';
+    for (let row = 0; row < ROWS; row++) {
+      for (let col = 0; col < COLS; col++) {
+        if (tileBiome[row]?.[col] !== 'forest' || explicitTrees.has(row * COLS + col)) continue;
+        if (worldTileNoise(col, row, 97, 101) >= 0.5 ||
+            worldTileNoise(col, row, 0, 0) < GRAPHICS_CONFIG.treeSkip.near) continue;
+        if (atlasView === 'iso') {
+          const px = (col - row) * isoTileW * 0.5 - isoMinX;
+          const py = (col + row + 1) * isoTileH * 0.5 - isoMinY;
+          g.fillRect(Math.round(px), Math.round(py - 2), Math.max(1, Math.round(isoTileW * 0.28)), 2);
+        } else {
+          g.fillRect(
+            Math.round(col * cellPx + cellPx * 0.35),
+            Math.round(row * cellPx + cellPx * 0.2),
+            Math.max(1, Math.round(cellPx * 0.35)),
+            Math.max(1, Math.round(cellPx * 0.55))
+          );
+        }
+        overviewForestPainted++;
+      }
+      if ((row & 15) === 15) { try { await cederHilo(); } catch (e) {} }
+    }
+    painted += overviewForestPainted;
+    if (revision !== _staticWorldOverviewRevision) return false;
+    _staticWorldOverviewCanvas = canvas;
+    _staticWorldOverviewView = atlasView;
+    _staticWorldOverviewReady = true;
+    window._staticWorldOverviewObjects = painted;
+    window._staticWorldOverviewMs = Math.round(performance.now() - started);
+    console.log('[render] atlas estático lejano: ' + painted + ' imágenes en ' + window._staticWorldOverviewMs + ' ms');
+    return true;
+  } finally {
+    _staticWorldOverviewBuilding = false;
+    if (_staticWorldOverviewView !== viewMode || !_staticWorldOverviewReady) {
+      clearTimeout(_staticWorldOverviewTimer);
+      _staticWorldOverviewTimer = setTimeout(() => {
+        try { rebuildStaticWorldOverview(); } catch (e) {}
+      }, 80);
+    }
+  }
+}
+
+function drawStaticWorldOverview(targetCtx) {
+  if (zoom >= 0.48) return false;
+  if (_staticWorldOverviewView !== viewMode || !_staticWorldOverviewReady || !_staticWorldOverviewCanvas) {
+    if (!_staticWorldOverviewBuilding && !_staticWorldOverviewTimer) {
+      _staticWorldOverviewTimer = setTimeout(() => {
+        _staticWorldOverviewTimer = 0;
+        rebuildStaticWorldOverview();
+      }, 0);
+    }
+    return false;
+  }
+  if (viewMode === 'iso') {
+    const iso = getIsoTileSize();
+    const scaleX = iso.w / _staticWorldOverviewCanvas._isoTileW;
+    const scaleY = iso.h / _staticWorldOverviewCanvas._isoTileH;
+    targetCtx.drawImage(
+      _staticWorldOverviewCanvas,
+      0, 0,
+      _staticWorldOverviewCanvas.width,
+      _staticWorldOverviewCanvas.height,
+      camX + _staticWorldOverviewCanvas._isoMinX * scaleX,
+      camY + _staticWorldOverviewCanvas._isoMinY * scaleY,
+      _staticWorldOverviewCanvas.width * scaleX,
+      _staticWorldOverviewCanvas.height * scaleY
+    );
+    return true;
+  }
+  const cellPx = _staticWorldOverviewCanvas._cellPixels || terrainOverviewCellSize();
+  const origin = worldToScreen(0, 0);
+  const size = getTileSize();
+  targetCtx.drawImage(
+    _staticWorldOverviewCanvas,
+    0, 0,
+    _staticWorldOverviewCanvas.width,
+    _staticWorldOverviewCanvas.height,
+    _snapPx(origin.x),
+    _snapPx(origin.y),
+    _staticWorldOverviewCanvas.width * size / cellPx,
+    _staticWorldOverviewCanvas.height * size / cellPx
+  );
+  return true;
 }
 // Banda nueva durante expansión incremental. La caché antigua se conserva
 // desplazada y sólo esta región se dibuja con el detalle real.
@@ -2090,6 +2398,7 @@ function repaintTerrainRegion(c0, r0, c1, r1) {
         if (viewMode === 'iso') { mapCacheDirty = true; rebuildMapCacheDebounced(10); }
       }
     }
+    pixiTerrainRenderer.invalidateFullTerrain();
     return true;
   } catch (e) { return false; }
 }
@@ -2413,9 +2722,7 @@ function paintTerrainRectInCache(g, c0, r0, c1, r1, opts) {
       paintTerrainCellInCache(g, c, r, opts);
       terrainMarkPainted(c, r);
       n++;
-      // Esta ruta se ejecuta DENTRO del fotograma de render. Limitarla evita que
-      // entrar deprisa en una zona aún no pintada convierta un movimiento fluido
-      // en un bloqueo síncrono; la construcción asíncrona remata el resto.
+      // Cada turno cede el hilo antes de completar una zona grande.
       if (n >= maxCells || ((n & 15) === 0 && performance.now() - started >= 3.5)) {
         return n;
       }
@@ -2434,9 +2741,12 @@ function _terrainParcialUsable() {
   } catch (e) { return false; }
 }
 
-// Remata (pinta) la zona visible si la caché se está construyendo por partes.
+let _terrainVisibleFillRunning = false;
+
+// Completa la zona nueva por turnos; el render usa el bioma base mientras tanto.
 function _terrainRematarZonaVisible(_mc) {
-  if (!window._terrainCachePartial || !_terrainPaintedMask || _terrainPaintedView !== viewMode) return;
+  if (_terrainVisibleFillRunning || _rebuildMapAsyncRunning ||
+      !window._terrainCachePartial || !_terrainPaintedMask || _terrainPaintedView !== viewMode) return;
   const vis = visibleTerrainCellRect(3);
   let faltan = false;
   for (let r = vis.r0; r <= vis.r1 && !faltan; r++) {
@@ -2450,8 +2760,21 @@ function _terrainRematarZonaVisible(_mc) {
   const opts = (viewMode === 'iso' && _mc && _mc._isoOffset)
     ? { iso: true, minX: _mc._isoOffset.minX, minY: _mc._isoOffset.minY }
     : { iso: false };
-  paintTerrainRectInCache(g, vis.c0, vis.r0, vis.c1, vis.r1, opts);
-  try { window._terrainVisRepaints = (window._terrainVisRepaints || 0) + 1; } catch (e) {}
+  const mask = _terrainPaintedMask;
+  _terrainVisibleFillRunning = true;
+  const fill = async () => {
+    while (mask === _terrainPaintedMask && _terrainPaintedView === viewMode &&
+        _mc === (viewMode === 'iso' ? mapCacheIso : mapCacheOrtho)) {
+      const painted = paintTerrainRectInCache(g, vis.c0, vis.r0, vis.c1, vis.r1, opts);
+      if (!painted) break;
+      pixiTerrainRenderer.invalidateFullTerrain();
+      window._terrainVisRepaints = (window._terrainVisRepaints || 0) + 1;
+      await cederHilo();
+    }
+  };
+  fill().catch(error => {
+    console.warn('[terreno] no se pudo completar la zona visible', error);
+  }).finally(() => { _terrainVisibleFillRunning = false; });
 }
 
 async function rebuildMapCachesAsync() {
@@ -2460,7 +2783,15 @@ async function rebuildMapCachesAsync() {
     return;
   }
   const quiereIso = viewMode === 'iso';
-  const keepIsoCacheVisibleOnly = quiereIso && COLS * ROWS > 600 * 400;
+  if (quiereIso && zoom < 0.82 &&
+      _terrainOverviewCanvas && !_terrainOverviewDirty) {
+    mapCacheDirty = false;
+    window._terrCacheBusy = false;
+    window._terrCacheBusyFrom = 0;
+    window._terrainCachePartial = false;
+    return;
+  }
+  const keepIsoCacheVisibleOnly = quiereIso && COLS * ROWS >= 600 * 400;
   const layout = terrainCacheLayout(quiereIso ? 'iso' : 'ortho');
   window._noTerrainCacheBlit = false;
   window._terrainCacheSkippedForSize = false;
@@ -2469,14 +2800,31 @@ async function rebuildMapCachesAsync() {
   window._terrCacheBusy = true;
   window._terrCacheBusyFrom = window._terrCacheBusyFrom || Date.now();
   if (terrainChunkCacheEnabled(quiereIso ? 'iso' : 'ortho')) {
+    const chunkFingerprint = terrainCacheFingerprint();
+    if (_terrainChunkCache.size > 0 &&
+        chunkFingerprint &&
+        chunkFingerprint === mapCacheFingerprint) {
+      mapCacheDirty = false;
+      _rebuildMapAsyncRunning = false;
+      window._terrCacheBusy = false;
+      window._terrCacheBusyFrom = 0;
+      flushPendingTerrainRebuild();
+      return;
+    }
     try {
       clearTerrainChunkCache();
       mapCacheOrtho = null;
       mapCache = null;
       mapCacheDirty = false;
-      const visible = visibleTerrainChunks();
-      window._terrainCachePartial = !visible.allReady;
-      if (visible.allReady) window._terrainCacheShownOnce = true;
+      if (zoom < 0.82) {
+        scheduleTerrainOverviewRebuild();
+        window._terrainCachePartial = false;
+      } else {
+        const visible = visibleTerrainChunks();
+        window._terrainCachePartial = !visible.allReady;
+        if (visible.allReady) window._terrainCacheShownOnce = true;
+      }
+      mapCacheFingerprint = chunkFingerprint;
       window._terrainCacheBuiltAt = Date.now();
     } catch (e) {
       console.warn('[terreno] no se pudo iniciar la caché por sectores', e);
@@ -2592,11 +2940,13 @@ async function rebuildMapCachesAsync() {
         hechas++;
         terrainUpdatePaintPct();
         if ((performance.now() - tTurno) >= PRESUPUESTO_MS && hechas < ROWS) {
+          pixiTerrainRenderer.invalidateFullTerrain();
           await cederHilo();
           tTurno = performance.now();
         }
       }
       window._terrainPaintPct = 100;
+      pixiTerrainRenderer.invalidateFullTerrain();
 
       mapCacheDirty = false;
       window._terrainCachePartial = false;
@@ -3195,10 +3545,14 @@ function drawMountainsBackground(ctx, W, H) {
     const layers = [ { off: 0.18, height: 0.30, color: 'rgba(30,36,40,0.85)' },
                      { off: 0.28, height: 0.42, color: 'rgba(55,52,50,0.78)' },
                      { off: 0.42, height: 0.62, color: 'rgba(96,92,86,0.9)' } ];
+    const horizonBottom = Math.round(H * 0.52);
 
     for (let li = 0; li < layers.length; li++) {
       const L = layers[li];
       g.save();
+      g.beginPath();
+      g.rect(0, 0, W, horizonBottom);
+      g.clip();
       const baseY = Math.round(H * L.off);
       g.beginPath();
       // start off-canvas left
@@ -3214,11 +3568,11 @@ function drawMountainsBackground(ctx, W, H) {
         else g.quadraticCurveTo(x - Math.round((W / samples.length) * 0.5), y + Math.round(H * 0.02), x, y);
       }
       // close polygon to bottom
-      g.lineTo(W + 50, H + 20);
+      g.lineTo(W + 50, horizonBottom);
       g.closePath();
       // gradient fill for layer
-      const gradient = g.createLinearGradient(0, baseY - H * L.height, 0, H);
-      try { gradient.addColorStop(0, L.color); gradient.addColorStop(1, 'rgba(8,6,4,0.0)'); } catch (e) {}
+      const gradient = g.createLinearGradient(0, baseY - H * L.height, 0, horizonBottom);
+      try { gradient.addColorStop(0, L.color); gradient.addColorStop(1, 'rgba(8,6,4,0.22)'); } catch (e) {}
       g.fillStyle = gradient;
       g.fill();
       // light ridge
@@ -7607,6 +7961,16 @@ const debugTools = createDebugTools({
           ? 1
           : (((viewMode === 'iso' ? mapCacheIso : mapCacheOrtho) || {})._terrainScale || 0),
         cacheOmitidaPorTamano: !!window._terrainCacheSkippedForSize,
+        atlasLejano: {
+          listo: _staticWorldOverviewReady,
+          vista: _staticWorldOverviewView,
+          construyendo: _staticWorldOverviewBuilding,
+          imagenes: window._staticWorldOverviewObjects || 0,
+          msConstruccion: window._staticWorldOverviewMs || 0,
+          canvas: _staticWorldOverviewCanvas
+            ? { w: _staticWorldOverviewCanvas.width, h: _staticWorldOverviewCanvas.height }
+            : null
+        },
         framesConCache: window._terrainCachedFrames || 0,
         mapCacheDirty: !!mapCacheDirty,
         drawCalls: window._drawCalls || 0,
@@ -7635,6 +7999,10 @@ const debugTools = createDebugTools({
           msUltimo: window._terrainRebuildMs || 0,
           edadMs: window._terrainCacheBuiltAt ? (Date.now() - window._terrainCacheBuiltAt) : 0,
           repintadosZonaVisible: window._terrainVisRepaints || 0,
+          chunks: _terrainChunkCache.size,
+          chunksEnCola: _terrainChunkQueue.length,
+          chunksConstruidos: window._terrainChunkBuilds || 0,
+          chunkMsUltimo: window._terrainChunkBuildMs || 0,
           cacheBusy: !!window._terrCacheBusy
         },
         // Suelo con arte: qué baldosa está usando cada bioma AHORA (null = relleno
@@ -8623,7 +8991,6 @@ function checkCropHarvestUnderPlayer() {
 // Dibuja las parcelas con trigo del trozo visible (con balanceo de viento).
 function drawCropsVisible(minC, minR, maxC, maxR) {
   try {
-    if (zoom < 0.30) return;
     if (!_crops.size) return;
     const keys = window._WHEAT_SPRITE_KEYS || [];
     if (!keys.length) return;
@@ -8634,6 +9001,17 @@ function drawCropsVisible(minC, minR, maxC, maxR) {
       if (!(c >= minC && c <= maxC && r >= minR && r <= maxR)) return;
       const { x, y } = worldToScreen(c, r);
       const stage = Math.max(0, Math.min(3, crop.stage));
+      if (zoom < 0.30) {
+        const size = Math.max(1, Math.round(getTileSize() * 0.14));
+        ctx.fillStyle = stage >= 3 ? '#d9c45a' : '#6f9a43';
+        ctx.fillRect(
+          Math.round(x + getTileSize() * 0.5 - size * 0.5),
+          Math.round(y + getTileSize() * 0.72),
+          size,
+          size
+        );
+        return;
+      }
       const baseKey = cropSpriteKeysFor(crop.type, stage);
       if (!baseKey) return;   // forEach: no hay `continue`
       const spriteKey = baseKey + (viewMode === 'iso' ? '_iso' : '_sup');
@@ -8729,7 +9107,7 @@ let zoomAnchor = null;    // { sx, sy, wx, wy }
 let _renderSubpixel = false;
 const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
-const ZOOM_MIN = 0.08;
+const ZOOM_MIN = 0.02;
 const ZOOM_MAX = 2.5;
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
@@ -12079,6 +12457,8 @@ function ensureLazyViewCrop(def) {
           (window._mesoViewsDebug.croppedDecodedBytes || 0) + decoded;
         window._mesoViewsDebug.materializedCrops =
           window._mesoViewsDebug.croppedDecodedBytes;
+        window._mesoViewsDebug.lazyCropsRemaining = Object.values(window.ENTITY_PIXEL_LIBRARY || {})
+          .filter(entry => entry && entry.lazyCrop).length;
       } catch (e) {}
       for (const [name, entry] of Object.entries(window.ENTITY_PIXEL_LIBRARY || {})) {
         if (entry !== def) continue;
@@ -12222,6 +12602,22 @@ _animEntidades.arteEdificio = function (claveBase, vista, t) {
   const r = c.anim.cuadros[i];
   if (!r) return null;
   const clave = 'anim|e|' + claveBase + '|' + vista + '|' + c.nombre + '|' + i + '|' + r.x + ',' + r.y + ',' + r.w + ',' + r.h;
+  return this.recorteDeCuadro(e.hoja, r, clave) ? clave : null;
+};
+
+const JET_DIRECTIONS = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+
+_animEntidades.arteCaza = function (angulo, accion, t) {
+  const e = this.porClave.soviet_fighter_jet;
+  if (!e || !e.hoja) return null;
+  const normalizado = Number.isFinite(angulo) ? angulo : 0;
+  const direccion = JET_DIRECTIONS[((Math.round((normalizado + Math.PI / 2) / (Math.PI / 4)) % 8) + 8) % 8];
+  const c = this.clip(e.animaciones, direccion, accion, { soloVista: true });
+  if (!c) return null;
+  const i = this.indice(c.anim, t);
+  const r = c.anim.cuadros[i];
+  if (!r) return null;
+  const clave = 'anim|jet|' + direccion + '|' + c.nombre + '|' + i + '|' + r.x + ',' + r.y + ',' + r.w + ',' + r.h;
   return this.recorteDeCuadro(e.hoja, r, clave) ? clave : null;
 };
 window._mesoAnimEntidades = _animEntidades;
@@ -12509,11 +12905,9 @@ async function cargarVistasDeEntidades() {
     try { rebuildMapCacheDebounced(40); } catch (e) {}
     console.log('[vistas] ' + registradas + ' vistas de entidad registradas desde PNG');
   }
-  // Recurso listo de verdad durante la carga. Antes sólo registrábamos un
-  // `lazyCrop`: al entrar por primera vez en pantalla (sobre todo al alejar el
-  // zoom) se cargaba y recortaba el PNG en pleno fotograma. Ahora se decodifica
-  // cada rectángulo una sola vez detrás de la pantalla de carga y queda retenido
-  // como ImageBitmap. Así cambiar el zoom sólo escala memoria ya residente.
+  // Los recortes permanecen perezosos. Materializar los ~200 ImageBitmap durante
+  // la pantalla de carga retenía decenas de MB y repetía el trabajo de todas las
+  // épocas antes de que el jugador viera una sola entidad.
   const cropsByRoute = new Map();
   for (const entry of Object.values(lib)) {
     const crop = entry && entry.lazyCrop;
@@ -12521,75 +12915,12 @@ async function cargarVistasDeEntidades() {
     if (!cropsByRoute.has(crop.route)) cropsByRoute.set(crop.route, []);
     cropsByRoute.get(crop.route).push(entry);
   }
-  let cropsDone = 0;
   const cropsTotal = Array.from(cropsByRoute.values()).reduce((sum, list) => sum + list.length, 0);
   if (cropsTotal) {
-    const preloadStarted = performance.now();
-    for (const [route, entries] of cropsByRoute) {
-      let source = null;
-      try { source = await loadImage(route, { critical: true }); } catch (e) {}
-      if (!source) continue;
-      if (rutasAnimadas.has(route)) {
-        _hojasCache.set(route, { img: source, cv: null, ctx: null, storeUrl: route });
-      }
-      for (const entry of entries) {
-        const crop = entry && entry.lazyCrop;
-        if (!crop) continue;
-        try {
-          let image = null;
-          if (typeof createImageBitmap === 'function') {
-            image = await createImageBitmap(
-              source,
-              crop.x,
-              crop.y,
-              crop.width,
-              crop.height,
-              { imageOrientation: 'none', premultiplyAlpha: 'default' }
-            );
-          }
-          if (!image) {
-            const cropCanvas = document.createElement('canvas');
-            cropCanvas.width = crop.width;
-            cropCanvas.height = crop.height;
-            cropCanvas.getContext('2d').drawImage(
-              source,
-              crop.x,
-              crop.y,
-              crop.width,
-              crop.height,
-              0,
-              0,
-              crop.width,
-              crop.height
-            );
-            image = cropCanvas;
-          }
-          entry.sourceImage = {
-            image,
-            x: 0,
-            y: 0,
-            width: crop.width,
-            height: crop.height,
-            offsetX: crop.offsetX,
-            offsetY: crop.offsetY
-          };
-          delete entry.lazyCrop;
-          croppedDecodedBytes += crop.width * crop.height * 4;
-        } catch (e) {
-          // El recorte diferido sigue disponible como respaldo si un PNG no puede
-          // convertirse a ImageBitmap en este navegador.
-        }
-        cropsDone++;
-        if ((cropsDone % 6) === 0) { try { await cederHilo(); } catch (e) {} }
-      }
-      if (!rutasAnimadas.has(route)) {
-        try { releaseImage(route); } catch (e) {}
-      }
+    for (const route of rutasAnimadas) {
       try {
-        window._onEngineProgress && window._onEngineProgress(
-          20 + Math.round((cropsDone / Math.max(1, cropsTotal)) * 35),
-          `Preparando vistas ${cropsDone}/${cropsTotal}`
-        );
+        const source = await loadImage(route, { critical: false });
+        if (source) _hojasCache.set(route, { img: source, cv: null, ctx: null, storeUrl: route });
       } catch (e) {}
     }
     try {
@@ -12598,9 +12929,7 @@ async function cargarVistasDeEntidades() {
       window._mesoViewsDebug.lazyCropsRemaining = Array.from(Object.values(lib))
         .filter(entry => entry && entry.lazyCrop).length;
     } catch (e) {}
-    console.log('[vistas] ' + cropsDone + '/' + cropsTotal +
-      ' recortes residentes preparados en ' +
-      Math.round(performance.now() - preloadStarted) + ' ms');
+    console.log('[vistas] ' + cropsTotal + ' recortes registrados para carga bajo demanda');
   }
   return registradas;
 }
@@ -12688,7 +13017,10 @@ function drawWheatIcon(ctx, w, h) {
         }
 
         if (!json) throw new Error('entity-pixels.json not found');
-        // Clonamos: en Electron el objeto viene congelado desde contextBridge
+        // La copia selecciona el arte pixel editable y excluye deliberadamente
+        // metadatos de recorte/sourceImage obsoletos del JSON. Conservar esos
+        // metadatos hace que varios sprites se pinten con hojas completas y
+        // produzcan polígonos o parcelas de tamaño descomunal.
         window.ENTITY_PIXEL_LIBRARY = clonePixelLibrary(json.icons || json || {});
         try {
           if (!window.ENTITY_PIXEL_LIBRARY.ma_g && window.ENTITY_PIXEL_LIBRARY.ussr_flag) {
@@ -12703,7 +13035,6 @@ function drawWheatIcon(ctx, w, h) {
         registerObservatorySprite(window.ENTITY_PIXEL_LIBRARY);
         const keys = Object.keys(window.ENTITY_PIXEL_LIBRARY);
         for (const k of keys) {
-          try { window.createCanvasFromPixelDef(window.ENTITY_PIXEL_LIBRARY[k], k); } catch (e) { console.warn('icon create failed', k, e); }
           try {
             if (window._SPRITE_IMAGES && window._SPRITE_IMAGES[k]) delete window._SPRITE_IMAGES[k];
             if (window._SPRITE_URLS && window._SPRITE_URLS[k]) {
@@ -12712,6 +13043,21 @@ function drawWheatIcon(ctx, w, h) {
             }
           } catch (e) {}
         }
+        let iconWarmIndex = 0;
+        const warmIconBatch = () => {
+          const end = Math.min(keys.length, iconWarmIndex + 8);
+          for (; iconWarmIndex < end; iconWarmIndex++) {
+            const key = keys[iconWarmIndex];
+            if (window._ENTITY_BITMAPS && window._ENTITY_BITMAPS[key]) continue;
+            try { window.createCanvasFromPixelDef(window.ENTITY_PIXEL_LIBRARY[key], key); } catch (e) {}
+          }
+          if (iconWarmIndex < keys.length) {
+            if (window.requestIdleCallback) requestIdleCallback(warmIconBatch, { timeout: 1000 });
+            else setTimeout(warmIconBatch, 0);
+          }
+        };
+        if (window.requestIdleCallback) requestIdleCallback(warmIconBatch, { timeout: 1000 });
+        else setTimeout(warmIconBatch, 0);
         // if the library contains tree templates (tree0..tree6), override GLOBAL_TREE_TEMPLATES
         try {
           const treeKeys = ['tree0','tree1','tree2','tree3','tree4','tree5','tree6'];
@@ -12744,7 +13090,7 @@ function drawWheatIcon(ctx, w, h) {
         try { await cargarVistasDeEntidades(); } catch (e) { console.warn('vistas de entidad err', e); }
         try {
           const sourceCount = Object.keys(window.ENTITY_PIXEL_LIBRARY || {}).length;
-          const warmed = await prewarmSpriteSources(sourceCount);
+          const warmed = await prewarmSpriteSources(Math.min(sourceCount, 32));
           console.log('[sprites] ' + warmed + ' fuentes residentes preparadas durante la carga');
         } catch (e) { console.warn('sprite preload err', e); }
         // Hoja de caballos: el proveedor se enchufa YA (animal-art.js le pregunta
@@ -14342,6 +14688,7 @@ function normalizeRestoredGrid() {
   // traer los baseCol/baseRow descolocados (sin ellos no se dibuja nada).
   try { repairGridAnchors({ silent: true }); } catch (e) {}
   invalidateBuildingRenderIndex();
+  markStaticWorldOverviewDirty();
   return { converted, dropped, unknown: [...unknown.keys()] };
 }
 
@@ -14380,6 +14727,7 @@ function growLegacyZiggurats() {
     }
     if (rellenadas) {
       invalidateBuildingRenderIndex();
+      markStaticWorldOverviewDirty();
       console.debug('[grid] huella del zigurat completada en ' + rellenadas + ' celdas libres');
       try { rebuildInteriorDoorsFromGrid(); } catch (e) {}
       try { mapCacheDirty = true; rebuildMapCacheDebounced(); } catch (e) {}
@@ -14670,6 +15018,7 @@ function setBuildingCells(baseCol, baseRow, type, orient) {
     }
   }
   invalidateBuildingRenderIndex();
+  markStaticWorldOverviewDirty();
   const tocaTerreno = buildingAffectsTerrainCache(effectiveType);
   const esRefugio = isShelterBuildingType(effectiveType) || !!interiorIdForBuilding(effectiveType);
   if (effectiveType === 'sheepfold') ensureSheepfoldLivestock({ type: effectiveType, baseCol, baseRow });
@@ -15759,7 +16108,12 @@ function spawnVillageInner(baseCol, baseRow, opts) {
             id: 'ambient-jet-parked-' + Date.now() + '-' + ji,
             kind: 'ambient', subtype: 'soviet_fighter_jet',
             name: 'Caza en tierra', col: jc, row: apronRow,
-            x: jc, y: apronRow, size: 1.85, nonInteractive: true
+            x: jc, y: apronRow, size: 1.85, nonInteractive: true,
+            _jetMode: 'parked', _flyAngle: 0,
+            _takeoffAt: Date.now() + 6500 + ji * 9000,
+            _patrolCenterX: cx, _patrolCenterY: cy,
+            _flyRadius: baseR + 3 + (ji % 2) * 1.5,
+            _flyPhase: Math.atan2(apronRow - cy, jc - cx)
           });
         });
 
@@ -16356,13 +16710,20 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           id: 'ambient-jet-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
           kind: 'ambient',
           subtype: 'soviet_fighter_jet',
-          name: 'Caza de patrulla',
+          name: 'Caza en tierra',
           col,
           row,
           x: col,
           y: row,
           size: 1.95,
-          nonInteractive: true
+          nonInteractive: true,
+          _jetMode: 'parked',
+          _flyAngle: 0,
+          _takeoffAt: Date.now() + 4500 + spawned * 2500,
+          _patrolCenterX: col,
+          _patrolCenterY: row,
+          _flyRadius: 6.5 + (spawned % 2),
+          _flyPhase: spawned * Math.PI / 2
         });
         return true;
       };
@@ -16687,8 +17048,9 @@ function clearBuildingCells(baseCol, baseRow, type) {
         grid[row][col] = null;
       }
     }
-    invalidateBuildingRenderIndex();
   }
+  invalidateBuildingRenderIndex();
+  markStaticWorldOverviewDirty();
   const tocaTerreno = buildingAffectsTerrainCache(type);
   if (tocaTerreno) markTerrainRegionForBuilding(baseCol, baseRow, size);
   const esRefugio = isShelterBuildingType(type) || !!interiorIdForBuilding(type);
@@ -17189,6 +17551,7 @@ function limpiarMundoParaGenerar() {
     }
   } catch (e) { console.warn('limpiar rejilla', e); }
   invalidateBuildingRenderIndex();
+  markStaticWorldOverviewDirty();
   try { entities.length = 0; } catch (e) {}
   try { rabbits.length = 0; } catch (e) {}
   try { foxes.length = 0; } catch (e) {}
@@ -18005,8 +18368,15 @@ function drawBuilding(col, row, type, alpha) {
       else if (hasRegisteredSprite('sheepfold')) useKey = 'sheepfold';
     }
     if (type === 'soviet_block') {
-      const districtVariant = pickSovietBlockVariant(col, row);
-      if (hasRegisteredSprite(districtVariant)) useKey = districtVariant;
+      const hasCustomView = hasRegisteredSprite('soviet_block_iso') || hasRegisteredSprite('soviet_block_sup');
+      if (!hasCustomView) {
+        const districtVariant = pickSovietBlockVariant(col, row);
+        if (hasRegisteredSprite(districtVariant)) useKey = districtVariant;
+      }
+    }
+    if (type === 'soviet_superblock_b' &&
+        (hasRegisteredSprite('soviet_superblock_iso') || hasRegisteredSprite('soviet_superblock_sup'))) {
+      useKey = 'soviet_superblock';
     }
     // La clave BASE (la del edificio, sin sufijo de vista): es la que indexa las
     // animaciones del editor.
@@ -20494,6 +20864,7 @@ function lienzoParecePlano() {
 function vigilanteTerreno() {
   try {
     if (!window._gameStarted || window.currentInterior) return;
+    if (_pixiTerrainFrame) return;
     // Sólo tiene sentido cuando el mundo YA existe y han pasado unos segundos:
     // durante la generación es normal que la caché todavía no esté lista.
     if (!window._worldReadyAt) return;
@@ -20517,6 +20888,11 @@ function vigilanteTerreno() {
     // carga pegado para siempre). Basta con esperar: el avance se enseña en el
     // propio cartel.
     if (window._terrCacheBusy || _terrainParcialUsable()) {
+      window._terrainWatchdogOk = true;
+      return;
+    }
+    if (terrainChunkCacheEnabled() &&
+        (_terrainOverviewBuilding || _terrainChunkWorkerActive || _terrainChunkQueue.length > 0)) {
       window._terrainWatchdogOk = true;
       return;
     }
@@ -20868,8 +21244,71 @@ function pintarAvisoDeAccion(dt) {
     ctx.restore();
   } catch (e) {}
 }
+
+function updateSovietFighterJet(ent, now) {
+  if (!ent || ent.kind !== 'ambient' || ent.subtype !== 'soviet_fighter_jet') return;
+  if (!ent._flyLoop && !Number.isFinite(ent._takeoffAt) &&
+      !Number.isFinite(ent._takeoffStarted) && ent._jetMode !== 'flying') {
+    const stagger = ((Math.abs((ent.col || 0) * 3 + (ent.row || 0) * 5) % 8) + 1) * 900;
+    ent._jetMode = 'parked';
+    ent._flyAngle = 0;
+    ent._takeoffAt = now + 3500 + stagger;
+    ent._patrolCenterX = ent.col;
+    ent._patrolCenterY = ent.row;
+    ent._flyRadius = 6.5 + (Math.abs((ent.col || 0) + (ent.row || 0)) % 2);
+    ent._flyPhase = (((ent.col || 0) * 2 + (ent.row || 0)) % 8) * Math.PI / 4;
+  }
+  if (!ent._flyLoop && Number.isFinite(ent._takeoffAt) && now >= ent._takeoffAt) {
+    if (!Number.isFinite(ent._takeoffStarted)) {
+      ent._takeoffStarted = now;
+      ent._jetTakeoffX = ent.x;
+      ent._jetTakeoffY = ent.y;
+      ent._jetMode = 'takeoff';
+      ent.name = 'Caza despegando';
+    }
+    const duration = 3200;
+    const progress = Math.max(0, Math.min(1, (now - ent._takeoffStarted) / duration));
+    const eased = progress * progress * (3 - 2 * progress);
+    const radius = ent._flyRadius || 10;
+    const phase = ent._flyPhase || 0;
+    const targetX = (ent._patrolCenterX ?? ent.col) + Math.cos(phase) * radius;
+    const targetY = (ent._patrolCenterY ?? ent.row) + Math.sin(phase) * radius * 0.55;
+    const targetDx = targetX - ent._jetTakeoffX;
+    const targetDy = targetY - ent._jetTakeoffY;
+    ent.x = ent._jetTakeoffX + targetDx * eased;
+    ent.y = ent._jetTakeoffY + targetDy * eased;
+    ent._jetLift = progress * getTileSize() * 1.8;
+    ent._jetLiftProgress = progress;
+    if (Math.abs(targetDx) > 0.001 || Math.abs(targetDy) > 0.001) {
+      ent._flyAngle = Math.atan2(targetDy, targetDx);
+    }
+    if (progress >= 1) {
+      ent._flyLoop = true;
+      ent._baseX = ent._patrolCenterX ?? ent.col;
+      ent._baseY = ent._patrolCenterY ?? ent.row;
+      ent._jetMode = 'flying';
+      ent._jetLift = 0;
+      ent._jetLiftProgress = 1;
+      ent._takeoffAt = null;
+      ent.name = 'Caza en patrulla';
+    }
+  }
+  if (!ent._flyLoop) return;
+  const t = now / 3500;
+  const prevX = ent.x;
+  const prevY = ent.y;
+  ent.x = (ent._baseX ?? ent.col) + Math.cos(t + (ent._flyPhase || 0)) * (ent._flyRadius || 8);
+  ent.y = (ent._baseY ?? ent.row) + Math.sin(t + (ent._flyPhase || 0)) * (ent._flyRadius || 8) * 0.55;
+  const dx = ent.x - prevX;
+  const dy = ent.y - prevY;
+  if (Math.abs(dx) > 0.0001 || Math.abs(dy) > 0.0001) {
+    ent._flyAngle = Math.atan2(dy, dx);
+  }
+}
+
 function render(frame = null) {
   const W = anchoVista(), H = altoVista();
+  _pixiTerrainFrame = false;
   const _ptStart = window._perfSections ? performance.now() : 0;
   const now = frame ? frame.now : Date.now();
   try { window._lastRenderAt = now; window._rafPendiente = false; } catch (e) {}
@@ -20979,6 +21418,14 @@ function render(frame = null) {
         _zoomCacheCleanupPending = true;
       }
     }
+  }
+  if (viewMode === 'iso' && zoom >= 0.82 &&
+      !terrainCacheMatches(mapCacheIso, 'iso') &&
+      !_rebuildMapAsyncRunning &&
+      Date.now() - (window._isoDetailCacheRequestedAt || 0) > 300) {
+    window._isoDetailCacheRequestedAt = Date.now();
+    mapCacheDirty = true;
+    try { rebuildMapCachesAsync(); } catch (e) {}
   }
 
   // Ancla del zoom: el punto del mundo que estaba bajo el cursor se queda en la
@@ -21107,13 +21554,6 @@ function render(frame = null) {
         } catch (ee) {}
         ctx.restore();
       }
-    } catch (e) {}
-
-    // decorative mountain background (behind map)
-    try {
-      // Las montañas decorativas sólo tienen sentido en isométrico, donde se ven
-      // los huecos del rombo. En ortogonal el fondo es el rectángulo del mundo.
-      if (viewMode === 'iso') drawMountainsBackground(ctx, W, H);
     } catch (e) {}
 
   // Update player movement in free mode (continuous)
@@ -21462,6 +21902,12 @@ function render(frame = null) {
     }
   } catch (e) {}
 
+  _pixiTerrainFrame = pixiTerrainRenderer.beginFrame({
+    interior: !!window.currentInterior,
+    overlay: worldMapOverlayVisible || observatory.estaAbierto()
+  });
+  let nightAlpha = 0;
+
   // Sky gradient
   // Day-night progression
   prevDayHour = dayHour;
@@ -21505,15 +21951,16 @@ function render(frame = null) {
       break;
     }
   }
-  const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0,   _lerpSkyColor(_skyA.top, _skyB.top, _skyT));
-  sky.addColorStop(0.5, _lerpSkyColor(_skyA.mid, _skyB.mid, _skyT));
-  sky.addColorStop(1,   _lerpSkyColor(_skyA.bot, _skyB.bot, _skyT));
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, W, H);
+  if (!_pixiTerrainFrame) {
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0,   _lerpSkyColor(_skyA.top, _skyB.top, _skyT));
+    sky.addColorStop(0.5, _lerpSkyColor(_skyA.mid, _skyB.mid, _skyT));
+    sky.addColorStop(1,   _lerpSkyColor(_skyA.bot, _skyB.bot, _skyT));
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+  }
   // night overlay: smooth twilight using sin-based curve
   // Normalized hour-to-"darkness" + hue tint for dusk/dawn
-  let nightAlpha = 0;
   let nightR = 2, nightG = 8, nightB = 20; // default night tint (blue)
   const h24 = dayHour;
   if (h24 >= 0 && h24 < 5) {           // deep night
@@ -21557,7 +22004,6 @@ function render(frame = null) {
     }
     ctx.restore();
   }
-
   // (Cloud overlay moved) - now rendered as a soft difuminado overlay
 
   // --- HUD de supervivencia (arriba a la derecha) ---
@@ -22129,11 +22575,12 @@ function render(frame = null) {
   const _mcAlDia = _terrainChunked || terrainCacheMatches(_mc, viewMode);
   const _terrainPartialUsable = _terrainChunked ||
     (!!window._terrainCachePartial && _terrainParcialUsable());
+  const _terrainDetailPending = _terrainPartialUsable || _rebuildMapAsyncRunning;
   const cacheCompleta = _terrainChunked || (_mcAlDia &&
     !window._terrainCachePartial &&
     !_rebuildMapAsyncRunning);
   const _overviewTerrain = drawTerrainOverview(ctx, W, H);
-  let _terrainCached = !_overviewTerrain &&
+  let _terrainCached = zoom >= 0.82 && !_overviewTerrain &&
     (cacheCompleta || (_mcAlDia && _terrainPartialUsable)) &&
     !window._noTerrainCacheBlit;
   // DENTRO DE UNA CASA no se vuelca el terreno del mundo. La habitación ya se ha
@@ -22157,10 +22604,7 @@ function render(frame = null) {
     // En reposo, pixel-art nítido; mientras la cámara/zoom se mueve, suavizado
     // (con escala y posición fraccionarias el terreno dejaría de "saltar").
     ctx.imageSmoothingEnabled = false;
-    // Si la caché se está construyendo por partes, antes de volcar se remata la
-    // zona visible: si el jugador ha caminado hacia terreno aún sin pintar, se
-    // pinta aquí mismo (una vez por celda: el registro de pintadas lo anota) y
-    // el volcado recortado nunca deja un agujero.
+    // Completar por turnos la zona nueva; las celdas pendientes usan el bioma base.
     try { _terrainRematarZonaVisible(_mc); } catch (e) {}
     // SÓLO se vuelca el trozo de caché que cae en pantalla. En mundos grandes la
     // caché mide decenas de millones de píxeles (un mundo crecido de 252×216 ya
@@ -22220,7 +22664,20 @@ function render(frame = null) {
           const drawH = sh / cacheScale * scale;
           const dW = _renderSubpixel ? drawW : Math.round(drawW);
           const dH = _renderSubpixel ? drawH : Math.round(drawH);
-          ctx.drawImage(_mc, sx, sy, sw, sh, dx, dy, dW, dH);
+          if (_pixiTerrainFrame) {
+            pixiTerrainRenderer.stageFullTerrain(
+              _mc,
+              destX0,
+              destY0,
+              cacheBaseWidth * scale,
+              cacheBaseHeight * scale,
+              _renderSubpixel,
+              visW,
+              visH
+            );
+          } else {
+            ctx.drawImage(_mc, sx, sy, sw, sh, dx, dy, dW, dH);
+          }
           try { window._terrainBlitRect = { sx, sy, sw, sh }; } catch (e) {}
         }
       }
@@ -22232,7 +22689,7 @@ function render(frame = null) {
     try { window._terrainCacheShownOnce = true; } catch (e) {}
   }
 
-  for (let r = _overviewTerrain ? 1 : minR; _overviewTerrain ? false : r <= maxR; r++) {
+  if (zoom >= 0.82 && !_overviewTerrain) for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       // Con la caché puesta, del terreno sólo queda animar el agua.
       const cacheCoversCell = _terrainCached &&
@@ -22248,6 +22705,26 @@ function render(frame = null) {
         continue;
       }
       const { x, y } = worldToScreen(c, r);
+      if (_terrainDetailPending && viewMode === 'iso') {
+        const biome = isWaterPaintCell(c, r) ? 'water' : (tileBiome[r] && tileBiome[r][c]) || 'sand';
+        drawDiamond(x, y, isoSize.w, isoSize.h, getGroundBaseColor(biome), null, null);
+        continue;
+      }
+      if (_terrainDetailPending) {
+        if (x <= W && y <= H && x + tileSize >= 0 && y + tileSize >= 0) {
+          const biome = tileBiome[r] && tileBiome[r][c] || 'sand';
+          ctx.fillStyle = isWaterPaintCell(c, r)
+            ? (biome === 'deep_water' ? '#376f91' : '#6ea8c9')
+            : getGroundBaseColor(biome);
+          ctx.fillRect(_snapPx(x), _snapPx(y), Math.ceil(tileSize) + 1, Math.ceil(tileSize) + 1);
+          if (editMode) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+            ctx.lineWidth = 0.5;
+            ctx.strokeRect(x, y, tileSize, tileSize);
+          }
+        }
+        continue;
+      }
       if (viewMode === 'iso') {
         const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
         const w = isoSize.w;
@@ -22366,6 +22843,7 @@ function render(frame = null) {
       if (!isWaterPaintCell(c, r)) drawRainFloodCell(c, r, now, { x, y });
     }
   }
+  const _staticOverviewActive = drawStaticWorldOverview(ctx);
 
   // Marcas sobre el terreno: van debajo de árboles, edificios y personajes.
   try {
@@ -22378,7 +22856,7 @@ function render(frame = null) {
   // Arboles del bosque (plantillas en pixeles, con balanceo)
   _mark('terreno');
   try {
-    if (!window.currentInterior) drawTreesVisible();
+    if (!window.currentInterior && !_staticOverviewActive) drawTreesVisible();
   } catch (e) {
     console.error('[terreno] no se pudo dibujar el bosque', e);
   }
@@ -22405,7 +22883,8 @@ function render(frame = null) {
     : Math.floor(player.y);
 
   window._deferredBuildings = [];
-  for (const base of getBuildingRenderIndex()) {
+  const buildingRenderBases = _staticOverviewActive ? [] : getBuildingRenderIndex();
+  for (const base of buildingRenderBases) {
       const c = base.col, r = base.row;
       if (c < bMinC || c > bMaxC || r < bMinR || r > bMaxR) continue;
       const info = base.info;
@@ -22440,6 +22919,12 @@ function render(frame = null) {
   _mark('edificios');
   window._deferredTrees = []; // reset depth-deferred tree list each frame
   const _entitySource = (entities || []);
+  for (const entity of _entitySource) {
+    if (entity && entity.kind === 'ambient' && entity.subtype === 'soviet_fighter_jet') {
+      updateSovietFighterJet(entity, now);
+      if (window.SceneManager) window.SceneManager.update(entity);
+    }
+  }
   // Culling ANTES de ordenar. El mapa puede tener ~1.500 entidades y ordenarlas
   // todas cada fotograma costaba ~1 ms para acabar dibujando unas decenas. Se
   // recorta primero por la zona visible (con margen para lo que vuela o cuelga)
@@ -22463,37 +22948,6 @@ function render(frame = null) {
     return String(A.id || '').localeCompare(String(B.id || ''));
   });
   let _lodSkippedEntities = 0;
-  const _skipFarResource = (ent) => {
-    if (zoom >= 0.48 || !ent || ent.kind !== 'resource') return false;
-    const seed = (((ent.col || 0) * 73856093) ^ ((ent.row || 0) * 19349663)) >>> 0;
-    const rnd = (seed % 1000) / 1000;
-    if (zoom < 0.48 && rnd > 0.56) return true;
-    if (zoom < 0.22) return rnd > 0.06;
-    if (zoom < 0.30) return rnd > 0.12;
-    if (zoom < 0.38) return rnd > 0.28;
-    return false;
-  };
-  const _skipFarAmbient = (ent) => {
-    if (zoom >= 0.42 || !ent || ent.kind !== 'ambient') return false;
-    if (ent.subtype === 'mesopotamian_arch' || ent.subtype === 'mesopotamian_gate_v' ||
-        ent.subtype === 'cueva' || ent.subtype === 'soviet_fighter_jet') return false;
-    const seed = (((ent.col || 0) * 2654435761) ^ ((ent.row || 0) * 1597334677)) >>> 0;
-    const rnd = (seed % 1000) / 1000;
-    return rnd > (zoom < 0.25 ? 0.10 : 0.30);
-  };
-  const _skipFarNpc = (ent) => {
-    if (zoom >= 0.38 || !ent || ent.kind !== 'player' ||
-        !String(ent.id || '').startsWith('npc-')) return false;
-    const ex = Number.isFinite(ent.x) ? ent.x : (Number(ent.col) || 0);
-    const ey = Number.isFinite(ent.y) ? ent.y : (Number(ent.row) || 0);
-    const px = Number(player && player.x) || 0, py = Number(player && player.y) || 0;
-    if (Math.hypot(ex - px, ey - py) <= 10) return false;
-    const seed = (((ent.col || 0) * 73856093) ^ ((ent.row || 0) * 19349663)) >>> 0;
-    const rnd = (seed % 1000) / 1000;
-    return rnd > (zoom < 0.25 ? 0.08 : 0.24);
-  };
-  const _skipFarVisualEntity = (ent) =>
-    _skipFarResource(ent) || _skipFarAmbient(ent) || _skipFarNpc(ent);
   const _entityList = window.currentInterior ? (() => {
     _entityVisibleScratch.length = 0;
     for (let i = 0; i < _entitySource.length; i++) {
@@ -22515,7 +22969,6 @@ function render(frame = null) {
       const e = candidates[i];
       if (!e) continue;
       if (npcOcultoEnRefugio(e)) continue;
-      if (_skipFarVisualEntity(e)) { _lodSkippedEntities++; continue; }
       const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
       const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
       if (ex < c0 || ex > c1 || ey < r0 || ey > r1) continue;
@@ -22543,23 +22996,11 @@ function render(frame = null) {
       _playerDrawnEnCola = true;
       spriteSinFiltro(_playerSortKey, _pintarJugador);
     }
-    // update flying jet patrol paths each frame
-    if (ent._flyLoop) {
-      const t = now / 3500;
-      const prevX = ent.x;
-      const prevY = ent.y;
-      ent.x = (ent._baseX ?? ent.col) + Math.cos(t + (ent._flyPhase || 0)) * (ent._flyRadius || 8);
-      ent.y = (ent._baseY ?? ent.row) + Math.sin(t + (ent._flyPhase || 0)) * (ent._flyRadius || 8) * 0.55;
-      // track movement direction so the sprite faces forward
-      const dx = ent.x - prevX;
-      const dy = ent.y - prevY;
-      if (Math.abs(dx) > 0.0001 || Math.abs(dy) > 0.0001) {
-        ent._flyAngle = Math.atan2(dy, dx);
-      }
-    }
     // ensure continuous position fields for smooth movement
     if (typeof ent.x !== 'number') ent.x = ent.col;
     if (typeof ent.y !== 'number') ent.y = ent.row;
+    if (_staticOverviewActive && ['tree', 'ambient'].includes(ent.kind) &&
+        !ent._flyLoop && ent.subtype !== 'soviet_fighter_jet') return;
     // compute a conservative center-based visibility test to avoid drawing
     // entities whose visual bounds do not intersect the canvas.
     const center = worldToScreen((ent.x || 0) + 0.5, (ent.y || 0) + 0.5);
@@ -22567,7 +23008,6 @@ function render(frame = null) {
     // estimate visual radius (px) for the entity — scale with entity.size when present
     const estRadius = Math.max(24, Math.round(tileSize * (ent.size || 1) * 1.4));
     const isOffscreen = (center.x + estRadius < -24 || center.x - estRadius > W + 24 || center.y + estRadius < -24 || center.y - estRadius > H + 24);
-    if (_skipFarVisualEntity(ent)) return;
     // provide a fallback top-left coords for existing drawing code that expects x,y
     const { x, y } = entityScreenPos(ent);
     const nowEnt = Date.now();
@@ -22604,6 +23044,11 @@ function render(frame = null) {
     }
     if (ent.kind === 'resource') {
       if (isOffscreen) return;
+      // `mountain` era un recurso visual heredado: su sprite de 9×9 se ampliaba
+      // a escala de edificio y aparecía como un triángulo gris gigante sobre el
+      // terreno. El relieve real ya se genera en el bioma y la caché; las
+      // instancias antiguas guardadas se conservan, pero no se renderizan.
+      if (ent.subtype === 'mountain') return;
       if (veryLowDetail) {
         const color = ent.subtype === 'wood' ? '#9B6840'
           : (ent.subtype === 'stone' ? '#B9B4AA' : '#D2B65A');
@@ -23247,16 +23692,14 @@ function render(frame = null) {
       } catch (e) {}
     } else if (ent.kind === 'ambient' && ent.subtype === 'soviet_fighter_jet') {
       if (isOffscreen) return;
-      // flying patrol jets are at high altitude — only visible when zoomed in enough
-      if (ent._flyLoop && zoom < 0.52) return;
       try {
         const bob = ent._flyLoop
           ? Math.sin(now / 520 + ((ent.col || 0) * 3 + (ent.row || 0) * 5)) * Math.max(1, tileSize * 0.04)
           : 0;
         const jetW = Math.max(tileSize * 1.9, tileSize * (ent.size || 1.9));
-        const jetH = Math.max(tileSize * 0.9, jetW * 0.52);
+        const jetH = jetW;
         const cx2 = x + tileSize * 0.5;
-        const cy2 = y + tileSize * 0.22 - bob;
+        const cy2 = y + tileSize * 0.75 - bob - (ent._jetLift || 0);
         ctx.save();
         if (ent._flyLoop) {
           // draw a tiny distant shadow far below to sell the altitude
@@ -23266,14 +23709,16 @@ function render(frame = null) {
           ctx.ellipse(cx2, cy2 + tileSize * 0.55, jetW * 0.22, jetH * 0.1, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.globalAlpha = 1.0;
-          // rotate sprite to face direction of travel
-          const angle = ent._flyAngle ?? 0;
-          ctx.translate(cx2, cy2);
-          ctx.rotate(angle);
-          drawEntitySpriteAt('soviet_fighter_jet', 0, 0, jetW, jetH, { ent });
-        } else {
-          drawEntitySpriteAt('soviet_fighter_jet', cx2, cy2, jetW, jetH, { ent });
         }
+        const animador = window._mesoAnimEntidades;
+        const accion = ent._jetMode === 'takeoff' ? 'despegar' : (ent._flyLoop ? 'volar' : 'parado');
+        const tiempoAnim = ent._jetMode === 'takeoff'
+          ? Math.max(0, now - (ent._takeoffStarted || now))
+          : now;
+        const spriteAnimado = animador && animador.arteCaza
+          ? animador.arteCaza(ent._flyAngle || 0, accion, tiempoAnim)
+          : null;
+        drawEntitySpriteAt(spriteAnimado || 'soviet_fighter_jet', cx2, cy2, jetW, jetH, { ent });
         ctx.restore();
       } catch (e) {}
     } else if (ent.kind === 'ambient') {
@@ -23295,23 +23740,30 @@ function render(frame = null) {
         } else if (subtype === 'soviet_monument') {
           const w = Math.max(tileSize * 1.6, tileSize * 1.55 * scale);
           const h = Math.max(tileSize * 2.0, tileSize * 2.1 * scale);
-          drawEntitySpriteAt(subtype, x + tileSize * 0.5, y + tileSize * 0.95, w, h, { ent });
+          const key = claveDeArteDeArbol(subtype) || subtype;
+          drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.95, w, h, { ent });
         } else if (subtype === 'soviet_streetlight') {
           const w = Math.max(tileSize * 0.55, tileSize * 0.6 * scale);
           const h = Math.max(tileSize * 1.3, tileSize * 1.35 * scale);
-          drawEntitySpriteAt(subtype, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
+          const key = claveDeArteDeArbol(subtype) || subtype;
+          drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
         } else if (subtype === 'guard_booth') {
           if ((window._currentEpoch || 'mesopotamia') !== 'urss') return;
           const w = Math.max(tileSize * 0.95, tileSize * 1.0 * scale);
           const h = Math.max(tileSize * 0.95, tileSize * 1.0 * scale);
-          drawEntitySpriteAt(subtype, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
+          const key = claveDeArteDeArbol(subtype) || subtype;
+          drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
         } else if (subtype === 'crate_stack') {
           const w = Math.max(tileSize * 0.85, tileSize * 0.9 * scale);
           const h = Math.max(tileSize * 0.72, tileSize * 0.76 * scale);
-          drawEntitySpriteAt(subtype, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
+          const key = claveDeArteDeArbol(subtype) || subtype;
+          drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
         } else if (subtype === 'mesopotamian_arch' || subtype === 'checkpoint_gate') {
           // Puerta monumental (huella 2×1): el arco ocupa el vano de la muralla.
-          const viewKey = 'mesopotamian_arch' + (viewMode === 'iso' ? '_iso' : '_sup');
+          const customGate = subtype + (viewMode === 'iso' ? '_iso' : '_sup');
+          const viewKey = hasRegisteredSprite(customGate)
+            ? customGate
+            : 'mesopotamian_arch' + (viewMode === 'iso' ? '_iso' : '_sup');
           const key = hasRegisteredSprite(viewKey)
             ? viewKey
             : (hasRegisteredSprite(subtype) ? subtype : 'mesopotamian_arch');
@@ -23356,18 +23808,6 @@ function render(frame = null) {
           return;
         }
       }
-      // Tree LOD / density reduction: deterministic skip based on per-entity seed
-      // weed and tallgrass are small ground plants — always render them, never skip
-      try {
-        const _v = (ent.variant || 'oak');
-        if (_v !== 'weed' && _v !== 'tallgrass') {
-          if (ent._dropSeed === undefined) ent._dropSeed = Math.random();
-          const seed = ent._dropSeed;
-          if (zoom < GRAPHICS_CONFIG.treeSkip.near && seed > 0.5) return;
-          if (zoom < GRAPHICS_CONFIG.treeSkip.mid && seed > 0.75) return;
-          if (zoom < GRAPHICS_CONFIG.treeSkip.far && seed > 0.92) return;
-        }
-      } catch (e) {}
       // variant-aware pixel-art tree/vegetation drawing
       const tileSize = getTileSize();
       const variant = (ent.variant || 'oak');
@@ -25184,6 +25624,22 @@ function render(frame = null) {
   // MODO VISIÓN (U): el fotograma ya está pintado (mundo + HUD), así que el
   // efecto se aplica encima: blanco y negro, difuminado, viñeta y conos rojos.
   try { pintarModoVision(ctx, W, H); } catch (e) {}
+  try {
+    pixiTerrainRenderer.compose({
+      width: W,
+      height: H,
+      dayHour,
+      foregroundCanvas: canvas,
+      ortho: viewMode === 'ortho',
+      terrainChunked: terrainChunkCacheEnabled(),
+      interior: !!window.currentInterior,
+      overlay: worldMapOverlayVisible || observatory.estaAbierto()
+    });
+  } catch (e) {
+    _pixiTerrainFrame = false;
+    document.body.classList.remove('pixi-terrain-active');
+    console.warn('[pixi] Error al componer; se mantiene Canvas 2D', e);
+  }
   // Cierre del desglose por secciones: se acumula y se publica la media.
   if (_ptOn) {
     try {
@@ -27411,10 +27867,25 @@ function createOverlayUI() {
       if (!isNaN(z)) {
         loadingRevealZoomActive = false;
         fitTransition = null;
-        targetZoom = z;
-        zoom = z;
+        if (z <= 0.82 && viewMode !== 'iso') {
+          const fullZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX,
+            Math.min(anchoVista() / (COLS * TILE), altoVista() / (ROWS * TILE))));
+          targetZoom = fullZoom;
+          zoom = fullZoom;
+          targetCam = {
+            x: anchoVista() / 2 - COLS * TILE * fullZoom / 2,
+            y: altoVista() / 2 - ROWS * TILE * fullZoom / 2
+          };
+          camVX = camVY = 0;
+          followPlayer = false;
+        } else if (z <= 0.82) {
+          fitMapToViewSmooth(360);
+        } else {
+          targetZoom = z;
+          zoom = z;
+          clampCamera();
+        }
         markCameraInput();
-        clampCamera();
       }
     });
   }
@@ -27936,6 +28407,78 @@ function createMenuBar() {
     if (typeof beforeOpen === 'function') beforeOpen();
     menu.style.display = 'block';
   }
+
+  function buildDevPanelLayout(menu, markers) {
+    try {
+      if (!menu || menu.querySelector('.dev-panel-layout')) return;
+      const original = Array.from(menu.children);
+      const index = node => Math.max(0, original.indexOf(node));
+      const ranges = [
+        { title: 'Pantalla y depuración', subtitle: 'Registro, render y ayudas visuales', start: 0, end: index(markers.modeStart), column: 'main' },
+        { title: 'Mundo y pruebas', subtitle: 'Modo, cámara, clima, eventos y portal', start: index(markers.modeStart), end: index(markers.dialogueStart), column: 'main' },
+        { title: 'Diálogos y NPC', subtitle: 'Recarga datos y genera conversaciones de prueba', start: index(markers.dialogueStart), end: index(markers.inventoryStart), column: 'main' },
+        { title: 'Inventario de prueba', subtitle: 'Añade objetos al inventario del jugador', start: index(markers.inventoryStart) + 1, end: index(markers.interiorStart), column: 'side' },
+        { title: 'Interiores y supervivencia', subtitle: 'Puertas, comida y agua', start: index(markers.interiorStart), end: original.length, column: 'side' }
+      ];
+      const header = document.createElement('header');
+      header.className = 'dev-panel-header';
+      header.innerHTML = `
+        <div class="dev-panel-title">
+          <span class="dev-panel-icon">D</span>
+          <div><strong>Panel DEV</strong><small>Herramientas y pruebas del mundo</small></div>
+        </div>
+        <button type="button" class="dev-panel-close" aria-label="Cerrar panel DEV">×</button>
+      `;
+      header.querySelector('.dev-panel-close').addEventListener('click', markers.close);
+
+      const hero = document.createElement('section');
+      hero.className = 'dev-panel-hero';
+      const actionCount = original.filter(node => node.tagName === 'BUTTON').length;
+      const optionCount = original.filter(node => node.querySelector && node.querySelector('input[type="checkbox"]')).length;
+      hero.innerHTML = `
+        <div>
+          <span class="inventory-eyebrow">Herramientas de desarrollo</span>
+          <h2>Prueba y ajusta sin salir de la partida</h2>
+          <p>Controla el render, simula situaciones, genera contenido y revisa los sistemas principales.</p>
+        </div>
+        <div class="inventory-summary dev-panel-summary">
+          <div><strong>${actionCount}</strong><span>Acciones</span></div>
+          <div><strong>${optionCount}</strong><span>Opciones</span></div>
+          <div><strong>DEV</strong><span>Entorno</span></div>
+        </div>
+      `;
+
+      const layout = document.createElement('div');
+      layout.className = 'dev-panel-layout';
+      const main = document.createElement('main');
+      main.className = 'dev-panel-main';
+      const side = document.createElement('aside');
+      side.className = 'dev-panel-side';
+      layout.appendChild(main);
+      layout.appendChild(side);
+
+      ranges.forEach(range => {
+        if (range.start < 0 || range.end <= range.start) return;
+        const section = document.createElement('section');
+        section.className = 'dev-section-card';
+        const heading = document.createElement('div');
+        heading.className = 'dev-section-heading';
+        heading.innerHTML = `<div><h3>${range.title}</h3><p>${range.subtitle}</p></div>`;
+        const content = document.createElement('div');
+        content.className = 'dev-section-content';
+        original.slice(range.start, range.end).forEach(node => content.appendChild(node));
+        section.appendChild(heading);
+        section.appendChild(content);
+        (range.column === 'side' ? side : main).appendChild(section);
+      });
+
+      menu.replaceChildren(header, hero, layout);
+      menu.setAttribute('role', 'dialog');
+      menu.setAttribute('aria-label', 'Panel de desarrollo');
+    } catch (error) {
+      console.warn('No se pudo organizar el panel DEV', error);
+    }
+  }
   const floatToggle = document.createElement('label'); floatToggle.style.cursor='pointer'; floatToggle.innerHTML = `<input type='checkbox' ${document.body.classList.contains('floating-panels') ? 'checked' : ''}> Paneles flotantes`;
   floatToggle.querySelector('input').addEventListener('change', (e) => { setFloatingPanels(e.target.checked); });
   viewMenu.appendChild(floatToggle);
@@ -28120,7 +28663,7 @@ function createMenuBar() {
 
   // Dev menu (debug options)
   const devBtn = document.createElement('button'); devBtn.textContent = 'Dev'; devBtn.style.cssText = MENU_BTN_CSS; devBtn.className = 'meso-menu-btn';
-  devMenu = document.createElement('div'); devMenu.style.position='absolute'; devMenu.style.top='34px'; devMenu.style.left='230px'; devMenu.style.background='rgba(18,18,18,0.98)'; devMenu.style.border='1px solid #333'; devMenu.style.display='none'; devMenu.style.padding='8px'; devMenu.className = 'meso-menu';
+  devMenu = document.createElement('div'); devMenu.id = 'dev-panel'; devMenu.style.display='none'; devMenu.className = 'meso-menu dev-panel';
   // debug options
   const optLogPlayer = document.createElement('label'); optLogPlayer.style.display='block'; optLogPlayer.style.cursor='pointer'; optLogPlayer.innerHTML = `<input type='checkbox'> Log player pos (console)`;
   optLogPlayer.querySelector('input').addEventListener('change', (e) => { window.DEBUG_LOG_PLAYER_POS = !!e.target.checked; });
@@ -28161,6 +28704,7 @@ function createMenuBar() {
   devMenu.appendChild(fogClearBtn);
   const devModeHdr = document.createElement('div'); devModeHdr.textContent = 'Modo'; devModeHdr.style.marginTop = '10px'; devModeHdr.style.marginBottom = '6px'; devModeHdr.style.fontWeight = '700';
   const devModeRow = document.createElement('div'); devModeRow.style.display = 'flex'; devModeRow.style.gap = '6px'; devModeRow.style.marginBottom = '6px';
+  devModeRow.className = 'dev-segmented';
   const devModeFreeBtn = document.createElement('button'); devModeFreeBtn.id = 'btn-dev-mode-free'; devModeFreeBtn.textContent = 'Libre'; devModeFreeBtn.className = 'tool-btn';
   const devModeEditBtn = document.createElement('button'); devModeEditBtn.id = 'btn-dev-mode-edit'; devModeEditBtn.textContent = 'Edición'; devModeEditBtn.className = 'tool-btn';
   devModeFreeBtn.classList.toggle('active', !editMode);
@@ -28172,6 +28716,7 @@ function createMenuBar() {
 
   const devViewHdr = document.createElement('div'); devViewHdr.textContent = 'Vista'; devViewHdr.style.marginTop = '6px'; devViewHdr.style.marginBottom = '6px'; devViewHdr.style.fontWeight = '700';
   const devViewRow = document.createElement('div'); devViewRow.style.display = 'flex'; devViewRow.style.gap = '6px'; devViewRow.style.marginBottom = '6px';
+  devViewRow.className = 'dev-segmented';
   const devViewOrthoBtn = document.createElement('button'); devViewOrthoBtn.id = 'btn-dev-view-ortho'; devViewOrthoBtn.textContent = 'Ortogonal'; devViewOrthoBtn.className = 'tool-btn';
   const devViewIsoBtn = document.createElement('button'); devViewIsoBtn.id = 'btn-dev-view-iso'; devViewIsoBtn.textContent = 'Isométrica'; devViewIsoBtn.className = 'tool-btn';
   devViewOrthoBtn.classList.toggle('active', viewMode === 'ortho');
@@ -28202,9 +28747,11 @@ function createMenuBar() {
   devWeatherButton.id = 'btn-dev-weather-tester';
   devWeatherButton.textContent = 'Probar condiciones climatológicas';
   devWeatherButton.className = 'tool-btn';
+  devWeatherButton.classList.add('dev-action-toggle');
   devWeatherButton.style.cssText = 'display:block;width:100%;margin:8px 0 6px;text-align:left;';
   const devWeatherPanel = document.createElement('div');
   devWeatherPanel.id = 'dev-weather-tester';
+  devWeatherPanel.className = 'dev-weather-panel';
   devWeatherPanel.hidden = true;
   devWeatherPanel.style.cssText = 'padding:8px;border:1px solid rgba(255,210,122,0.18);border-radius:5px;background:rgba(255,255,255,0.035);';
   const weatherDurationLabel = document.createElement('label');
@@ -28282,6 +28829,7 @@ function createMenuBar() {
   devEventsHdr.style.cssText = 'margin-top:10px;margin-bottom:6px;font-weight:700';
   const devEventsRow = document.createElement('div');
   devEventsRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px';
+  devEventsRow.className = 'dev-button-grid';
   const devEvents = [
     { id: 'drought', label: 'Sequía' },
     { id: 'locusts', label: 'Langostas' },
@@ -28760,6 +29308,7 @@ function createMenuBar() {
   devMenu.appendChild(devInvTitle);
 
   const devItemsWrap = document.createElement('div');
+  devItemsWrap.className = 'dev-inventory-grid';
   devItemsWrap.style.display = 'grid';
   devItemsWrap.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
   devItemsWrap.style.gap = '4px';
@@ -28778,6 +29327,7 @@ function createMenuBar() {
 
   function addDevItemControls(itemId) {
     const row = document.createElement('div');
+    row.className = 'dev-item-row';
     row.style.display = 'flex';
     row.style.alignItems = 'center';
     row.style.gap = '4px';
@@ -28815,6 +29365,7 @@ function createMenuBar() {
   devMenu.appendChild(devItemsWrap);
 
   const devInvActions = document.createElement('div');
+  devInvActions.className = 'dev-item-actions';
   devInvActions.style.display = 'flex';
   devInvActions.style.gap = '6px';
   devInvActions.style.marginTop = '6px';
@@ -28873,6 +29424,14 @@ function createMenuBar() {
     } catch (e) { notify && notify('Error bebiendo'); }
   });
   devMenu.appendChild(btnConsumeFood); devMenu.appendChild(btnConsumeWater);
+  buildDevPanelLayout(devMenu, {
+    modeStart: devModeHdr,
+    worldStart: devPortalBtn,
+    dialogueStart: reloadDlgBtn,
+    inventoryStart: devInvTitle,
+    interiorStart: btnCreateDoor,
+    close: () => { devMenu.style.display = 'none'; }
+  });
   if (developerToolsEnabled) {
     devBtn.addEventListener('click', (ev) => { ev.stopPropagation(); toggleMenu(devMenu); });
     left.appendChild(devBtn); left.appendChild(devMenu);
@@ -30304,23 +30863,15 @@ function drawTreesVisible() {
   // resoluble: sí que es resoluble una muchedumbre de copas de 1-2 píxeles.
   // El muestreo determinista no cambia entre fotogramas, evita parpadeos y se
   // desactiva progresivamente al acercar.
-  const sampleStep = zoom < 0.22 ? 3 : (zoom < 0.42 ? 2 : 1);
-  const sampleCutoff = sampleStep === 3 ? 0.50 : (sampleStep === 2 ? 0.80 : GRAPHICS_CONFIG.treeSkip.far);
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
-      if (sampleStep > 1 && (c % sampleStep !== 0 || r % sampleStep !== 0)) continue;
       if (tileBiome[r][c] !== 'forest') continue;
       if (entityTreeCells.has(r * COLS + c)) continue;
       const rnd = worldTileNoise(c, r, 0, 0);
       if (worldTileNoise(c, r, 97, 101) >= 0.5) continue;
-      // adapt tree density based on zoom and configured skip thresholds
-      if (zoom < 0.7) {
-        if (rnd < sampleCutoff) continue; // much sparser
-      } else if (zoom < 0.9) {
-        if (rnd < GRAPHICS_CONFIG.treeSkip.mid) continue; // medium density
-      } else {
-        if (rnd < GRAPHICS_CONFIG.treeSkip.near) continue; // high density when zoomed in
-      }
+      // La población del bosque es estable entre niveles de zoom. Alejar sólo
+      // simplifica el dibujo, nunca elimina árboles al azar.
+      if (rnd < GRAPHICS_CONFIG.treeSkip.near) continue;
       const { x, y } = worldToScreen(c, r);
       // choose a template and draw scaled pixel-art tree
       const idxForest = pickForestTreeTemplateIndex('birch', c, r);
@@ -36767,6 +37318,23 @@ canvas.addEventListener('wheel', (ev) => {
   const factor = delta > 0 ? 0.92 : 1.08;
   const newTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
+  if (delta > 0 && newTarget <= 0.82) {
+    if (viewMode !== 'iso') {
+      const fullZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX,
+        Math.min(anchoVista() / (COLS * TILE), altoVista() / (ROWS * TILE))));
+      targetZoom = zoom = fullZoom;
+      targetCam = {
+        x: anchoVista() / 2 - COLS * TILE * fullZoom / 2,
+        y: altoVista() / 2 - ROWS * TILE * fullZoom / 2
+      };
+      camVX = camVY = 0;
+      followPlayer = false;
+    } else {
+      fitMapToViewSmooth(360);
+    }
+    markCameraInput();
+    return;
+  }
   // El zoom se ancla EXACTAMENTE al punto del mundo que hay bajo el cursor: aquí
   // sólo se guarda ese punto, y `render()` recoloca la cámara cada fotograma con
   // el zoom que hay en ese momento. Compensar aquí la cámara con el zoom OBJETIVO
@@ -36846,6 +37414,7 @@ document.getElementById('btn-demolish').addEventListener('click', () => {
 
 function setViewMode(mode) {
   viewMode = mode;
+  markStaticWorldOverviewDirty();
   const orthoBtn = document.getElementById('btn-view-ortho');
   const isoBtn = document.getElementById('btn-view-iso');
   const devOrthoBtn = document.getElementById('btn-dev-view-ortho');
@@ -36873,14 +37442,20 @@ function setViewMode(mode) {
   try {
     const c = (mode === 'iso') ? mapCacheIso : mapCacheOrtho;
     const lista = terrainCacheMatches(c, mode);
-    if (!lista || mapCacheDirty) {
-      mapCacheDirty = true;
-      window._terrCacheBusyFrom = Date.now();
-      rebuildMapCachesAsync();
+    if (mode !== 'iso' || zoom >= 0.82) {
+      if (!lista || mapCacheDirty) {
+        mapCacheDirty = true;
+        window._terrCacheBusyFrom = Date.now();
+        rebuildMapCachesAsync();
+      }
+    } else if (!_terrainOverviewCanvas || _terrainOverviewDirty) {
+      scheduleTerrainOverviewRebuild();
     }
   } catch (e) {}
   // when switching to iso, try to fit entire map; else just clamp
   if (mode === 'iso') {
+    try { fitMapToViewSmooth(); } catch (err) { clampCamera(); }
+  } else if (zoom < 0.82) {
     try { fitMapToViewSmooth(); } catch (err) { clampCamera(); }
   } else clampCamera();
 }
@@ -36889,6 +37464,22 @@ function setViewMode(mode) {
 function fitMapToViewSmooth(duration = 600) {
   // reuse fitMapToView math to compute target zoom and camera
   const margin = 0.78;
+  if (viewMode !== 'iso') {
+    const effectiveW = Math.max(100, anchoVista());
+    const effectiveH = Math.max(100, altoVista());
+    const mapW1 = COLS * TILE;
+    const mapH1 = ROWS * TILE;
+    const fullMapMargin = 1.0;
+    let targetZoom = Math.min((effectiveW * fullMapMargin) / mapW1, (effectiveH * fullMapMargin) / mapH1);
+    targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom));
+    const visCenterX = anchoVista() / 2;
+    const visCenterY = altoVista() / 2;
+    const desiredCamX = visCenterX - COLS * TILE * targetZoom * 0.5;
+    const desiredCamY = visCenterY - ROWS * TILE * targetZoom * 0.5;
+    fitTransition = { startZoom: zoom, targetZoom, startTime: Date.now(), duration };
+    targetCam = { x: desiredCamX, y: desiredCamY };
+    return;
+  }
   const w1 = TILE;
   const h1 = TILE * ISO_RATIO;
   function proj1(col, row) { return { x: (col - row) * (w1 / 2), y: (col + row) * (h1 / 2) - h1 / 2 }; }
@@ -38247,8 +38838,11 @@ async function init() {
               const _modo = localStorage.getItem('meso.gameMode');
               if (_modo === 'story') {
                 window._storyMode = true;
-                window._currentEpoch = 'mesopotamia';
-                try { localStorage.setItem('meso.currentEpoch', 'mesopotamia'); } catch (e) {}
+                const developerToolsEnabled = !window.__mesoPreload || window.__mesoPreload.developerToolsEnabled !== false;
+                if (!developerToolsEnabled) {
+                  window._currentEpoch = 'mesopotamia';
+                  try { localStorage.setItem('meso.currentEpoch', 'mesopotamia'); } catch (e) {}
+                }
               } else if (_modo === 'free') {
                 window._storyMode = false;
               }
@@ -38423,6 +39017,8 @@ function createTimeControlWidget() {
 
 function postMapInit() {
   try { rebuildNaturalLandmarks(); } catch (e) {}
+  invalidateBuildingRenderIndex();
+  markStaticWorldOverviewDirty();
   // ── MODO COLONIA: limpieza de restos del guion ───────────────────────────
   // Al entrar en el mundo (partida nueva o cargada) los NPCs de historia vuelven
   // a ser vecinos normales, se quitan las misiones de guion y el contador de
@@ -38495,15 +39091,6 @@ function postMapInit() {
   try { centerCameraOnPlayer(); } catch (e) {}
   try { createTimeControlWidget(); } catch (e) {}
   try { refreshStandaloneEditorApi(); } catch (e) {}
-  // La textura de mundo lejano se prepara ANTES de liberar el primer frame.
-  // Así el primer alejamiento hasta las nubes no ejecuta el constructor dentro
-  // del bucle de render ni cambia visualmente a un relleno plano.
-  try {
-    if (_terrainOverviewDirty) {
-      if (COLS * ROWS > INITIAL_COLS * INITIAL_ROWS) scheduleTerrainOverviewRebuild();
-      else rebuildTerrainOverview();
-    }
-  } catch (e) {}
   addLog(getEpochProfile(window._currentEpoch || 'mesopotamia').foundedLog || 'Asentamiento fundado.');
   addLog(getEpochShortcutSummary());
   notify(getEpochProfile(window._currentEpoch || 'mesopotamia').welcomeLog || '¡Bienvenido a Mesopotamia! Construye tu ciudad.');
