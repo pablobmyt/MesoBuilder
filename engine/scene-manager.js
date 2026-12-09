@@ -7,6 +7,7 @@
     _lastRebuildAt: 0,
     _rebuildCooldownMs: 250,
     _entries: new WeakMap(),
+    _indexedEntities: [],
     _syncCursor: 0,
     _syncBudget: 384,
     _entitiesRef: null,
@@ -14,6 +15,7 @@
       this._cellSize = Math.max(0.5, cellSize || 1);
       this._grid = Object.create(null);
       this._entries = new WeakMap();
+      this._indexedEntities = [];
       this._builtForCount = -1;
       this._syncCursor = 0;
       this._entitiesRef = null;
@@ -31,8 +33,13 @@
         const list = Array.isArray(entities) ? entities : [];
         if (opts.force || this._entitiesRef !== list || this._builtForCount !== list.length) {
           this.rebuild(list);
-          this._entitiesRef = list;
           return;
+        }
+        for (let i = 0; i < list.length; i++) {
+          if (this._indexedEntities[i] !== list[i]) {
+            this.rebuild(list);
+            return;
+          }
         }
         const end = Math.min(list.length, this._syncCursor + this._syncBudget);
         for (; this._syncCursor < end; this._syncCursor++) {
@@ -42,13 +49,16 @@
       } catch (e) { this._grid = Object.create(null); this._builtForCount = -1; }
     },
     rebuild(entities) {
+      const list = Array.isArray(entities) ? entities : [];
       this._grid = Object.create(null);
       this._entries = new WeakMap();
       this._syncCursor = 0;
-      for (let i = 0; i < entities.length; i++) {
-        this.update(entities[i]);
+      this._indexedEntities = list.slice();
+      for (let i = 0; i < list.length; i++) {
+        this.update(list[i]);
       }
-      this._builtForCount = entities.length;
+      this._entitiesRef = list;
+      this._builtForCount = list.length;
     },
     update(ent) {
       if (!ent || (typeof ent !== 'object' && typeof ent !== 'function')) return;
@@ -92,16 +102,18 @@
         const bottom = Math.floor(maxRow / this._cellSize);
         const out = Array.isArray(output) ? output : [];
         out.length = 0;
+        const found = new Set();
         for (let row = top; row <= bottom; row++) {
           for (let col = left; col <= right; col++) {
             const bucket = this._grid[this._keyFor(col, row)];
             if (!bucket) continue;
             for (let i = 0; i < bucket.length; i++) {
               const ent = bucket[i];
-              if (!ent) continue;
+              if (!ent || found.has(ent)) continue;
               const x = (typeof ent.x === 'number') ? ent.x : (typeof ent.col === 'number' ? ent.col : null);
               const y = (typeof ent.y === 'number') ? ent.y : (typeof ent.row === 'number' ? ent.row : null);
               if (x === null || y === null || x < minCol || x > maxCol || y < minRow || y > maxRow) continue;
+              found.add(ent);
               out.push(ent);
             }
           }

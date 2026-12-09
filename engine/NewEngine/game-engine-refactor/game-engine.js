@@ -817,6 +817,9 @@ let _canvasInstrumentation = null;
 function setCanvasInstrumentation(enabled) {
   const proto = (typeof CanvasRenderingContext2D !== 'undefined') ? CanvasRenderingContext2D.prototype : null;
   if (!proto) return;
+  // Los wrappers de drawImage/fillRect son caros en sí mismos: sólo deben existir
+  // cuando se solicita instrumentación Canvas explícita, no con debug=1.
+  enabled = !!enabled && window._perfInstrumentCanvas === true;
   if (enabled) {
     if (_canvasInstrumentation) return;
     const drawImage = proto.drawImage;
@@ -1029,7 +1032,7 @@ function tagTerrainCache(cache, layout, view) {
   cache._terrainHeight = layout.height;
 }
 const TERRAIN_CHUNK_CELLS = 16;
-const TERRAIN_CHUNK_MAX_ENTRIES = 32;
+const TERRAIN_CHUNK_MAX_ENTRIES = 256;
 const _terrainChunkCache = new Map();
 const _terrainChunkQueue = [];
 let _terrainChunkWorkerActive = false;
@@ -1037,7 +1040,9 @@ let _terrainChunkVersion = 0;
 let _terrainChunkLastUse = 0;
 
 function terrainChunkCacheEnabled(view = viewMode) {
-  return view === 'ortho' && COLS * ROWS >= 240 * 160;
+  // Con zoom lejano se usa el atlas completo; mantener 256 sprites Pixi visibles
+  // al alejar hace que el frame vuelva a costar entre 150-250 ms.
+  return view === 'ortho' && zoom >= 0.82 && COLS * ROWS >= 240 * 160;
 }
 
 function clearTerrainChunkCache() {
@@ -1177,10 +1182,8 @@ function requestTerrainChunk(chunkCol, chunkRow) {
 }
 
 function visibleTerrainChunks() {
-  // A zoom lejano el overview representa todo el mundo. Mientras se construye,
-  // el render usa el respaldo simple por celda; nunca se deben pedir cientos de
-  // chunks sólo para cubrir una pantalla alejada.
-  if (zoom < 0.82) return { chunks: [], allReady: true };
+  // También en zoom lejano se construyen chunks visibles. Esto evita que Pixi
+  // reciba una lista vacía y deje áreas sin suelo mientras el atlas termina.
   const visible = visibleTerrainCellRect(1);
   const chunkC0 = Math.floor(visible.c0 / TERRAIN_CHUNK_CELLS);
   const chunkC1 = Math.floor(visible.c1 / TERRAIN_CHUNK_CELLS);
@@ -1273,9 +1276,11 @@ let _staticWorldOverviewView = 'ortho';
 let _staticWorldOverviewReady = false;
 let _staticWorldOverviewBuilding = false;
 let _staticWorldOverviewRevision = 0;
+let _staticWorldOverviewPreviousCanvas = null;
+let _staticWorldOverviewFadeUntil = 0;
 let _staticWorldOverviewTimer = 0;
-const TERRAIN_OVERVIEW_CELL_PX = 8;
-const TERRAIN_OVERVIEW_MAX_PIXELS = 16 * 1024 * 1024;
+const TERRAIN_OVERVIEW_CELL_PX = 16;
+const TERRAIN_OVERVIEW_MAX_PIXELS = 64 * 1024 * 1024;
 function terrainOverviewCellSize() {
   return Math.max(1, Math.min(
     TERRAIN_OVERVIEW_CELL_PX,
@@ -1286,7 +1291,7 @@ function terrainOverviewCellSize() {
 function markStaticWorldOverviewDirty() {
   _staticWorldOverviewRevision++;
   _staticWorldOverviewReady = false;
-  if (zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
+  if (zoomLowDetailMode() && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
     clearTimeout(_staticWorldOverviewTimer);
     _staticWorldOverviewTimer = setTimeout(() => {
       try { rebuildStaticWorldOverview(); } catch (e) {}
@@ -1371,7 +1376,7 @@ async function rebuildStaticWorldOverview() {
   canvas._isoMinX = isoMinX;
   canvas._isoMinY = isoMinY;
   const g = canvas.getContext('2d');
-  g.imageSmoothingEnabled = true;
+  g.imageSmoothingEnabled = false;
   const started = performance.now();
   let painted = 0;
   try {
@@ -1460,8 +1465,6 @@ async function rebuildStaticWorldOverview() {
     for (let row = 0; row < ROWS; row++) {
       for (let col = 0; col < COLS; col++) {
         if (tileBiome[row]?.[col] !== 'forest' || explicitTrees.has(row * COLS + col)) continue;
-        if (worldTileNoise(col, row, 97, 101) >= 0.5 ||
-            worldTileNoise(col, row, 0, 0) < GRAPHICS_CONFIG.treeSkip.near) continue;
         if (atlasView === 'iso') {
           const px = (col - row) * isoTileW * 0.5 - isoMinX;
           const py = (col + row + 1) * isoTileH * 0.5 - isoMinY;
@@ -1480,6 +1483,10 @@ async function rebuildStaticWorldOverview() {
     }
     painted += overviewForestPainted;
     if (revision !== _staticWorldOverviewRevision) return false;
+    if (_staticWorldOverviewCanvas && _staticWorldOverviewCanvas !== canvas) {
+      _staticWorldOverviewPreviousCanvas = _staticWorldOverviewCanvas;
+      _staticWorldOverviewFadeUntil = performance.now() + 260;
+    }
     _staticWorldOverviewCanvas = canvas;
     _staticWorldOverviewView = atlasView;
     _staticWorldOverviewReady = true;
@@ -1511,33 +1518,53 @@ function drawStaticWorldOverview(targetCtx) {
   }
   if (viewMode === 'iso') {
     const iso = getIsoTileSize();
+    targetCtx.save();
+    targetCtx.imageSmoothingEnabled = false;
+    const remaining = Math.max(0, _staticWorldOverviewFadeUntil - performance.now());
+    if (_staticWorldOverviewPreviousCanvas && remaining > 0) {
+      const previous = _staticWorldOverviewPreviousCanvas;
+      const scaleX = iso.w / previous._isoTileW;
+      const scaleY = iso.h / previous._isoTileH;
+      targetCtx.globalAlpha = remaining / 260;
+      targetCtx.drawImage(previous, 0, 0, previous.width, previous.height,
+        camX + previous._isoMinX * scaleX,
+        camY + previous._isoMinY * scaleY,
+        previous.width * scaleX, previous.height * scaleY);
+    }
     const scaleX = iso.w / _staticWorldOverviewCanvas._isoTileW;
     const scaleY = iso.h / _staticWorldOverviewCanvas._isoTileH;
-    targetCtx.drawImage(
-      _staticWorldOverviewCanvas,
-      0, 0,
-      _staticWorldOverviewCanvas.width,
-      _staticWorldOverviewCanvas.height,
+    targetCtx.globalAlpha = remaining > 0 ? 1 - remaining / 260 : 1;
+    targetCtx.drawImage(_staticWorldOverviewCanvas, 0, 0,
+      _staticWorldOverviewCanvas.width, _staticWorldOverviewCanvas.height,
       camX + _staticWorldOverviewCanvas._isoMinX * scaleX,
       camY + _staticWorldOverviewCanvas._isoMinY * scaleY,
       _staticWorldOverviewCanvas.width * scaleX,
-      _staticWorldOverviewCanvas.height * scaleY
-    );
+      _staticWorldOverviewCanvas.height * scaleY);
+    targetCtx.restore();
     return true;
   }
   const cellPx = _staticWorldOverviewCanvas._cellPixels || terrainOverviewCellSize();
   const origin = worldToScreen(0, 0);
   const size = getTileSize();
-  targetCtx.drawImage(
-    _staticWorldOverviewCanvas,
-    0, 0,
-    _staticWorldOverviewCanvas.width,
-    _staticWorldOverviewCanvas.height,
-    _snapPx(origin.x),
-    _snapPx(origin.y),
+  targetCtx.save();
+  targetCtx.imageSmoothingEnabled = false;
+  const remaining = Math.max(0, _staticWorldOverviewFadeUntil - performance.now());
+  if (_staticWorldOverviewPreviousCanvas && remaining > 0) {
+    const previous = _staticWorldOverviewPreviousCanvas;
+    const previousCellPx = previous._cellPixels || terrainOverviewCellSize();
+    targetCtx.globalAlpha = remaining / 260;
+    targetCtx.drawImage(previous, 0, 0, previous.width, previous.height,
+      _snapPx(origin.x), _snapPx(origin.y),
+      previous.width * size / previousCellPx,
+      previous.height * size / previousCellPx);
+  }
+  targetCtx.globalAlpha = remaining > 0 ? 1 - remaining / 260 : 1;
+  targetCtx.drawImage(_staticWorldOverviewCanvas, 0, 0,
+    _staticWorldOverviewCanvas.width, _staticWorldOverviewCanvas.height,
+    _snapPx(origin.x), _snapPx(origin.y),
     _staticWorldOverviewCanvas.width * size / cellPx,
-    _staticWorldOverviewCanvas.height * size / cellPx
-  );
+    _staticWorldOverviewCanvas.height * size / cellPx);
+  targetCtx.restore();
   return true;
 }
 // Banda nueva durante expansión incremental. La caché antigua se conserva
@@ -2188,6 +2215,8 @@ function drawTerrainOverview(targetCtx, W, H, force = false) {
   }
   targetCtx.save();
   targetCtx.imageSmoothingEnabled = false;
+  const fadeRemaining = Math.max(0, _staticWorldOverviewFadeUntil - performance.now());
+  const fadeProgress = fadeRemaining > 0 ? 1 - fadeRemaining / 260 : 1;
   if (viewMode === 'iso') {
     const iso = getIsoTileSize();
     targetCtx.transform(
@@ -2582,14 +2611,8 @@ async function rebuildMapCachesAsync() {
     return;
   }
   const quiereIso = viewMode === 'iso';
-  if (quiereIso && zoom < 0.82 &&
-      _terrainOverviewCanvas && !_terrainOverviewDirty) {
-    mapCacheDirty = false;
-    window._terrCacheBusy = false;
-    window._terrCacheBusyFrom = 0;
-    window._terrainCachePartial = false;
-    return;
-  }
+  // La vista isométrica también debe construir caché en zoom lejano. Antes este
+  // atajo devolvía sin pintar caché y dejaba huecos hasta acercar o cambiar vista.
   const keepIsoCacheVisibleOnly = quiereIso && COLS * ROWS >= 600 * 400;
   const layout = terrainCacheLayout(quiereIso ? 'iso' : 'ortho');
   window._noTerrainCacheBlit = false;
@@ -2615,10 +2638,7 @@ async function rebuildMapCachesAsync() {
       mapCacheOrtho = null;
       mapCache = null;
       mapCacheDirty = false;
-      if (zoom < 0.82) {
-        scheduleTerrainOverviewRebuild();
-        window._terrainCachePartial = false;
-      } else {
+      {
         const visible = visibleTerrainChunks();
         window._terrainCachePartial = !visible.allReady;
         if (visible.allReady) window._terrainCacheShownOnce = true;
@@ -8681,7 +8701,7 @@ function drawCropsVisible(minC, minR, maxC, maxR) {
       if (!(c >= minC && c <= maxC && r >= minR && r <= maxR)) return;
       const { x, y } = worldToScreen(c, r);
       const stage = Math.max(0, Math.min(3, crop.stage));
-      if (zoom < 0.30) {
+      if (zoomVeryLowDetail()) {
         const size = Math.max(1, Math.round(getTileSize() * 0.14));
         ctx.fillStyle = stage >= 3 ? '#d9c45a' : '#6f9a43';
         ctx.fillRect(
@@ -8789,6 +8809,26 @@ const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.02;
 const ZOOM_MAX = 2.5;
+// LOD con histéresis: evitar que la rueda haga parpadear sprites al cruzar una
+// franja exacta. Entrar es más exigente que salir del modo simplificado.
+let zoomLodVeryLow = false;
+let zoomLodLow = false;
+let zoomLodTerrain = false;
+function zoomVeryLowDetail() {
+  if (zoom <= 0.24) zoomLodVeryLow = true;
+  else if (zoom >= 0.34) zoomLodVeryLow = false;
+  return zoomLodVeryLow;
+}
+function zoomLowDetailMode() {
+  if (zoom <= 0.42) zoomLodLow = true;
+  else if (zoom >= 0.54) zoomLodLow = false;
+  return zoomLodLow;
+}
+function zoomTerrainLowDetailMode() {
+  if (zoom <= 0.76) zoomLodTerrain = true;
+  else if (zoom >= 0.88) zoomLodTerrain = false;
+  return zoomLodTerrain;
+}
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
 const HUD_ZOOM_LEJOS = 0.78;
@@ -10926,7 +10966,7 @@ let _perfHudOn = (() => {
     return params.get('debug') === '1';
   } catch (e) { return false; }
 })();
-setCanvasInstrumentation(_perfHudOn);
+setCanvasInstrumentation(false);
 const _perfFrames = new Float32Array(120);
 let _perfIdx = 0, _perfFilled = 0;
 
@@ -10942,7 +10982,7 @@ function perfStats() {
 function togglePerfHud(force) {
   _perfHudOn = (force === undefined) ? !_perfHudOn : !!force;
   try { window._perfHudOn = _perfHudOn; } catch (e) {}
-  setCanvasInstrumentation(_perfHudOn);
+  setCanvasInstrumentation(window._perfInstrumentCanvas === true);
   // El recuadro DOM de arriba a la derecha se enseña con el MISMO interruptor:
   // en una partida normal no tiene por qué haber un contador de FPS en pantalla.
   try {
@@ -11159,16 +11199,21 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
 // del fotograma: es lo que produce los picos de 25-40 ms al abrir una zona nueva.
 // `getSpriteSourceBitmap` pinta con `putImageData` (una pasada), así que los ~170
 // sprites caben en menos de un segundo y se hace mientras se ve la carga.
-async function prewarmSpriteSources(limit = 24) {
+async function prewarmSpriteSources(limit = 0) {
   const lib = window.ENTITY_PIXEL_LIBRARY || {};
   const keys = Object.keys(lib);
   let n = 0;
-  const max = Math.max(1, Math.floor(Number(limit) || 24));
+  const requested = Math.floor(Number(limit) || 0);
+  const max = requested > 0 ? Math.max(1, requested) : keys.length;
   for (const k of keys) {
     if (n >= max) break;
     try {
       const def = lib[k];
-      if (!def || !Array.isArray(def.pixels) || !def.pixels.length) continue;
+      if (!def) continue;
+      if (def.lazyCrop && !def.sourceImage) {
+        ensureLazyViewCrop(def);
+      }
+      if (!Array.isArray(def.pixels) || !def.pixels.length) continue;
       getSpriteSourceBitmap(k, def.pixels, def.gridW || def.grid || 9, def.gridH || def.grid || 9);
       n++;
     } catch (e) { /* un sprite raro no puede impedir cargar el resto */ }
@@ -11268,7 +11313,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
     // siendo imágenes reales. Aquí sólo se escala la región residente; se evita
     // save/restore, sombra, balanceo, textura de sequía, volumen y cachés de
     // tamaño temporales. Es el equivalente a "cargar una vez y luego mostrar".
-    if (zoom < 0.48) {
+    if (zoomLowDetailMode()) {
       const fastDef = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
       const source = fastDef && fastDef.sourceImage;
       if (source && source.image && source.width > 0 && source.height > 0) {
@@ -11968,8 +12013,8 @@ function ensureLazyViewCrop(def) {
         y: 0,
         width: entryCrop.width,
         height: entryCrop.height,
-        offsetX: entryCrop.offsetX,
-        offsetY: entryCrop.offsetY
+        offsetX: 0,
+        offsetY: 0
       };
       delete def.lazyCrop;
       try {
@@ -12273,6 +12318,7 @@ async function cargarVistasDeEntidades() {
     return rutas;
   };
   const rutasCriticas = new Set();
+  const rutasHojas = new Set();
   for (const candidate of [mapa.PERSONAJE, mapa.house, mapa.farm, mapa.granary, mapa.statue]) {
     const route = hojaDe(candidate);
     if (route) rutasCriticas.add(route);
@@ -12288,7 +12334,6 @@ async function cargarVistasDeEntidades() {
   // segundos de «Cargando…» sin que se viera avanzar nada). Ahora se piden todas
   // a la vez y, cuando termina el `Promise.all`, recortar cada vista es sólo CPU.
   try {
-    const rutasHojas = new Set();
     for (const clave of claves) {
       const e = mapa[clave] || {};
       if (e.sistema !== 'nuevo' || !e.vistas) continue;
@@ -12354,11 +12399,11 @@ async function cargarVistasDeEntidades() {
       const vista = item.vista;
       const r = item.rect;
       if (!r || !(r.w > 0) || !(r.h > 0)) continue;
-      const margen = (e.ajusteHuella !== false && vista === 'sup') ? 0.125 : 0;
+      const margen = 0;
       const def = {
           pixels: [],
-          gridW: Math.max(1, Math.round(r.w)) + Math.round(Math.max(1, r.w) * margen) * 2,
-          gridH: Math.max(1, Math.round(r.h)) + Math.round(Math.max(1, r.h) * margen) * 2,
+          gridW: Math.max(1, Math.round(r.w)),
+          gridH: Math.max(1, Math.round(r.h)),
           lazyCrop: {
             route: ruta,
             x: Math.max(0, Math.floor(r.x)),
@@ -12438,6 +12483,11 @@ async function cargarVistasDeEntidades() {
   }
   const cropsTotal = Array.from(cropsByRoute.values()).reduce((sum, list) => sum + list.length, 0);
   if (cropsTotal) {
+    for (const route of rutasHojas) {
+      try {
+        await abrirHoja(route, rutasCriticas.has(route));
+      } catch (e) {}
+    }
     for (const route of rutasAnimadas) {
       try {
         const source = await loadImage(route, { critical: false });
@@ -12450,8 +12500,11 @@ async function cargarVistasDeEntidades() {
       window._mesoViewsDebug.lazyCropsRemaining = Array.from(Object.values(lib))
         .filter(entry => entry && entry.lazyCrop).length;
     } catch (e) {}
-    console.log('[vistas] ' + cropsTotal + ' recortes registrados para carga bajo demanda');
+    console.log('[vistas] ' + cropsTotal + ' recortes registrados y preparados; ' +
+    Array.from(Object.values(lib)).filter(entry => entry && entry.lazyCrop).length + ' pendientes');
   }
+  // Los recortes no críticos siguen lazy. Sólo se materializan cuando su clave
+  // entra realmente en drawEntitySpriteAt, evitando 45 MB al arrancar.
   return registradas;
 }
 try {
@@ -13806,7 +13859,10 @@ function resizeCanvas() {
   const main = document.getElementById('main');
   const panel = document.getElementById('panel');
   const floatingPanels = document.body.classList.contains('floating-panels');
-  const cssW = Math.max(1, Math.floor(floatingPanels ? main.clientWidth : main.clientWidth - panel.offsetWidth));
+  const panelVisible = !!panel && getComputedStyle(panel).display !== 'none' && panel.offsetWidth > 0;
+  const cssW = Math.max(1, Math.floor(floatingPanels || !panelVisible
+    ? main.clientWidth
+    : main.clientWidth - panel.offsetWidth));
   const cssH = Math.max(1, Math.floor(main.clientHeight));
   const dpr = escalaDeseada(cssW, cssH);
   ESCALA_RENDER = dpr;
@@ -17768,7 +17824,7 @@ function drawBuilding(col, row, type, alpha) {
       }
       // A distancia se conserva SIEMPRE la silueta del sprite. El ahorro viene de
       // omitir animación y sombra, no de sustituir el edificio por rectángulos.
-      const spriteOptions = (zoom < 0.48 || type === 'house_isolated')
+      const spriteOptions = (zoomLowDetailMode() || type === 'house_isolated')
         ? _SPRITE_OPTS_BUILDING_NOSHADOW
         : _SPRITE_OPTS_BUILDING;
       drawEntitySpriteAt(useKey, x + W * 0.5, spriteAnchorY, spriteW, spriteH, spriteOptions);
@@ -18002,7 +18058,7 @@ function drawBuilding(col, row, type, alpha) {
   }
 
   if (spriteKey && !PATH_BUILDING_TYPES.has(type)) {
-    const opts = zoom < 0.48 ? _SPRITE_OPTS_BUILDING_NOSHADOW : _SPRITE_OPTS_BUILDING;
+    const opts = zoomLowDetailMode() ? _SPRITE_OPTS_BUILDING_NOSHADOW : _SPRITE_OPTS_BUILDING;
     drawEntitySpriteAt(spriteKey, x + W * 0.5, y + H, W, H, opts);
     ctx.restore();
     return;
@@ -18883,7 +18939,7 @@ function drawWorldMapDashboard(W, H) {
 }
 
 function drawPlayer() {
-  if (zoom < 0.30) {
+  if (zoomVeryLowDetail()) {
     const p = worldToScreen(player.x + 0.5, player.y + 0.5);
     const tile = getTileSize();
     ctx.save();
@@ -20417,6 +20473,7 @@ function render(frame = null) {
     stopRenderLoop();
     // keep canvas quiet while menu is active
     try { ctx.clearRect(0,0,canvas.width, canvas.height); } catch (e) {}
+    pixiTerrainRenderer.suspend();
     return;
   }
   timePortal.update(now, realDt);
@@ -20429,6 +20486,7 @@ function render(frame = null) {
     } catch (e) {
       console.warn('portal temporal', e);
     }
+    pixiTerrainRenderer.suspend();
     return;
   }
   // El mundo todavía no está listo (generando o cargando) O el terreno se está
@@ -20466,6 +20524,7 @@ function render(frame = null) {
       const pct = window._terrCacheBusy && Number.isFinite(window._terrainPaintPct) ? window._terrainPaintPct : null;
       ctx.fillText(pct === null ? 'Preparando terreno, vegetación y aldeas' : ('Pintando el terreno… ' + pct + ' %'), W / 2, H / 2 + 14);
     } catch (e) {}
+    pixiTerrainRenderer.suspend();
     return;
   }
   // process any active fit-to-map transition (smooth zoom)
@@ -20582,9 +20641,9 @@ function render(frame = null) {
   _renderSubpixel = cameraBusy || Math.abs(zoom - targetZoom) > 0.0005;
   // low-detail mode when zoomed out, or when camera is moving AND we're not close to the world
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
-  const lowDetail = zoom < 0.48;
-  const veryLowDetail = zoom < 0.30;
-  const terrainLowDetail = zoom < 0.82;
+  const lowDetail = zoomLowDetailMode();
+  const veryLowDetail = zoomVeryLowDetail();
+  const terrainLowDetail = zoomTerrainLowDetailMode();
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
     if (window.SceneManager) {
@@ -21670,7 +21729,9 @@ function render(frame = null) {
     !window._terrainCachePartial &&
     !_rebuildMapAsyncRunning);
   const _overviewTerrain = drawTerrainOverview(ctx, W, H);
-  let _terrainCached = zoom >= 0.82 && !_overviewTerrain &&
+  // Mantener siempre la caché disponible al alejar. Antes, al bajar de 0.82
+  // se apagaba el fondo aunque quedase activo el atlas estático de objetos.
+  let _terrainCached = !_overviewTerrain &&
     (cacheCompleta || (_mcAlDia && _terrainPartialUsable)) &&
     !window._noTerrainCacheBlit;
   // DENTRO DE UNA CASA no se vuelca el terreno del mundo. La habitación ya se ha
@@ -21779,7 +21840,7 @@ function render(frame = null) {
     try { window._terrainCacheShownOnce = true; } catch (e) {}
   }
 
-  if (zoom >= 0.82 && !_overviewTerrain) for (let r = minR; r <= maxR; r++) {
+  if (!_overviewTerrain) for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       // Con la caché puesta, del terreno sólo queda animar el agua.
       const cacheCoversCell = _terrainCached &&
@@ -22019,7 +22080,10 @@ function render(frame = null) {
   // todas cada fotograma costaba ~1 ms para acabar dibujando unas decenas. Se
   // recorta primero por la zona visible (con margen para lo que vuela o cuelga)
   // y sólo se ordena lo que se va a ver.
-  const _cullPad = 12;
+  // El culling sólo puede quitar objetos que están fuera del viewport. Un
+  // margen amplio evita que esquinas, sombras o sprites altos desaparezcan al
+  // alejar o panear cerca del borde.
+  const _cullPad = zoomLowDetailMode() ? 8 : 16;
   // Orden de dibujado de las entidades: por PROFUNDIDAD (fila de la base).
   // Ordenar por `x+y` (que es la proyección isométrica) en vista de arriba hacía
   // que dos bichos en la misma diagonal se taparan al revés: «cosas que se
@@ -22047,6 +22111,20 @@ function render(frame = null) {
   })() : (() => {
     const out = _entityVisibleScratch;
     out.length = 0;
+    if (_staticOverviewActive) {
+      const px = player.x || 0;
+      const py = player.y || 0;
+      const nearbyRadius = 14;
+      for (let i = 0; i < _entitySource.length; i++) {
+        const e = _entitySource[i];
+        if (!e || npcOcultoEnRefugio(e)) continue;
+        if (e.kind === 'tree' || e.kind === 'ambient') continue;
+        const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
+        const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
+        if (Math.abs(ex - px) <= nearbyRadius && Math.abs(ey - py) <= nearbyRadius) out.push(e);
+      }
+      return _sortEntities(out);
+    }
     const c0 = minC - _cullPad, c1 = maxC + _cullPad, r0 = minR - _cullPad, r1 = maxR + _cullPad;
     let candidates = _entitySource;
     try {
@@ -22134,11 +22212,20 @@ function render(frame = null) {
     }
     if (ent.kind === 'resource') {
       if (isOffscreen) return;
-      // `mountain` era un recurso visual heredado: su sprite de 9×9 se ampliaba
-      // a escala de edificio y aparecía como un triángulo gris gigante sobre el
-      // terreno. El relieve real ya se genera en el bioma y la caché; las
-      // instancias antiguas guardadas se conservan, pero no se renderizan.
-      if (ent.subtype === 'mountain') return;
+      // Los recursos «mountain» antiguos se mantienen visibles como relieve,
+      // aunque ya no usen el sprite heredado de edificio.
+      if (ent.subtype === 'mountain') {
+        ctx.save();
+        ctx.fillStyle = '#9A8F7A';
+        ctx.beginPath();
+        ctx.moveTo(x + tileSize * 0.50, y + tileSize * 0.20);
+        ctx.lineTo(x + tileSize * 0.82, y + tileSize * 0.82);
+        ctx.lineTo(x + tileSize * 0.18, y + tileSize * 0.82);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
       if (veryLowDetail) {
         const color = ent.subtype === 'wood' ? '#9B6840'
           : (ent.subtype === 'stone' ? '#B9B4AA' : '#D2B65A');
@@ -22902,7 +22989,7 @@ function render(frame = null) {
       const tileSize = getTileSize();
       const variant = (ent.variant || 'oak');
       // very low-detail fallback when zoomed far out
-      if (zoom < 0.5) {
+      if (zoomLowDetailMode()) {
         try {
           const cx = Math.floor(x + tileSize * 0.5);
           const cy = Math.floor(y + tileSize - 2);
@@ -27721,6 +27808,27 @@ function createMenuBar() {
   const optOverlay = document.createElement('label'); optOverlay.style.display='block'; optOverlay.style.cursor='pointer'; optOverlay.style.marginTop='6px'; optOverlay.innerHTML = `<input type='checkbox' ${window.DEBUG_ISO ? 'checked' : ''}> Mostrar overlay debug`;
   optOverlay.querySelector('input').addEventListener('change', (e) => { window.DEBUG_ISO = !!e.target.checked; });
   devMenu.appendChild(optLogPlayer); devMenu.appendChild(optLogCam); devMenu.appendChild(optOverlay);
+  const optNaram = document.createElement('label');
+  optNaram.style.display = 'block';
+  optNaram.style.cursor = 'pointer';
+  optNaram.style.marginTop = '6px';
+  optNaram.innerHTML = `<input type="checkbox"> NARAM (respuestas procedurales)`;
+  const optNaramInput = optNaram.querySelector('input');
+  optNaramInput.checked = !!(window.MesoNaram && window.MesoNaram.enabled());
+  optNaramInput.addEventListener('change', (e) => {
+    try {
+      if (window.MesoNaram && typeof window.MesoNaram.setEnabled === 'function') {
+        window.MesoNaram.setEnabled(!!e.target.checked);
+        notify(!!e.target.checked ? 'NARAM activado.' : 'NARAM desactivado.');
+      } else {
+        e.target.checked = false;
+        notify('NARAM no está disponible.');
+      }
+    } catch (err) {
+      notify('No se pudo cambiar NARAM.');
+    }
+  });
+  devMenu.appendChild(optNaram);
   // Rendimiento: HUD en pantalla con FPS, ms, llamadas de dibujo y estado de
   // las cachés de terreno y de sprites.
   const optPerf = document.createElement('label'); optPerf.style.display='block'; optPerf.style.cursor='pointer'; optPerf.style.marginTop='6px';
@@ -29834,7 +29942,7 @@ function drawTreesVisible() {
   // quedaban SIEMPRE detrás del personaje.
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
-  const veryLowDetail = zoom < 0.30;
+  const veryLowDetail = zoomVeryLowDetail();
   let entityTreeCells = window._entityTreeCells;
   const shouldRebuildTreeCells =
     !entityTreeCells ||
@@ -29862,11 +29970,12 @@ function drawTreesVisible() {
     for (let c = minC; c <= maxC; c++) {
       if (tileBiome[r][c] !== 'forest') continue;
       if (entityTreeCells.has(r * COLS + c)) continue;
-      const rnd = worldTileNoise(c, r, 0, 0);
-      if (worldTileNoise(c, r, 97, 101) >= 0.5) continue;
-      // La población del bosque es estable entre niveles de zoom. Alejar sólo
-      // simplifica el dibujo, nunca elimina árboles al azar.
-      if (rnd < GRAPHICS_CONFIG.treeSkip.near) continue;
+      // Muestreo estable del bosque sintético: zoom normal usa una rejilla de
+      // 2×2 y zoom cercano conserva cada celda. Los árboles reales guardados
+      // en `entities` no pasan por este filtro y siguen dibujándose todos.
+      if (zoom >= 0.48 && ((c + r) & 1) !== 0) continue;
+      // Cada celda forestal conserva su representación. Alejar sólo simplifica
+      // el tamaño o el tipo de dibujo; no elimina una parte del bosque.
       const { x, y } = worldToScreen(c, r);
       // choose a template and draw scaled pixel-art tree
       const idxForest = pickForestTreeTemplateIndex('birch', c, r);
@@ -30043,7 +30152,7 @@ function isTreeOccludingPlayer(ent, tileSize) {
 
 function drawTreeOcclusionOverlay(ent) {
   try {
-    if (zoom < 0.30) {
+    if (zoomVeryLowDetail()) {
       const { x, y } = entityScreenPos(ent);
       const tile = getTileSize();
       ctx.fillStyle = 'rgba(74,132,61,0.72)';
@@ -30832,7 +30941,7 @@ function showStartupParams() {
         modal.remove();
         // first, convert/prepare sprites with visible progress so user sees them converted one-by-one
         try { prog = showProgressOverlay('Convirtiendo sprites...'); await new Promise(res => setTimeout(res, 40)); } catch (e) {}
-        try { await ensureEntityPixelsReady(1200); await generateSpriteImages(prog); } catch (e) { console.warn('sprite gen err', e); }
+        try { await ensureEntityPixelsReady(1200); await generateSpriteImages(prog); await prewarmSpriteSources(); } catch (e) { console.warn('sprite gen err', e); }
         try { prog && prog.hide(); } catch (e) {}
 
         showLoadingOverlay('Generando mapa...');
@@ -30844,7 +30953,8 @@ function showStartupParams() {
         try { window._homePrologue = null; } catch (e) {}
         generateMap('random', { freshSeed: true });
         saveAppStateDebounced();
-        try { rebuildMapCache(); mapCacheDirty = false; } catch (e) {}
+        markStaticWorldOverviewDirty();
+  try { rebuildMapCache(); mapCacheDirty = false; } catch (e) {}
         hideLoadingOverlay();
         await preloadAllBeforeStart();
         postMapInit();
@@ -33274,7 +33384,15 @@ function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
     window._npcInteractions[npcId] = window._npcInteractions[npcId] || { cordial: 0, joke: 0, aggressive: 0 };
     const tone = dlg._choiceTone || 'friendly';
     aplicarConsecuenciaConversacion(npc, tone, texto);
-    const finalResponse = respuestaSegunRelacion(npc, tone, respuesta);
+    let finalResponse = respuestaSegunRelacion(npc, tone, respuesta);
+    try {
+      if (window.MesoNaram && window.MesoNaram.enabled()) {
+        const naramResult = window.MesoNaram.reply(npc, texto);
+        if (naramResult && typeof naramResult.text === 'string' && naramResult.text.trim()) {
+          finalResponse = naramResult.text;
+        }
+      }
+    } catch (e) {}
     dlg.options = null;
     dlg.choiceAt = undefined;
     dlg.npcName = nombreDelJugador();
@@ -33285,6 +33403,40 @@ function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
     dlg._respuestaDeNpc = { nombre: (npc && npc.name) || dlg.npcName, tipo: (npc && npc.npcType) || 'villager' };
     dlg._dialogueDepth = Number(dlg._dialogueDepth || 0) + 1;
   } catch (e) {}
+}
+
+function enviarTextoLibreANaram(dlg, npc) {
+  try {
+    if (!window.MesoNaram || !window.MesoNaram.enabled()) {
+      if (typeof notify === 'function') notify('NARAM está desactivado.');
+      return;
+    }
+    const texto = prompt('Escribe lo que quieres decir al NPC:', '');
+    if (texto === null) return;
+    const limpio = String(texto).trim();
+    if (!limpio) return;
+    const resultado = window.MesoNaram.reply(npc, limpio);
+    if (!resultado || typeof resultado.text !== 'string' || !resultado.text.trim()) {
+      if (typeof notify === 'function') notify('NARAM no pudo interpretar el mensaje.');
+      return;
+    }
+    const npcId = npc && npc.id ? String(npc.id) : 'npc';
+    window._npcTalkCounts[npcId] = (Number(window._npcTalkCounts[npcId]) || 0) + 1;
+    dlg.options = null;
+    dlg.choiceAt = undefined;
+    dlg.npcName = nombreDelJugador();
+    dlg.npcType = 'player';
+    dlg.lines = [limpio];
+    dlg.idx = 0;
+    dlg._respuestaPendiente = resultado.text;
+    dlg._respuestaDeNpc = {
+      nombre: (npc && npc.name) || dlg.npcName,
+      tipo: (npc && npc.npcType) || 'villager'
+    };
+    dlg._dialogueDepth = Number(dlg._dialogueDepth || 0) + 1;
+  } catch (e) {
+    if (typeof notify === 'function') notify('No se pudo enviar el texto.');
+  }
 }
 
 function adjuntarRespuestasAlDialogo(npc, dlg) {
@@ -33299,13 +33451,22 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
     const set = elegirRespuestaVisible(npc, dlg);
     if (!Array.isArray(set) || !set.length) return;
     dlg.choiceAt = Math.max(0, (dlg.lines || []).length - 1);
-    dlg.options = set.slice(0, 3).map((r, i) => ({
+    const options = set.slice(0, 3).map((r, i) => ({
       num: i + 1, text: r.texto, tone: r.tone,
       action: () => {
         dlg._choiceTone = r.tone || 'friendly';
         decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta);
       }
     }));
+    if (window.MesoNaram && window.MesoNaram.enabled()) {
+      options.push({
+        num: options.length + 1,
+        text: 'Escribir un mensaje propio...',
+        tone: 'naram',
+        action: () => enviarTextoLibreANaram(dlg, npc)
+      });
+    }
+    dlg.options = options;
   } catch (e) {}
 }
 
@@ -35870,6 +36031,10 @@ canvas.addEventListener('pointerdown', () => { try { canvas.focus({ preventScrol
 let _cursorSobreOpcion = false;
 canvas.addEventListener('pointerdown', e => {
   try {
+    const dlgAtPointer = window._activeDialogue;
+    // Sin diálogo activo, este clic pertenece al mundo (selección, foco o NPC).
+    // Consumirlo aquí impedía que llegara al manejador de clic que abre la charla.
+    if (!dlgAtPointer) return;
     const ptr = getCanvasPointerPosition(e);
     const elegida = opcionDialogoEn(ptr.x, ptr.y);
     if (!elegida) {
@@ -37234,7 +37399,10 @@ try {
         try {
           const panel = document.getElementById('panel');
           const flotantes = document.body.classList.contains('floating-panels');
-          const cssW = Math.max(1, Math.floor(flotantes ? mainEl.clientWidth : mainEl.clientWidth - panel.offsetWidth));
+          const panelVisible = !!panel && getComputedStyle(panel).display !== 'none' && panel.offsetWidth > 0;
+          const cssW = Math.max(1, Math.floor(flotantes || !panelVisible
+            ? mainEl.clientWidth
+            : mainEl.clientWidth - panel.offsetWidth));
           const cssH = Math.max(1, Math.floor(mainEl.clientHeight));
           if (cssW === VISTA_W && cssH === VISTA_H && ESCALA_RENDER === escalaDeseada()) return;
           resizeCanvas();

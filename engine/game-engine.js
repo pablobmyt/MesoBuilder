@@ -1516,8 +1516,6 @@ async function rebuildStaticWorldOverview() {
     for (let row = 0; row < ROWS; row++) {
       for (let col = 0; col < COLS; col++) {
         if (tileBiome[row]?.[col] !== 'forest' || explicitTrees.has(row * COLS + col)) continue;
-        if (worldTileNoise(col, row, 97, 101) >= 0.5 ||
-            worldTileNoise(col, row, 0, 0) < GRAPHICS_CONFIG.treeSkip.near) continue;
         if (atlasView === 'iso') {
           const px = (col - row) * isoTileW * 0.5 - isoMinX;
           const py = (col + row + 1) * isoTileH * 0.5 - isoMinY;
@@ -4862,7 +4860,12 @@ function getActivePetDog() {
 
 function ensurePetDogCompanion(opts = {}) {
   try {
-    const existing = getActivePetDog();
+    const dogs = entities.filter(ent => ent && ent.kind === 'pet' && ent.petType === 'dog');
+    const existing = dogs.find(ent => ent.id === 'pet-dog-main') || dogs[0] || null;
+    for (let i = entities.length - 1; i >= 0; i--) {
+      const ent = entities[i];
+      if (ent && ent.kind === 'pet' && ent.petType === 'dog' && ent !== existing) entities.splice(i, 1);
+    }
     if (existing && !opts.force) return existing;
     const name = DEFAULT_PET_DOG_NAME;
     if (existing) {
@@ -9999,8 +10002,42 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       if (!def) {
         const propia = lib['character_' + dir];
         const otra = (dir === 'left' || dir === 'right') ? lib['character_' + (dir === 'left' ? 'right' : 'left')] : null;
-        def = (propia && propia.pixels && propia.pixels.length) ? propia : otra;
+        const propiaTieneVista = propia && (propia.sourceImage || propia.lazyCrop || (propia.pixels && propia.pixels.length));
+        def = propiaTieneVista ? propia : otra;
         espejo = !!(def && def !== propia);
+      }
+      if (def && (def.sourceImage || def.lazyCrop || (def.pixels && def.pixels.length))) {
+        if (def.lazyCrop && !def.sourceImage) {
+          ensureLazyViewCrop(def);
+          return;
+        }
+        const source = def.sourceImage;
+        if (source && source.image && source.width > 0 && source.height > 0) {
+          const gw = def.gridW || def.grid || source.width;
+          const gh = def.gridH || def.grid || source.height;
+          const caja = 24 * scale;
+          const w = gw * scale, h = gh * scale;
+          const dx = _snapPx(x + caja * 0.5 - w * 0.5);
+          const dy = _snapPx(y + caja - h);
+          const sx = Math.max(0, Number(source.offsetX) || 0) * scale;
+          const sy = Math.max(0, Number(source.offsetY) || 0) * scale;
+          const sw = source.width * scale, sh = source.height * scale;
+          ctx.save();
+          try {
+            ctx.imageSmoothingEnabled = sw < source.width || sh < source.height;
+            if (espejo) {
+              ctx.translate(dx + w, dy);
+              ctx.scale(-1, 1);
+              ctx.drawImage(source.image, source.x || 0, source.y || 0, source.width, source.height, sx, sy, sw, sh);
+            } else {
+              ctx.drawImage(source.image, source.x || 0, source.y || 0, source.width, source.height, dx + sx, dy + sy, sw, sh);
+            }
+          } finally {
+            ctx.restore();
+          }
+          return;
+        }
+        if (def.sourceImage) return;
       }
       if (def && def.pixels && def.pixels.length) {
         const gw = def.gridW || def.grid || 24, gh = def.gridH || def.grid || 24;
@@ -12833,11 +12870,11 @@ async function cargarVistasDeEntidades() {
       const vista = item.vista;
       const r = item.rect;
       if (!r || !(r.w > 0) || !(r.h > 0)) continue;
-      const margen = (e.ajusteHuella !== false && vista === 'sup') ? 0.125 : 0;
+      const margen = 0;
       const def = {
           pixels: [],
-          gridW: Math.max(1, Math.round(r.w)) + Math.round(Math.max(1, r.w) * margen) * 2,
-          gridH: Math.max(1, Math.round(r.h)) + Math.round(Math.max(1, r.h) * margen) * 2,
+          gridW: Math.max(1, Math.round(r.w)),
+          gridH: Math.max(1, Math.round(r.h)),
           lazyCrop: {
             route: ruta,
             x: Math.max(0, Math.floor(r.x)),
@@ -14383,7 +14420,10 @@ function resizeCanvas() {
   const main = document.getElementById('main');
   const panel = document.getElementById('panel');
   const floatingPanels = document.body.classList.contains('floating-panels');
-  const cssW = Math.max(1, Math.floor(floatingPanels ? main.clientWidth : main.clientWidth - panel.offsetWidth));
+  const panelVisible = !!panel && getComputedStyle(panel).display !== 'none' && panel.offsetWidth > 0;
+  const cssW = Math.max(1, Math.floor(floatingPanels || !panelVisible
+    ? main.clientWidth
+    : main.clientWidth - panel.offsetWidth));
   const cssH = Math.max(1, Math.floor(main.clientHeight));
   const dpr = escalaDeseada(cssW, cssH);
   ESCALA_RENDER = dpr;
@@ -22929,6 +22969,9 @@ function render(frame = null) {
   // todas cada fotograma costaba ~1 ms para acabar dibujando unas decenas. Se
   // recorta primero por la zona visible (con margen para lo que vuela o cuelga)
   // y sólo se ordena lo que se va a ver.
+  // El culling sólo puede quitar objetos que están fuera del viewport. Un
+  // margen amplio evita que esquinas, sombras o sprites altos desaparezcan al
+  // alejar o panear cerca del borde.
   const _cullPad = 12;
   // Orden de dibujado de las entidades: por PROFUNDIDAD (fila de la base).
   // Ordenar por `x+y` (que es la proyección isométrica) en vista de arriba hacía
@@ -23044,10 +23087,9 @@ function render(frame = null) {
     }
     if (ent.kind === 'resource') {
       if (isOffscreen) return;
-      // `mountain` era un recurso visual heredado: su sprite de 9×9 se ampliaba
-      // a escala de edificio y aparecía como un triángulo gris gigante sobre el
-      // terreno. El relieve real ya se genera en el bioma y la caché; las
-      // instancias antiguas guardadas se conservan, pero no se renderizan.
+      // Los recursos visuales heredados se mantienen fuera del LOD nuevo.
+      // Si la partida antigua contiene una montaña guardada, se conserva la
+      // simplificación histórica y no se duplica sobre el relieve del terreno.
       if (ent.subtype === 'mountain') return;
       if (veryLowDetail) {
         const color = ent.subtype === 'wood' ? '#9B6840'
@@ -28672,6 +28714,27 @@ function createMenuBar() {
   const optOverlay = document.createElement('label'); optOverlay.style.display='block'; optOverlay.style.cursor='pointer'; optOverlay.style.marginTop='6px'; optOverlay.innerHTML = `<input type='checkbox' ${window.DEBUG_ISO ? 'checked' : ''}> Mostrar overlay debug`;
   optOverlay.querySelector('input').addEventListener('change', (e) => { window.DEBUG_ISO = !!e.target.checked; });
   devMenu.appendChild(optLogPlayer); devMenu.appendChild(optLogCam); devMenu.appendChild(optOverlay);
+  const optNaram = document.createElement('label');
+  optNaram.style.display = 'block';
+  optNaram.style.cursor = 'pointer';
+  optNaram.style.marginTop = '6px';
+  optNaram.innerHTML = `<input type="checkbox"> NARAM (respuestas procedurales)`;
+  const optNaramInput = optNaram.querySelector('input');
+  optNaramInput.checked = !!(window.MesoNaram && window.MesoNaram.enabled());
+  optNaramInput.addEventListener('change', (e) => {
+    try {
+      if (window.MesoNaram && typeof window.MesoNaram.setEnabled === 'function') {
+        window.MesoNaram.setEnabled(!!e.target.checked);
+        notify(!!e.target.checked ? 'NARAM activado.' : 'NARAM desactivado.');
+      } else {
+        e.target.checked = false;
+        notify('NARAM no está disponible.');
+      }
+    } catch (err) {
+      notify('No se pudo cambiar NARAM.');
+    }
+  });
+  devMenu.appendChild(optNaram);
   // Rendimiento: HUD en pantalla con FPS, ms, llamadas de dibujo y estado de
   // las cachés de terreno y de sprites.
   const optPerf = document.createElement('label'); optPerf.style.display='block'; optPerf.style.cursor='pointer'; optPerf.style.marginTop='6px';
@@ -30869,8 +30932,6 @@ function drawTreesVisible() {
       if (entityTreeCells.has(r * COLS + c)) continue;
       const rnd = worldTileNoise(c, r, 0, 0);
       if (worldTileNoise(c, r, 97, 101) >= 0.5) continue;
-      // La población del bosque es estable entre niveles de zoom. Alejar sólo
-      // simplifica el dibujo, nunca elimina árboles al azar.
       if (rnd < GRAPHICS_CONFIG.treeSkip.near) continue;
       const { x, y } = worldToScreen(c, r);
       // choose a template and draw scaled pixel-art tree
@@ -34573,7 +34634,15 @@ function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
     window._npcInteractions[npcId] = window._npcInteractions[npcId] || { cordial: 0, joke: 0, aggressive: 0 };
     const tone = dlg._choiceTone || 'friendly';
     aplicarConsecuenciaConversacion(npc, tone, texto);
-    const finalResponse = respuestaSegunRelacion(npc, tone, respuesta);
+    let finalResponse = respuestaSegunRelacion(npc, tone, respuesta);
+    try {
+      if (window.MesoNaram && window.MesoNaram.enabled()) {
+        const naramResult = window.MesoNaram.reply(npc, texto);
+        if (naramResult && typeof naramResult.text === 'string' && naramResult.text.trim()) {
+          finalResponse = naramResult.text;
+        }
+      }
+    } catch (e) {}
     dlg.options = null;
     dlg.choiceAt = undefined;
     dlg.npcName = nombreDelJugador();
@@ -34584,6 +34653,40 @@ function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
     dlg._respuestaDeNpc = { nombre: (npc && npc.name) || dlg.npcName, tipo: (npc && npc.npcType) || 'villager' };
     dlg._dialogueDepth = Number(dlg._dialogueDepth || 0) + 1;
   } catch (e) {}
+}
+
+function enviarTextoLibreANaram(dlg, npc) {
+  try {
+    if (!window.MesoNaram || !window.MesoNaram.enabled()) {
+      if (typeof notify === 'function') notify('NARAM está desactivado.');
+      return;
+    }
+    const texto = prompt('Escribe lo que quieres decir al NPC:', '');
+    if (texto === null) return;
+    const limpio = String(texto).trim();
+    if (!limpio) return;
+    const resultado = window.MesoNaram.reply(npc, limpio);
+    if (!resultado || typeof resultado.text !== 'string' || !resultado.text.trim()) {
+      if (typeof notify === 'function') notify('NARAM no pudo interpretar el mensaje.');
+      return;
+    }
+    const npcId = npc && npc.id ? String(npc.id) : 'npc';
+    window._npcTalkCounts[npcId] = (Number(window._npcTalkCounts[npcId]) || 0) + 1;
+    dlg.options = null;
+    dlg.choiceAt = undefined;
+    dlg.npcName = nombreDelJugador();
+    dlg.npcType = 'player';
+    dlg.lines = [limpio];
+    dlg.idx = 0;
+    dlg._respuestaPendiente = resultado.text;
+    dlg._respuestaDeNpc = {
+      nombre: (npc && npc.name) || dlg.npcName,
+      tipo: (npc && npc.npcType) || 'villager'
+    };
+    dlg._dialogueDepth = Number(dlg._dialogueDepth || 0) + 1;
+  } catch (e) {
+    if (typeof notify === 'function') notify('No se pudo enviar el texto.');
+  }
 }
 
 function adjuntarRespuestasAlDialogo(npc, dlg) {
@@ -34598,13 +34701,22 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
     const set = elegirRespuestaVisible(npc, dlg);
     if (!Array.isArray(set) || !set.length) return;
     dlg.choiceAt = Math.max(0, (dlg.lines || []).length - 1);
-    dlg.options = set.slice(0, 3).map((r, i) => ({
+    const options = set.slice(0, 3).map((r, i) => ({
       num: i + 1, text: r.texto, tone: r.tone,
       action: () => {
         dlg._choiceTone = r.tone || 'friendly';
         decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta);
       }
     }));
+    if (window.MesoNaram && window.MesoNaram.enabled()) {
+      options.push({
+        num: options.length + 1,
+        text: 'Escribir un mensaje propio...',
+        tone: 'naram',
+        action: () => enviarTextoLibreANaram(dlg, npc)
+      });
+    }
+    dlg.options = options;
   } catch (e) {}
 }
 
@@ -37228,6 +37340,10 @@ canvas.addEventListener('pointerdown', () => { try { canvas.focus({ preventScrol
 let _cursorSobreOpcion = false;
 canvas.addEventListener('pointerdown', e => {
   try {
+    const dlgAtPointer = window._activeDialogue;
+    // Sin diálogo activo, este clic pertenece al mundo (selección, foco o NPC).
+    // Consumirlo aquí impedía que llegara al manejador de clic que abre la charla.
+    if (!dlgAtPointer) return;
     const ptr = getCanvasPointerPosition(e);
     const elegida = opcionDialogoEn(ptr.x, ptr.y);
     if (!elegida) {
@@ -38611,7 +38727,10 @@ try {
         try {
           const panel = document.getElementById('panel');
           const flotantes = document.body.classList.contains('floating-panels');
-          const cssW = Math.max(1, Math.floor(flotantes ? mainEl.clientWidth : mainEl.clientWidth - panel.offsetWidth));
+          const panelVisible = !!panel && getComputedStyle(panel).display !== 'none' && panel.offsetWidth > 0;
+          const cssW = Math.max(1, Math.floor(flotantes || !panelVisible
+            ? mainEl.clientWidth
+            : mainEl.clientWidth - panel.offsetWidth));
           const cssH = Math.max(1, Math.floor(mainEl.clientHeight));
           if (cssW === VISTA_W && cssH === VISTA_H && ESCALA_RENDER === escalaDeseada()) return;
           resizeCanvas();

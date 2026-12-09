@@ -7,6 +7,8 @@
 <title>MesoBuilder</title>
 <link rel="stylesheet" href="styles.css?v=3">
 <link rel="stylesheet" href="ui-kit.css">
+<script src="data/Naram/naram-engine-0.0.80.js?v=0.0.80"></script>
+<script src="engine/naram/naram-adapter.js?v=0.0.80"></script>
 </head>
 <body class="theme-urw">
 <script>
@@ -27,6 +29,18 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     <div class="splash-text">MESO <small>ENGINE</small></div>
     <div class="splash-engine-note">Motor de mundos vivos</div>
     <div class="splash-version" id="splash-version">v-.-.-</div>
+  </div>
+  <div class="splash-stage splash-stage--naram" data-splash-stage="naram">
+    <canvas id="naram-memory-map" width="220" height="220" aria-hidden="true"></canvas>
+    <div class="naram-wordmark">NARAM</div>
+    <div class="naram-expansion">Narrative Adaptive Response And Memory</div>
+    <div class="naram-kind">Procedural Dialogue Engine</div>
+    <p class="naram-tagline">Characters remember. Conversations evolve.</p>
+    <div class="naram-meta">
+      <span>VERSION 0.0.80 · EXPERIMENTAL</span>
+      <span>OFFLINE · RULE-BASED · NO GENERATIVE AI</span>
+    </div>
+    <div class="naram-integrated" id="naram-splash-status">INTEGRATED WITH MESOBUILDER</div>
   </div>
   <div class="splash-stage splash-stage--legal" data-splash-stage="legal">
     <p class="splash-legal-heading">Aviso legal</p>
@@ -3435,7 +3449,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     window.addEventListener('keydown', skipWithKeyboard);
 
     timers.push(setTimeout(() => showStage('engine'), 2800));
-    timers.push(setTimeout(() => showStage('legal'), 6200));
+    timers.push(setTimeout(() => showStage('naram'), 6200));
+    timers.push(setTimeout(() => showStage('legal'), 8600));
     timers.push(setTimeout(() => splashScreen.classList.add('is-fading'), 15800));
     timers.push(setTimeout(finish, 16250));
   })();

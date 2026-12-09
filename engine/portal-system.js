@@ -45,7 +45,11 @@ export function createTimePortalSystem(deps = {}) {
 
   const image = new Image();
   image.decoding = 'async';
+  image.alt = '';
+  image.setAttribute('aria-hidden', 'true');
+  image.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1';
   image.src = IMAGE_URL;
+  document.body.appendChild(image);
   const keys = new Set();
 
   const state = {
