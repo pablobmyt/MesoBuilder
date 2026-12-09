@@ -1384,7 +1384,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     }));
 
     artworkReady.then(() => {
-      const engineSrc = 'engine/game-engine.js?v=' + Date.now();
+      const enginePath = new URLSearchParams(location.search).get('engine') === 'new'
+        ? 'engine/NewEngine/game-engine-refactor/game-engine.js'
+        : 'engine/game-engine.js';
+      const engineSrc = enginePath + '?v=' + Date.now();
       const s = document.createElement('script'); s.type = 'module'; s.src = engineSrc;
       console.log('loader: appending engine script', s.src);
       resetLoadingWatchdog();
