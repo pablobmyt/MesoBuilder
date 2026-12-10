@@ -316,6 +316,10 @@ export function treeSwayPhase(col, row) {
   return ((v >>> 0) % 628) / 100;
 }
 
+export function scaleSwayForZoom(sway, zoom, fullDetail) {
+  return fullDetail ? sway * Math.min(1, Math.max(0, zoom)) : sway;
+}
+
 // Desplazamiento (en píxeles) de la copa en este instante.
 export function treeSwayBend(col, row, now, wind, amplitude) {
   const phase = treeSwayPhase(col, row);

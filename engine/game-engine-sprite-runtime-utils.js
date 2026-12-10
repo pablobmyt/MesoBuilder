@@ -23,6 +23,14 @@ export function showLoadingOverlay(text) {
 }
 
 export async function generateSpriteImages(progress) {
+  const cache = window._ENTITY_BITMAPS || {};
+  const keys = Object.keys(cache);
+  const signature = keys.join('|');
+  if (window._mesoSpriteGenerationComplete === signature && keys.length > 0) return;
+  if (window._mesoSpriteGenerationRunning) {
+    return window._mesoSpriteGenerationRunning;
+  }
+  window._mesoSpriteGenerationRunning = (async () => {
   try {
     const cache = window._ENTITY_BITMAPS || {};
     window._SPRITE_URLS = window._SPRITE_URLS || {};
@@ -125,7 +133,14 @@ export async function generateSpriteImages(progress) {
     if (persistSpriteCache) {
       try { localStorage.setItem(SPRITE_CACHE_KEY, JSON.stringify(spriteCache)); } catch (e) {}
     }
+    window._mesoSpriteGenerationComplete = signature;
   } catch (e) { console.warn('generateSpriteImages err', e); }
+  })();
+  try {
+    await window._mesoSpriteGenerationRunning;
+  } finally {
+    window._mesoSpriteGenerationRunning = null;
+  }
 }
 
 export function hideLoadingOverlay() {

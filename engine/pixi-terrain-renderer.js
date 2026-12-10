@@ -1,5 +1,7 @@
-const PIXI_MODULE_URL = '../node_modules/pixi.js/dist/pixi.min.js';
-const PIXI_UNSAFE_EVAL_URL = '../node_modules/pixi.js/dist/packages/unsafe-eval.min.js';
+import { createPixiSpriteRenderer } from './pixi-sprite-renderer.js';
+
+const PIXI_MODULE_URL = 'node_modules/pixi.js/dist/pixi.min.js';
+const PIXI_UNSAFE_EVAL_URL = 'node_modules/pixi.js/dist/packages/unsafe-eval.min.js';
 const ENABLED_QUERY = new URLSearchParams(window.location.search).get('pixiTerrain');
 
 let enabled = ENABLED_QUERY === null
@@ -12,12 +14,8 @@ let failed = false;
 let frameTerrain = [];
 let terrainContainer = null;
 let skySprite = null;
-let foregroundSprite = null;
-let foregroundCanvas = null;
-let previousForegroundSprite = null;
-let previousForegroundCanvas = null;
-let foregroundCrossfadeUntil = 0;
-let previousSnapshotAt = 0;
+let spriteRenderer = null;
+const spriteContexts = new WeakMap();
 let fullTerrainCanvas = null;
 let fullTerrainRevision = 0;
 const fullTerrainSprites = new Map();
@@ -48,7 +46,12 @@ function canUse(options = {}) {
     options.overlay !== true;
 }
 
+function isEnabled() {
+  return enabled && !failed;
+}
+
 function beginFrame(options) {
+  if (spriteRenderer) spriteRenderer.reset();
   if (!canUse(options)) return false;
   frameTerrain = [];
   for (const record of chunkSprites.values()) record.sprite.visible = false;
@@ -62,10 +65,14 @@ function syncCanvasClass(active, allRenders = false) {
 }
 
 function suspend() {
-  if (foregroundSprite) foregroundSprite.visible = false;
-  if (previousForegroundSprite) previousForegroundSprite.visible = false;
-  foregroundCrossfadeUntil = 0;
+  if (spriteRenderer) spriteRenderer.reset();
   syncCanvasClass(false);
+}
+
+function failSprites(error) {
+  failed = true;
+  suspend();
+  console.warn('[pixi] Fallo al dibujar sprites; se vuelve a Canvas 2D', error);
 }
 
 async function initialize() {
@@ -101,15 +108,10 @@ async function initialize() {
     const stage = new PIXI.Container();
     skySprite = new PIXI.Sprite(PIXI.Texture.from(skyCanvas));
     terrainContainer = new PIXI.Container();
-    foregroundSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
-    foregroundSprite.visible = false;
-    previousForegroundSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
-    previousForegroundSprite.visible = false;
-    previousForegroundCanvas = document.createElement('canvas');
     skySprite.texture.source.scaleMode = 'linear';
-    foregroundSprite.texture.source.scaleMode = 'nearest';
-    stage.addChild(skySprite, terrainContainer, previousForegroundSprite, foregroundSprite);
+    stage.addChild(skySprite, terrainContainer);
     app.stage = stage;
+    spriteRenderer = createPixiSpriteRenderer(PIXI, app, failSprites);
     console.info('[pixi] Renderizador WebGL del terreno disponible');
   } catch (error) {
     failed = true;
@@ -118,6 +120,43 @@ async function initialize() {
     syncCanvasClass(false);
   } finally {
     initializing = false;
+  }
+}
+
+function beginSprites(context, width, height, options = {}) {
+  let record = spriteContexts.get(context);
+  const nativeContext = record ? record.native : context;
+  // Canvas wins at medium/near zoom. A frame with more than 9000 sprites also
+  // proved slower on GPU in the real Electron benchmark, so keep it in Canvas.
+  let previousSprites = 0;
+  if (spriteRenderer) {
+    try { previousSprites = Number(spriteRenderer.status().sprites) || 0; } catch (e) {}
+  }
+  if (!canUse(options) || options.pixelated || options.zoom >= 0.10 ||
+      previousSprites > 9000 || !spriteRenderer) return nativeContext;
+  if (app.screen.width !== width || app.screen.height !== height) app.renderer.resize(width, height);
+  if (!record) {
+    record = { native: nativeContext, wrapped: spriteRenderer.wrap(nativeContext) };
+    spriteContexts.set(context, record);
+    spriteContexts.set(record.wrapped, record);
+  }
+  try {
+    if (spriteRenderer.begin(record.native, width, height) === false) return record.native;
+  } catch (error) {
+    failSprites(error);
+    return record.native;
+  }
+  return record.wrapped;
+}
+
+function endSprites() {
+  if (!spriteRenderer) return true;
+  try {
+    spriteRenderer.end();
+    return true;
+  } catch (error) {
+    failSprites(error);
+    return false;
   }
 }
 
@@ -306,34 +345,6 @@ function stageFullTerrain(canvas, x, y, width, height, smooth, viewportWidth, vi
 
 function invalidateFullTerrain() {
   fullTerrainRevision++;
-  foregroundCrossfadeUntil = performance.now() + 220;
-}
-
-function stageForeground(canvas, width, height) {
-  if (!canvas || !foregroundSprite) return false;
-  if (foregroundCanvas !== canvas) {
-    foregroundCanvas = canvas;
-    foregroundSprite.texture = PIXI.Texture.from(canvas);
-    foregroundSprite.texture.source.scaleMode = 'nearest';
-  }
-  foregroundSprite.texture.source.update();
-  const cssWidth = Math.max(1, canvas.clientWidth || width);
-  const cssHeight = Math.max(1, canvas.clientHeight || height);
-  foregroundSprite.position.set(0, 0);
-  foregroundSprite.width = cssWidth;
-  foregroundSprite.height = cssHeight;
-  foregroundSprite.visible = true;
-  const view = app.canvas;
-  const bounds = {
-    left: canvas.offsetLeft + 'px',
-    top: canvas.offsetTop + 'px',
-    width: canvas.clientWidth + 'px',
-    height: canvas.clientHeight + 'px'
-  };
-  for (const [property, value] of Object.entries(bounds)) {
-    if (view.style[property] !== value) view.style[property] = value;
-  }
-  return true;
 }
 
 function compose(options) {
@@ -349,47 +360,10 @@ function compose(options) {
     app.renderer.resize(cssWidth, cssHeight);
   }
   try {
-    // Pixi procesa terreno y cielo; entidades, HUD y efectos siguen en Canvas.
-    // Subir el canvas completo a una textura por frame duplicaba 954×442 píxeles
-    // y provocaba fotogramas de varios segundos en software/WebGL.
-    const allRenders = false;
-    if (foregroundSprite) foregroundSprite.visible = false;
-    const now = performance.now();
-    if (foregroundCrossfadeUntil > now && previousForegroundCanvas && previousForegroundCanvas.width === cssWidth && previousForegroundCanvas.height === cssHeight) {
-      if (!previousForegroundSprite.texture || previousForegroundSprite.texture === PIXI.Texture.EMPTY) {
-        previousForegroundSprite.texture = PIXI.Texture.from(previousForegroundCanvas);
-      }
-      previousForegroundSprite.texture.source.scaleMode = 'nearest';
-      previousForegroundSprite.texture.source.update();
-      previousForegroundSprite.position.set(0, 0);
-      previousForegroundSprite.width = cssWidth;
-      previousForegroundSprite.height = cssHeight;
-      const remaining = Math.max(0, foregroundCrossfadeUntil - now);
-      const progress = 1 - remaining / 220;
-      previousForegroundSprite.alpha = Math.max(0, 1 - progress);
-      previousForegroundSprite.visible = progress < 1;
-      foregroundSprite.alpha = Math.max(0.18, progress);
-    } else {
-      if (previousForegroundSprite) previousForegroundSprite.visible = false;
-      if (foregroundSprite) foregroundSprite.alpha = 1;
-    }
-    if (!allRenders && foregroundSprite) foregroundSprite.visible = false;
+    if (!endSprites()) return false;
     updateSky(width, height, options.dayHour || 12);
     app.renderer.render(app.stage);
-    if (canvas && now - previousSnapshotAt > 140) {
-      if (previousForegroundCanvas.width !== cssWidth || previousForegroundCanvas.height !== cssHeight) {
-        previousForegroundCanvas.width = cssWidth;
-        previousForegroundCanvas.height = cssHeight;
-      }
-      const snapshotContext = previousForegroundCanvas.getContext('2d');
-      snapshotContext.clearRect(0, 0, previousForegroundCanvas.width, previousForegroundCanvas.height);
-      snapshotContext.drawImage(canvas, 0, 0, cssWidth, cssHeight);
-      if (previousForegroundSprite && previousForegroundSprite.texture !== PIXI.Texture.EMPTY) {
-        previousForegroundSprite.texture.source.update();
-      }
-      previousSnapshotAt = now;
-    }
-    syncCanvasClass(true, allRenders);
+    syncCanvasClass(true);
     return true;
   } catch (error) {
     failed = true;
@@ -407,7 +381,8 @@ function status() {
     chunks: frameTerrain.length,
     terrainMode: fullTerrainCanvas ? 'full-cache' : (frameTerrain.length ? 'chunks' : 'pending'),
     fullTerrainTiles: fullTerrainSprites.size,
-    foreground: !!(foregroundSprite && foregroundSprite.visible),
+    foreground: false,
+    world: spriteRenderer ? spriteRenderer.status() : null,
     spriteCache: chunkSprites.size + fullTerrainSprites.size,
     renderer: app ? app.renderer.type : null,
     canvasSize: app ? [app.screen.width, app.screen.height] : null
@@ -426,8 +401,11 @@ if (enabled) initialize();
 
 export {
   beginFrame,
+  beginSprites,
   canUse,
   compose,
+  endSprites,
+  isEnabled,
   initialize,
   invalidateFullTerrain,
   suspend,

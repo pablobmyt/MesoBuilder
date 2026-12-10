@@ -194,7 +194,8 @@ engine/*-art.js
 |---|---|
 | `start-electron` | Arranca el juego en Electron |
 | `start-electron-dev` | Electron apuntando al proyecto actual (`MESOBUILDER_EXTERNAL_PATH`) |
-| `start-electron-dev-limpio` | Igual, limpiando cachés y `localStorage` |
+| `start-electron-dev-limpio` | Borra los datos de Electron, incluidas partidas y ajustes, y `dist/` antes de arrancar |
+| `clean-cache` | Limpia las cachés de Electron con el juego cerrado; conserva partidas, ajustes y la caché de sprites en `localStorage` |
 | `start-electron-pro` | Empaqueta y lanza `dist/portable/MesoBuilder.exe` |
 | `package-win` | Genera un único `.exe` portable en `dist/portable` (runtime Electron y `app.asar` incluidos) |
 | `editor` | Servidor + editor de entidades (puerto 4321+) |

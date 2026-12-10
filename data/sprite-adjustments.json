@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generatedBy": "MesoBuilder debug tools",
-  "savedAt": "2026-12-07T18:24:59.597Z",
+  "savedAt": "2026-12-09T22:06:51.268Z",
   "sprites": {},
   "buildings": {
     "granary": {
@@ -122,6 +122,17 @@
       "offsetX": 0,
       "offsetY": 0,
       "hitbox": null
+    },
+    "house_garden": {
+      "scale": 3,
+      "offsetX": 0.255,
+      "offsetY": -0.05,
+      "hitbox": {
+        "x": -0.23438887812076245,
+        "y": 0.4231703169745515,
+        "w": 2.966666666666667,
+        "h": 0.6208333333333333
+      }
     }
   },
   "entities": {}

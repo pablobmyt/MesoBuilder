@@ -1091,6 +1091,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   // Load entity-pixels for menu rendering
   (function() {
     try {
+      if (window.__mesoPreload && window.__mesoPreload.entityPixels) {
+        window.ENTITY_PIXELS = window.__mesoPreload.entityPixels;
+        return;
+      }
       fetch('data/entity-pixels.json?v=' + Date.now())
         .then(res => res.json())
         .then(data => {
@@ -1249,6 +1253,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
   // helper to dynamically load the engine module and start the game
   function loadEngineAndStart(opts){
+    if (window._mesoEngineScriptLoading || window._mesoEngineLoaded) {
+      try { console.log('loader: motor ya iniciado o cargándose; se ignora la llamada repetida'); } catch (e) {}
+      return;
+    }
+    window._mesoEngineScriptLoading = true;
      // set externalMenu flag so engine doesn't re-show its internal menu
     window._externalMenu = true;
     // «Cargar partida» es una orden EXPLÍCITA: el motor debe restaurar el guardado
@@ -1369,13 +1378,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           l.classList.add('is-leaving');
           setTimeout(() => { l.style.display = 'none'; }, 850);
         };
-        setTimeout(() => {
-          prompt.hidden = false;
-          if (status) status.textContent = 'La aventura te espera';
-          if (note) note.textContent = '';
-          prompt.addEventListener('click', beginGame);
-          window.addEventListener('keydown', beginGame, true);
-        }, 3000);
+        prompt.hidden = false;
+        if (status) status.textContent = 'La aventura te espera';
+        if (note) note.textContent = '';
+        prompt.addEventListener('click', beginGame);
+        window.addEventListener('keydown', beginGame, true);
       };
       // allow engine to report intermediate progress
       window._onEngineProgress = function(p, msg) {
@@ -1405,8 +1412,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const s = document.createElement('script'); s.type = 'module'; s.src = engineSrc;
       console.log('loader: appending engine script', s.src);
       resetLoadingWatchdog();
-      s.onload = () => { try { console.log('loader: engine script loaded (onload)'); } catch (e) {} };
+      s.onload = () => {
+        window._mesoEngineLoaded = true;
+        window._mesoEngineScriptLoading = false;
+        try { console.log('loader: engine script loaded (onload)'); } catch (e) {}
+      };
       s.onerror = (e) => {
+        window._mesoEngineScriptLoading = false;
         console.error('loader: failed to load engine script', e);
         const msg = document.getElementById('global-loading-msg');
         if (msg) msg.textContent = 'Error cargando el motor. Revisa la consola.';

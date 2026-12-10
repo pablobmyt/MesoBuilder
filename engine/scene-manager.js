@@ -7,6 +7,7 @@
     _lastRebuildAt: 0,
     _rebuildCooldownMs: 250,
     _entries: new WeakMap(),
+    _allEntries: new Set(),
     _indexedEntities: [],
     _syncCursor: 0,
     _syncBudget: 384,
@@ -15,6 +16,7 @@
       this._cellSize = Math.max(0.5, cellSize || 1);
       this._grid = Object.create(null);
       this._entries = new WeakMap();
+      this._allEntries = new Set();
       this._indexedEntities = [];
       this._builtForCount = -1;
       this._syncCursor = 0;
@@ -52,6 +54,7 @@
       const list = Array.isArray(entities) ? entities : [];
       this._grid = Object.create(null);
       this._entries = new WeakMap();
+      this._allEntries = new Set();
       this._syncCursor = 0;
       this._indexedEntities = list.slice();
       for (let i = 0; i < list.length; i++) {
@@ -76,6 +79,7 @@
       if (!bucket) this._grid[key] = bucket = [];
       bucket.push(ent);
       this._entries.set(ent, key);
+      this._allEntries.add(ent);
     },
     remove(ent) {
       if (!ent || (typeof ent !== 'object' && typeof ent !== 'function')) return;
@@ -88,6 +92,7 @@
         if (!bucket.length) delete this._grid[key];
       }
       this._entries.delete(ent);
+      this._allEntries.delete(ent);
     },
     queryRect(minX, minY, maxX, maxY, output) {
       try {
@@ -102,6 +107,16 @@
         const bottom = Math.floor(maxRow / this._cellSize);
         const out = Array.isArray(output) ? output : [];
         out.length = 0;
+        const cells = (right - left + 1) * (bottom - top + 1);
+        if (cells > this._allEntries.size * 2) {
+          for (const ent of this._allEntries) {
+            const x = (typeof ent.x === 'number') ? ent.x : (typeof ent.col === 'number' ? ent.col : null);
+            const y = (typeof ent.y === 'number') ? ent.y : (typeof ent.row === 'number' ? ent.row : null);
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < minCol || x > maxCol || y < minRow || y > maxRow) continue;
+            out.push(ent);
+          }
+          return out;
+        }
         const found = new Set();
         for (let row = top; row <= bottom; row++) {
           for (let col = left; col <= right; col++) {

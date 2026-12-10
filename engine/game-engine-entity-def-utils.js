@@ -4,21 +4,6 @@ export function initializeEntityRuntimeCaches() {
   window._ENTITY_BITMAPS = window._ENTITY_BITMAPS || {};
   try {
     window._SPRITE_IMAGES = window._SPRITE_IMAGES || {};
-    const raw = localStorage.getItem('meso.spriteCache');
-    if (raw) {
-      try {
-        const cache = JSON.parse(raw || '{}');
-        const sprites = cache.sprites || {};
-        for (const k of Object.keys(sprites)) {
-          try {
-            const dataURI = sprites[k];
-            if (!dataURI) continue;
-            const img = new Image(); img.src = dataURI; img.dataset.spriteName = k;
-            window._SPRITE_IMAGES[k] = img;
-          } catch (e) {}
-        }
-      } catch (e) {}
-    }
   } catch (e) {}
   window._DEFAULT_DENSITIES = window._DEFAULT_DENSITIES || { npc: 1.0, animals: 1.0, vegetation: 0.6 };
   window._gameStarted = window._gameStarted || false;

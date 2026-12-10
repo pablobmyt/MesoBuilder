@@ -95,5 +95,6 @@ contextBridge.exposeInMainWorld('__mesoPreload', {
   isElectron: true,
   developerToolsEnabled: !process.argv.includes('--mesobuilder-packaged'),
   // Dev mode: clear all localStorage caches on startup
-  clearCache: !!(process.env.MESOBUILDER_CLEAR_CACHE)
+  clearCache: !!(process.env.MESOBUILDER_CLEAR_CACHE),
+  enableNaramExperimental: process.env.MESOBUILDER_USE_NARAM === '1'
 });

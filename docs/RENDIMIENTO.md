@@ -39,12 +39,13 @@ Activar el HUD de rendimiento muestra FPS, draw calls, entidades visibles y
 partículas activas/reutilizables. `_perfSections` sigue midiendo las secciones
 individuales del frame.
 
-## Prototipo PixiJS del terreno (experimental)
+## Renderizado híbrido PixiJS/Canvas (experimental)
 
 `engine/pixi-terrain-renderer.js` presenta mediante PixiJS/WebGL tanto los
 chunks de mapas ortogonales grandes como las cachés completas ortogonales e
-isométricas. El resto del frame continúa renderizándose en Canvas 2D y se
-compone como capa superior.
+isométricas. `engine/pixi-sprite-renderer.js` añade sprites WebGL para la vista
+lejana; de cerca se conserva Canvas 2D, que tiene menos sobrecoste con pocos
+objetos. La selección de backend no cambia el arte, la población ni su detalle.
 
 - Activación automática al arrancar en el navegador y en Electron.
 - Desactivación puntual: `?pixiTerrain=0`.
@@ -52,8 +53,13 @@ compone como capa superior.
   `MESO_PIXI.status()`.
 
 Si PixiJS, WebGL o el polyfill compatible con CSP no pueden iniciarse, el juego
-vuelve automáticamente al renderizador Canvas 2D. Esta ruta cubre las cachés de
-terreno; interiores, mapa general y observatorio conservan Canvas 2D.
+vuelve automáticamente al renderizador Canvas 2D y registra el fallo. Interiores,
+mapa general, observatorio y el pixelado explícito conservan Canvas 2D.
+
+Al iniciar o restaurar una partida desde el menú, la pantalla de carga espera a
+que estén pintados el terreno y los objetos de la vista lejana inicial antes de
+ofrecer «Pulsa cualquier tecla para comenzar». Con Canvas se usa el atlas
+lejano; con Pixi se dibujan directamente los sprites.
 
 Para la carga del terreno, la cola se ordena por distancia a la cámara y usa un
 respaldo barato mientras llega el chunk detallado. PixiJS recibe los chunks o
@@ -65,9 +71,11 @@ evitar subirlos de nuevo al volver a una zona.
 La capa Canvas 2D es transparente cuando el terreno WebGL está activo: el fondo
 del tema no debe taparlo. Los charcos usan subtrazados cerrados independientes
 para no formar polígonos entre charcos alejados.
+Pixi no conserva ni mezcla capturas de fotogramas anteriores. Las imágenes se
+dibujan una sola vez, incluso al invalidar el terreno.
 
 Las cachés completas se presentan en teselas WebGL de hasta 1024×1024, sólo en
-la zona visible, reteniendo hasta 24 salvo las necesarias para cubrir la vista.
+la zona visible, reteniendo hasta 256 salvo las necesarias para cubrir la vista.
 Las teselas se actualizan cuando
 cambia la caché, incluida su construcción parcial; no se suben lienzos de
 decenas de millones de píxeles por cada repintado. Al cambiar al overview se
@@ -90,11 +98,89 @@ conservan la referencia al rectángulo del PNG. La precarga no vuelve a recorrer
 ni copiar todos los `ImageBitmap` ya existentes, y los iconos de la biblioteca se
 precalientan en lotes pequeños mediante `requestIdleCallback`.
 
-El zoom ya no elimina elementos mediante muestreo o probabilidad. A larga
-distancia se conserva cada edificio, entidad, cultivo y árbol con una
-representación mínima de 1–3 píxeles o en el atlas lejano; al acercarse se
-sustituye por el sprite completo sin cambiar la población del mapa. El atlas
-lejano también contiene la vegetación generada desde el bioma forestal.
+Con Pixi activo, los edificios, entidades, cultivos y árboles visibles se
+dibujan con sus sprites completos también a larga distancia, sin recurrir al
+atlas ni a marcadores simplificados. Por debajo de zoom 0.10, las imágenes se
+presentan como sprites GPU con texturas compartidas, recortes y transformaciones
+individuales. El suavizado usa filtrado de textura con mipmaps para evitar aliasing
+al reducir: no sustituye sprites ni elimina objetos. Los recortes de atlas aíslan
+su filtrado para no mezclar colores con el sprite vecino. Las operaciones vectoriales
+se reproducen en capas pequeñas intercaladas, conservando sombras y oclusión;
+el HUD sigue en Canvas. Las lecturas de píxeles y la composición de destino
+aplanan el frame actual cuando es necesario. Si Pixi se desactiva o falla, Canvas
+conserva sus optimizaciones de detalle y su atlas lejano.
+
+`MESO_PIXI.status().world` muestra `gpu`, `sprites`, `canvasLayers`, `rasterPixels`,
+`textures`, `textureBytes`, `lodSprites` y `lods`. `gpu` indica si la capa de sprites está realmente
+activa; las texturas sin uso se liberan por antigüedad o presión de memoria.
+Las variantes de árboles sin recorte propio usan el arte nuevo disponible antes
+de recurrir al bitmap antiguo. Este último sigue siendo válido como textura GPU,
+sin dibujar ambas versiones a la vez.
+
+Validación: `node tools/test-pixi-sprites.cjs` compara píxeles en Electron/WebGL
+con Canvas para recortes, alfa, transformaciones, sombras, clipping, orden,
+estado compartido, fallback y reutilización de texturas. Complementar con
+`node tools/test-terrain-rendering.cjs` y `node tools/test-pixi-startup.cjs`.
+Los lienzos procedurales reutilizados conservan la imagen de cada llamada,
+aunque el mismo buffer se repinte para otra entidad antes de subirlo a la GPU.
+Antes de añadir los LOD automáticos, en una partida aislada de 600×400 y viewport
+de 1900×989, con unos 7.600 sprites
+y la misma cámara, la mediana de 20 frames pasó de 90,9 ms con sprites Canvas
+a 83,6 ms con Pixi.
+Esto no equivale todavía a 60 FPS. De cerca, con unos 90 sprites, Canvas tardó
+5,4 ms frente a 12,4 ms de Pixi; por eso se mantiene esa ruta cercana. La selección
+híbrida final mantuvo esa vista en Canvas, con una mediana de 5,7 ms.
+La frontera se contrastó también con vistas intermedias: a zoom 0.12 Canvas
+resultó más rápido; a 0.08 empezó a compensar el agrupado GPU. No se aplica un
+LOD fijo distinto al cruzarla.
+
+La rueda cambia el zoom gradualmente, también al cruzar el umbral del overview,
+y al interrumpir la transición inicial parte del zoom que se ve en ese momento.
+Con detalle completo, el balanceo del viento se escala con el zoom para que
+las plantas mantengan su movimiento sin desplazamientos exagerados al alejarse.
+El balanceo de los aldeanos ebrios queda limitado a su propio dibujo; se restaura
+el contexto incluso si falla su sprite o su botella, para no desplazar el resto
+del mundo ni el HUD.
+El pase de oclusión reutiliza el dibujo y la caja reales del fotograma de cada
+NPC, caballo y perro visible, incluida la orientación, el salto y los accesorios.
+No reconstruye versiones alternativas con otra escala o pose que parezcan copias
+desplazadas. Sólo consulta los actores ya dibujados ese frame, no todas las
+entidades del mundo; los sprites diferidos aún sin pintar no se revelan por adelantado.
+En consultas espaciales amplias se recorren las entidades indexadas en lugar de
+las celdas vacías; se conservan también animales indexados por separado.
+
+### LOD automáticos de texturas
+
+`engine/texture-lod.js` genera versiones 1/2, 1/4, 1/8, etc. de cada recorte
+cuando hacen falta. `textureLodLevel()` selecciona el nivel a partir de las
+dimensiones proyectadas en píxeles físicos, no sólo del zoom. Se conservan
+aproximadamente dos muestras por píxel de pantalla; al acercarse se vuelve
+automáticamente a la imagen original. No se eliminan objetos ni se sustituyen
+por marcadores.
+
+La caché compartida `textureLods` se usa para los sprites PNG de Canvas en ambos
+motores y para las imágenes de Pixi. `textureLods.drawImage(ctx, image, sx, sy,
+sw, sh, dx, dy, dw, dh)` mantiene tamaño, posición y transformaciones, pero
+selecciona la resolución apropiada. Pixi sube esa imagen reducida como textura
+independiente: no conserva obligatoriamente la versión GPU de resolución
+completa cuando sólo se usa el LOD. El filtrado de mipmaps se mantiene para
+evitar aliasing dentro de cada nivel.
+
+Los niveles se reutilizan por imagen, recorte y potencia de dos. La caché tiene
+un máximo de 32 MiB y expulsa los menos usados sin borrar imágenes que aún
+participan en el frame actual. Los recortes se remuestrean de forma independiente
+para evitar colores de sprites vecinos. Si se repinta o redimensiona un lienzo
+procedural, o se recarga una imagen, se invalidan sus niveles; los originales no se modifican.
+Si falla la generación, se registra el error y se conservan las texturas originales.
+
+Diagnóstico: `MESO_DEBUG.testDraw.perf.info().textureLods` muestra memoria, niveles
+generados y aciertos de caché, también con Canvas. Con Pixi,
+`MESO_PIXI.status().world.lodSprites` cuenta los dibujos con textura reducida.
+Las pruebas WebGL comprueban, entre otros casos, que un sprite de 256×128
+dibujado a 8×4 sube una textura de 16×8 (256 veces menos texeles), que se reutiliza
+en frames posteriores y que al ampliar se recupera el original. También cubren
+HiDPI, memoria acotada y buffers mutables. Esto verifica la reducción de textura,
+no una garantía de FPS: la lógica y el número de objetos siguen teniendo coste.
 
 ## 1. El síntoma
 

@@ -67,7 +67,8 @@ import { registerGraveSprite, CLAVE_TUMBA } from './grave-art.js';
 // Generador de terreno COHERENTE (ruido de valor + fbm) compartido con el editor
 // de mapas: lo usa el mapa inicial y las bandas nuevas del mundo que crece.
 import { createTerrainGenerator, TERRAIN_PROFILES } from './terrain-generator.js';
-import { buildTreeTemplates, drawTreePixels, treeSwayPhase, treeSwayBitmap, TREE_SWAY_BUCKETS } from './tree-art.js';
+import { buildTreeTemplates, drawTreePixels, treeSwayPhase, treeSwayBitmap, scaleSwayForZoom, TREE_SWAY_BUCKETS } from './tree-art.js';
+import { textureLods } from './texture-lod.js';
 import { drawAnimal, setAnimalArtProvider } from './animal-art.js';
 import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
 import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
@@ -805,7 +806,8 @@ import * as pixiTerrainRenderer from './pixi-terrain-renderer.js';
 import { icono as iconoUI, ICONOS as ICONOS_UI, dibujarIcono } from './icons.js';
 
 const canvas  = document.getElementById('gameCanvas');
-const ctx     = canvas.getContext('2d');
+const baseCtx = canvas.getContext('2d');
+let ctx       = baseCtx;
 let _pixiTerrainFrame = false;
 let _canvasInstrumentation = null;
 function setCanvasInstrumentation(enabled) {
@@ -1342,7 +1344,7 @@ function terrainOverviewCellSize() {
 function markStaticWorldOverviewDirty() {
   _staticWorldOverviewRevision++;
   _staticWorldOverviewReady = false;
-  if (zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
+  if (zoom < 0.48 && !pixiTerrainRenderer.isEnabled() && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
     clearTimeout(_staticWorldOverviewTimer);
     _staticWorldOverviewTimer = setTimeout(() => {
       try { rebuildStaticWorldOverview(); } catch (e) {}
@@ -1355,6 +1357,21 @@ function staticOverviewImageKeyForEntity(ent) {
   if (ent.kind === 'tree') {
     const index = pickForestTreeTemplateIndex(ent.variant || ent.subtype, ent.col, ent.row);
     return index >= 0 && index <= 4 ? arteDeArbolPara('tree' + index, ent.col, ent.row) : null;
+  }
+  if (ent.kind === 'npc' || ent.kind === 'player') {
+    const dir = ent.dir === 'left' ? 'left' : ent.dir === 'right' ? 'right'
+      : ent.dir === 'up' ? 'up' : 'down';
+    const key = 'character_' + dir;
+    return hasRegisteredSprite(key) ? key : null;
+  }
+  if (ent.kind === 'pet' && ent.petType === 'dog') return 'dog';
+  if (ent.kind === 'horse') return 'horse';
+  if (ent.kind === 'rabbit') return 'rabbit';
+  if (ent.kind === 'fox') return 'fox';
+  if (ent.kind === 'livestock') {
+    const key = ent.animalType === 'cow' ? 'cow' : ent.animalType === 'pig' ? 'pig'
+      : ent.animalType === 'sheep' ? 'sheep' : null;
+    return key;
   }
   if (ent.kind === 'resource') {
     const iso = String(ent.subtype || '') + '_iso';
@@ -1389,6 +1406,11 @@ function paintStaticOverviewSprite(g, key, centerX, centerY, widthCells, heightC
         sh = bitmap.h;
       }
     }
+    if (!image) {
+      image = (window._ENTITY_BITMAPS && window._ENTITY_BITMAPS[key]) ||
+        (window._SPRITE_IMAGES && window._SPRITE_IMAGES[key]);
+      if (image) { sw = image.width || 32; sh = image.height || 32; sx = 0; sy = 0; }
+    }
     if (!image || !(sw > 0) || !(sh > 0)) return false;
     const width = Math.max(0.8, widthCells * cellPx);
     const height = Math.max(0.8, heightCells * cellPx);
@@ -1400,6 +1422,35 @@ function paintStaticOverviewSprite(g, key, centerX, centerY, widthCells, heightC
     const x = centerX * cellPx - drawW * 0.5;
     const y = centerY * cellPx - drawH;
     g.drawImage(image, sx, sy, sw, sh, x, y, drawW, drawH);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function paintStaticOverviewFallback(g, ent, centerX, centerY, cellPx, projected = false) {
+  try {
+    const kind = ent.kind;
+    const w = kind === 'horse' ? cellPx * 3.2 : kind === 'npc' || kind === 'player'
+      ? cellPx * 1.8 : kind === 'pet' ? cellPx * 1.6 : cellPx * 1.4;
+    const h = kind === 'horse' ? cellPx * 2.4 : kind === 'npc' || kind === 'player'
+      ? cellPx * 3.2 : kind === 'pet' ? cellPx * 1.8 : cellPx * 1.6;
+    const cx = projected ? centerX : centerX * cellPx;
+    const cy = projected ? centerY : centerY * cellPx;
+    g.save();
+    g.fillStyle = kind === 'horse' ? '#9b6b3f' : kind === 'pet' ? '#8a5a3a'
+      : kind === 'rabbit' ? '#ddd2b7' : kind === 'fox' ? '#c96b32'
+      : kind === 'livestock' ? '#d8cfad' : '#b69a72';
+    g.beginPath();
+    g.ellipse(cx, cy - h * 0.35, w * 0.5, h * 0.28, 0, 0, Math.PI * 2);
+    g.fill();
+    if (kind === 'npc' || kind === 'player') {
+      g.fillStyle = '#d0a77f';
+      g.beginPath();
+      g.arc(cx, cy - h * 0.82, Math.max(0.8, h * 0.18), 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
     return true;
   } catch (e) {
     return false;
@@ -1474,15 +1525,15 @@ async function rebuildStaticWorldOverview() {
     }
     for (const ent of (entities || [])) {
       if (revision !== _staticWorldOverviewRevision) return false;
-      if (!ent || ent._flyLoop || ent.subtype === 'soviet_fighter_jet' ||
-          !['tree', 'ambient'].includes(ent.kind)) continue;
+      if (!ent || ent._flyLoop || ent.subtype === 'soviet_fighter_jet') continue;
       const key = staticOverviewImageKeyForEntity(ent);
-      if (!key) continue;
       const x = Number.isFinite(ent.x) ? ent.x + 0.5 : (Number(ent.col) || 0) + 0.5;
       const y = Number.isFinite(ent.y) ? ent.y + 1 : (Number(ent.row) || 0) + 1;
       const tree = ent.kind === 'tree';
       if (atlasView === 'iso') {
-        const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[key];
+        const px = (x - (y - 1)) * isoTileW * 0.5 - isoMinX;
+        const py = (x + y) * isoTileH * 0.5 - isoMinY;
+        const def = key ? window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[key] : null;
         const source = def && def.sourceImage;
         let image = source && source.image;
         let sx = source ? source.x : 0, sy = source ? source.y : 0;
@@ -1492,14 +1543,23 @@ async function rebuildStaticWorldOverview() {
           if (bitmap) { image = bitmap.cv; sw = bitmap.w; sh = bitmap.h; }
         }
         if (image) {
-          const px = (x - (y - 1)) * isoTileW * 0.5 - isoMinX;
-          const py = (x + y) * isoTileH * 0.5 - isoMinY;
-          const w = isoTileW * (tree ? 1.15 : 0.65);
+          const w = isoTileW * (tree ? 1.15 : ent.kind === 'building' ? 1.4 : 0.75);
           const h = w / Math.max(0.2, sw / sh);
           g.drawImage(image, sx, sy, sw, sh, px - w * 0.5, py - h, w, h);
+        } else {
+          paintStaticOverviewFallback(g, ent, px, py, isoTileW, true);
         }
       } else {
-        paintStaticOverviewSprite(g, key, x, y, tree ? 1.35 : 0.75, tree ? 1.85 : 0.7, cellPx);
+        const painted = paintStaticOverviewSprite(
+          g,
+          key,
+          x,
+          y,
+          tree ? 1.35 : (ent.kind === 'horse' ? 3.2 : ent.kind === 'npc' || ent.kind === 'player' ? 1.8 : ent.kind === 'pet' ? 1.6 : 1.4),
+          tree ? 1.85 : (ent.kind === 'horse' ? 2.4 : ent.kind === 'npc' || ent.kind === 'player' ? 3.2 : ent.kind === 'pet' ? 1.8 : 1.6),
+          cellPx
+        );
+        if (!painted) paintStaticOverviewFallback(g, ent, x, y, cellPx);
       }
       painted++;
       if ((painted % 72) === 0) { try { await cederHilo(); } catch (e) {} }
@@ -3997,6 +4057,26 @@ function unwrapSavedAppState(data) {
 
 const APP_STATE_SCHEMA_VERSION = 1;
 
+function dedupeEntityArray(list) {
+  if (!Array.isArray(list) || list.length < 2) return list;
+  const seen = new Set();
+  const kept = [];
+  for (const ent of list) {
+    if (!ent || typeof ent !== 'object') continue;
+    const kind = String(ent.kind || ent.animalType || ent.petType || 'entity');
+    const id = ent.id != null ? String(ent.id) : '';
+    const x = Number.isFinite(ent.x) ? ent.x : (Number.isFinite(ent.col) ? ent.col : null);
+    const y = Number.isFinite(ent.y) ? ent.y : (Number.isFinite(ent.row) ? ent.row : null);
+    const key = id ? `${kind}:${id}` : `${kind}:${x}:${y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(ent);
+  }
+  list.length = 0;
+  list.push(...kept);
+  return list;
+}
+
 function validateSavedAppState(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return false;
   const rows = Array.isArray(state.tileBiome) ? state.tileBiome.length : 0;
@@ -4417,6 +4497,7 @@ function loadAppState() {
           if (isWaterPaintCell(it.col, it.row) && (it.kind === 'tree' || it.kind === 'resource' || it.kind === 'ambient')) return;
           entities.push(it);
         });
+        dedupeEntityArray(entities);
       }
       if (s.rabbits && Array.isArray(s.rabbits)) {
         rabbits.length = 0;
@@ -7902,6 +7983,20 @@ const debugTools = createDebugTools({
     // algo se dibuja donde toca (el lienzo de una pestaña oculta mide distinto).
     proyectar: (col, row) => worldToScreen(col, row),
     tamanoTile: () => getTileSize(),
+    zoom: {
+      get: () => zoom,
+      set: (value) => {
+        const z = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(value) || zoom));
+        loadingRevealZoomActive = false;
+        fitTransition = null;
+        zoom = z;
+        targetZoom = z;
+        zoomAnimating = false;
+        try { clampCamera(); } catch (e) {}
+        try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(z); } catch (e) {}
+        return z;
+      }
+    },
     modoVista: () => viewMode,
     resolveKey: (type) => resolveBuildingSpriteKey(type),
     spriteInfo: (name) => {
@@ -7978,6 +8073,7 @@ const debugTools = createDebugTools({
         mapCacheDirty: !!mapCacheDirty,
         drawCalls: window._drawCalls || 0,
         spritesEnCache: _spriteBitmaps.size,
+        textureLods: textureLods.status(),
         arbolesEnCache: (() => { try { return _arbolSwayCache.size; } catch (e) { return 0; } })(),
         cuerposEnCache: (() => { try { return _cuerpoCache.size; } catch (e) { return 0; } })(),
         mbSprites: +(_spriteBitmapBytes / 1048576).toFixed(2),
@@ -9004,7 +9100,7 @@ function drawCropsVisible(minC, minR, maxC, maxR) {
       if (!(c >= minC && c <= maxC && r >= minR && r <= maxR)) return;
       const { x, y } = worldToScreen(c, r);
       const stage = Math.max(0, Math.min(3, crop.stage));
-      if (zoom < 0.30) {
+      if (zoom < 0.30 && !pixiTerrainRenderer.isEnabled()) {
         const size = Math.max(1, Math.round(getTileSize() * 0.14));
         ctx.fillStyle = stage >= 3 ? '#d9c45a' : '#6f9a43';
         ctx.fillRect(
@@ -9321,6 +9417,11 @@ function simulateSmallAnimals(dt, now) {
   ]) {
     for (const animal of collection) {
       if (!animal || isDownedEntity(animal, now)) continue;
+      if (zoom < 0.42) {
+        const ax = typeof animal.x === 'number' ? animal.x : (animal.col || 0);
+        const ay = typeof animal.y === 'number' ? animal.y : (animal.row || 0);
+        if (Math.abs(ax - player.x) + Math.abs(ay - player.y) > 24) continue;
+      }
       if (!animal.nextMove) animal.nextMove = now + minDelay + Math.random() * maxDelay;
       if (now < animal.nextMove || animal.moveTarget) continue;
       animal.nextMove = now + extraDelay + Math.random() * (maxDelay + 500);
@@ -9378,6 +9479,11 @@ function simulateNpcMovers(dt, now) {
 function simulateLivestock(dt, now) {
   for (const ent of entities) {
     if (!ent || ent.kind !== 'livestock') continue;
+    if (zoom < 0.42) {
+      const ex = typeof ent.x === 'number' ? ent.x : (ent.col || 0);
+      const ey = typeof ent.y === 'number' ? ent.y : (ent.row || 0);
+      if (Math.abs(ex - player.x) + Math.abs(ey - player.y) > 24) continue;
+    }
     if (typeof ent.x !== 'number') ent.x = Number(ent.col) || 0;
     if (typeof ent.y !== 'number') ent.y = Number(ent.row) || 0;
 
@@ -11507,9 +11613,15 @@ function getSpriteSourceBitmap(name, pixels, gw, gh) {
   return out;
 }
 
-// Los recortes del editor se pueden pintar DIRECTAMENTE desde la hoja decodificada.
-// Crear un canvas por tamaño durante el zoom cuesta más que escalar aquí y además
-// multiplica la memoria de GPU con cada nivel intermedio.
+// Los LOD se comparten por potencias de dos, no por cada tamaño intermedio del zoom.
+function drawSourceTexture(source, x, y, width, height) {
+  if (ctx === baseCtx) {
+    textureLods.drawImage(ctx, source.image, source.x, source.y, source.width, source.height, x, y, width, height);
+  } else {
+    ctx.drawImage(source.image, source.x, source.y, source.width, source.height, x, y, width, height);
+  }
+}
+
 function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
   if (def && def.lazyCrop && !def.sourceImage) {
     ensureLazyViewCrop(def);
@@ -11536,12 +11648,8 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
       const shear = (Math.max(-8, Math.min(8, Number(bendPx) || 0))) / Math.max(1, dh);
       ctx.translate(dx, dy + dh);
       ctx.transform(1, 0, shear, 1, 0, 0);
-      ctx.drawImage(
-        source.image,
-        source.x,
-        source.y,
-        source.width,
-        source.height,
+      drawSourceTexture(
+        source,
         contentX - dx,
         contentY - dy - dh,
         contentW,
@@ -11554,7 +11662,7 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
       if (reducing) {
         try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
       }
-      ctx.drawImage(source.image, source.x, source.y, source.width, source.height, contentX, contentY, contentW, contentH);
+      drawSourceTexture(source, contentX, contentY, contentW, contentH);
       ctx.imageSmoothingEnabled = previousSmoothing;
       try { ctx.imageSmoothingQuality = previousQuality; } catch (e) {}
     }
@@ -11695,7 +11803,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
     // siendo imágenes reales. Aquí sólo se escala la región residente; se evita
     // save/restore, sombra, balanceo, textura de sequía, volumen y cachés de
     // tamaño temporales. Es el equivalente a "cargar una vez y luego mostrar".
-    if (zoom < 0.48) {
+    if (zoom < 0.48 && !pixiTerrainRenderer.isEnabled()) {
       const fastDef = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
       const source = fastDef && fastDef.sourceImage;
       if (source && source.image && source.width > 0 && source.height > 0) {
@@ -11783,7 +11891,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           const wind = windStrength();
           const phase = Number(options.phase) || 0;
           const amp = (Number.isFinite(options.sway) ? options.sway : 1.8) * wind;
-          swayPx = Math.sin(Date.now() * 0.0016 + phase) * amp;
+          swayPx = scaleSwayForZoom(Math.sin(Date.now() * 0.0016 + phase) * amp, zoom, pixiTerrainRenderer.isEnabled());
           swaySpan = Math.max(1, gh - 1);
         }
         if (dbgAlpha !== 1) ctx.globalAlpha = dbgAlpha;
@@ -12125,6 +12233,8 @@ function resolveTreeSpriteVariant(variant, col, row) {
         if (arte) return arte;
       }
     }
+    const arteDisponible = arteDeArbolPara(raw, c, r);
+    if (arteDisponible) return arteDisponible;
 
     // ── Arte de siempre: los sprites tree0..tree4 de `entity-pixels.json` ────
     const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
@@ -14077,6 +14187,12 @@ function ensureHorsesAndPosts() {
       }
     }
     window._hitchingPosts = posts;
+    dedupeEntityArray(window.entities || []);
+    const existingHorses = horseList();
+    if (existingHorses.length) {
+      window._horsesCount = existingHorses.length;
+      return existingHorses.length;
+    }
     // ── Caballos: uno junto a la puerta de casa y varios por los postes ──
     const sitios = [];
     const hp = window._homePrologue;
@@ -15750,6 +15866,27 @@ function spawnVillageInner(baseCol, baseRow, opts) {
   }
 
   const houses = [];
+  const tryPlaceFallback = (c, r, btype) => {
+    const sz = getBuildingSize(btype);
+    if (c < 1 || r < 1 || c + sz.w >= COLS - 1 || r + sz.h >= ROWS - 1) return false;
+    if (isRiver(c) || isRiver(c + sz.w - 1)) return false;
+    for (let rr = r - 1; rr <= r + sz.h; rr++) {
+      for (let cc = c - 1; cc <= c + sz.w; cc++) {
+        if (rr < 0 || cc < 0 || rr >= ROWS || cc >= COLS) continue;
+        if (grid[rr]?.[cc]) return false;
+        if (isRiver(cc)) return false;
+        const biome = tileBiome[rr]?.[cc];
+        if (biome === 'water' || biome === 'deep_water') return false;
+      }
+    }
+    try {
+      if (setBuildingCells(c, r, btype) === false) return false;
+      houses.push({ c, r, variant: btype });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
   const canAddSettlementBuilding = (type) => {
     const effectiveType = resolveEpochBuildingType(type, epochNow);
     const limit = SPECIAL_LIMITS[effectiveType];
@@ -16453,9 +16590,10 @@ function spawnVillageInner(baseCol, baseRow, opts) {
   let si = 0;
 
   if (villageType === 'origin') {
-    // Tiny founding settlement: cluster around center
+    // Tiny founding settlement: an intentional ring, never a touching cluster.
     const originSpots = [
-      [0, 0], [2, 0], [-2, 0], [0, 2], [0, -2], [4, 1], [-4, 1], [1, 3], [-1, 3]
+      [0, 0], [4, 0], [-4, 0], [0, 4], [0, -4],
+      [7, 2], [-7, 2], [2, 7], [-2, 7]
     ];
     originSpots.forEach(([dc, dr]) => {
       const hc = bc + dc, hr = br + dr;
@@ -16465,10 +16603,10 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       if (biome === 'forest' || biome === 'water') return;
       const variant = si === 0 ? 'house_small' : si === 1 ? 'granary' : si < 5 ? 'hut' : (Math.random() < 0.5 ? 'reed_hut' : 'hut');
       si++;
-      try { setBuildingCells(hc, hr, variant); houses.push({ c: hc, r: hr, variant }); } catch (e) {}
+      tryPlaceFallback(hc, hr, variant);
     });
     // Well near center
-    try { const wc = bc + 1, wr = br - 1; if (!grid[wr]?.[wc] && !isRiver(wc)) setBuildingCells(wc, wr, 'well'); } catch (e) {}
+    tryPlaceFallback(bc + 1, br - 1, 'well');
 
   } else if (settlementPlan) {
     // El plano ya se aplicó antes de entrar aquí (manzanas + viario).
@@ -16483,10 +16621,11 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       if (isRiver(hc) || grid[hr]?.[hc]) continue;
       const biome = tileBiome[hr]?.[hc];
       if (biome === 'forest' || biome === 'water') continue;
-      if (i === 0) { try { setBuildingCells(hc, hr, 'market'); houses.push({ c: hc, r: hr, variant: 'market' }); } catch (e) {} }
-      else if (i === 1 || i === -1) { try { setBuildingCells(hc, hr, 'granary'); houses.push({ c: hc, r: hr, variant: 'granary' }); } catch (e) {} }
+      if (i === 0) tryPlaceFallback(hc, hr, 'market');
+      else if (i === 1 || i === -1) tryPlaceFallback(hc, hr, 'granary');
       else { const r = Math.random(); const v = r < 0.40 ? 'longhouse' : r < 0.65 ? 'house_small' : r < 0.85 ? 'house' : 'reed_hut';
-        try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {} }
+        tryPlaceFallback(hc, hr, v);
+      }
     }
     // Lamp posts along street
     for (let i = -2; i <= 2; i++) {
@@ -16515,7 +16654,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       const candidate = r < 0.10 ? 'hut' : r < 0.25 ? 'reed_hut' : r < 0.40 ? 'house_small' : r < 0.55 ? 'house' :
                r < 0.65 ? 'longhouse' : r < 0.74 ? 'stone_house' : r < 0.82 ? 'pottery' : 'granary';
       const v = limitSettlementBuilding(candidate);
-      try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
+      tryPlaceFallback(hc, hr, v);
     });
     // Dock at riverside
     const dockC = bc + (dir > 0 ? 2 : -2);
@@ -16538,7 +16677,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
                r < 0.62 ? 'mesopotamian_house' : r < 0.72 ? 'longhouse' : r < 0.80 ? 'stone_house' :
                r < 0.87 ? 'house_garden' : r < 0.93 ? 'pottery' : 'granary';
       const v = limitSettlementBuilding(candidate);
-      try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
+      tryPlaceFallback(hc, hr, v);
     }
     // Well at center
     try { if (!grid[br]?.[bc] && !isRiver(bc)) setBuildingCells(bc, br, 'well'); } catch (e) {}
@@ -16560,12 +16699,12 @@ function spawnVillageInner(baseCol, baseRow, opts) {
                r < 0.62 ? 'mesopotamian_house' : r < 0.72 ? 'longhouse' : r < 0.80 ? 'stone_house' :
                r < 0.87 ? 'house_garden' : r < 0.93 ? 'pottery' : 'granary';
       const v = limitSettlementBuilding(candidate);
-      try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
+      tryPlaceFallback(hc, hr, v);
     }
     // Central well or fountain
     if (!grid[br]?.[bc] && !isRiver(bc)) {
-      try { setBuildingCells(bc - 1, br, 'well'); } catch (e) {}
-      if (Math.random() < 0.3) try { setBuildingCells(bc + 1, br, 'fountain'); } catch (e) {}
+      tryPlaceFallback(bc - 1, br, 'well');
+      if (Math.random() < 0.3) tryPlaceFallback(bc + 1, br, 'fountain');
     }
 
   } else {
@@ -16583,11 +16722,11 @@ function spawnVillageInner(baseCol, baseRow, opts) {
                  r < 0.62 ? 'mesopotamian_house' : r < 0.72 ? 'longhouse' : r < 0.80 ? 'stone_house' :
                  r < 0.87 ? 'house_garden' : r < 0.93 ? 'pottery' : 'granary';
         const v = limitSettlementBuilding(candidate);
-        try { setBuildingCells(hc, hr, v); houses.push({ c: hc, r: hr, variant: v }); } catch (e) {}
+        tryPlaceFallback(hc, hr, v);
       }
     }
     // Watchtower at one corner
-    try { const tc = bc + 5, tr = br + 3; if (!grid[tr]?.[tc] && !isRiver(tc)) setBuildingCells(tc, tr, 'watchtower'); } catch (e) {}
+    tryPlaceFallback(bc + 5, br + 3, 'watchtower');
   }
 
   } // end else (non-capital)
@@ -18434,7 +18573,7 @@ function drawBuilding(col, row, type, alpha) {
     // Si el editor le puso animaciones (agua, fuego, una bandera…), el fotograma
     // que toca MANDA sobre el sprite fijo: es lo que dibuja el usuario. La
     // animación se busca por la clave BASE (la del edificio), no por la variante.
-    if (zoom >= 0.48) {
+    if (zoom >= 0.48 || pixiTerrainRenderer.isEnabled()) {
       const animador = window._mesoAnimEntidades;
       const animada = (animador && animador.arteEdificio)
         ? animador.arteEdificio(claveBase, viewMode === 'iso' ? 'iso' : 'sup', Date.now())
@@ -18448,7 +18587,7 @@ function drawBuilding(col, row, type, alpha) {
       // hoja de arte). Dibujar aquí el alzado de frente es lo que hacía que los
       // edificios pareciesen recortes planos y, al ganarle volumen, tiendas de
       // campaña. Se puede apagar: `MESO_DEBUG.testDraw.vistas({ superior:false })`.
-      if (viewMode === 'ortho' && zoom >= 0.6 && VISTAS.superior && !PLANTA_SKIP.has(type)) {
+      if (viewMode === 'ortho' && (zoom >= 0.6 || pixiTerrainRenderer.isEnabled()) && VISTAS.superior && !PLANTA_SKIP.has(type)) {
         const def = window.ENTITY_PIXEL_LIBRARY[useKey];
         if (def && Array.isArray(def.pixels) && def.pixels.length) {
           try {
@@ -18480,7 +18619,7 @@ function drawBuilding(col, row, type, alpha) {
       }
       // A distancia se conserva SIEMPRE la silueta del sprite. El ahorro viene de
       // omitir animación y sombra, no de sustituir el edificio por rectángulos.
-      const spriteOptions = (zoom < 0.48 || type === 'house_isolated')
+      const spriteOptions = ((zoom < 0.48 && !pixiTerrainRenderer.isEnabled()) || type === 'house_isolated')
         ? _SPRITE_OPTS_BUILDING_NOSHADOW
         : _SPRITE_OPTS_BUILDING;
       drawEntitySpriteAt(useKey, x + W * 0.5, spriteAnchorY, spriteW, spriteH, spriteOptions);
@@ -18714,7 +18853,7 @@ function drawBuilding(col, row, type, alpha) {
   }
 
   if (spriteKey && !PATH_BUILDING_TYPES.has(type)) {
-    const opts = zoom < 0.48 ? _SPRITE_OPTS_BUILDING_NOSHADOW : _SPRITE_OPTS_BUILDING;
+    const opts = zoom < 0.48 && !pixiTerrainRenderer.isEnabled() ? _SPRITE_OPTS_BUILDING_NOSHADOW : _SPRITE_OPTS_BUILDING;
     drawEntitySpriteAt(spriteKey, x + W * 0.5, y + H, W, H, opts);
     ctx.restore();
     return;
@@ -19721,7 +19860,7 @@ function drawWorldMapDashboard(W, H) {
 }
 
 function drawPlayer() {
-  if (zoom < 0.30) {
+  if (zoom < 0.30 && !pixiTerrainRenderer.isEnabled()) {
     const p = worldToScreen(player.x + 0.5, player.y + 0.5);
     const tile = getTileSize();
     ctx.save();
@@ -20668,6 +20807,7 @@ function dibujarColaTextoMundo() {
 // que va delante del jugador lo sigue tapando. Sin filtro activo la cola no se
 // usa: se dibuja en el acto, exactamente como antes.
 const _colaSpriteSinFiltro = [];
+const _occlusionSprites = new Map();
 function spriteSinFiltro(z, fn) {
   if (PIXELADO.activo) { try { _colaSpriteSinFiltro.push({ z: z || 0, fn }); return; } catch (e) {} }
   try { fn(); } catch (e) {}
@@ -21347,6 +21487,8 @@ function updateSovietFighterJet(ent, now) {
 }
 
 function render(frame = null) {
+  ctx = baseCtx;
+  _occlusionSprites.clear();
   const W = anchoVista(), H = altoVista();
   _pixiTerrainFrame = false;
   const _ptStart = window._perfSections ? performance.now() : 0;
@@ -21368,6 +21510,10 @@ function render(frame = null) {
     // keep canvas quiet while menu is active
     try { ctx.clearRect(0,0,canvas.width, canvas.height); } catch (e) {}
     return;
+  }
+  if (window._holdReadyForStart && !window.currentInterior &&
+      (window._mesoReleaseAfterFrame || window._mesoEngineReadyReported)) {
+    prepareLoadingReveal();
   }
   timePortal.update(now, realDt);
   if (timePortal.isActive()) {
@@ -21532,8 +21678,9 @@ function render(frame = null) {
   _renderSubpixel = cameraBusy || Math.abs(zoom - targetZoom) > 0.0005;
   // low-detail mode when zoomed out, or when camera is moving AND we're not close to the world
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
-  const lowDetail = zoom < 0.48;
-  const veryLowDetail = zoom < 0.30;
+  const fullSpriteDetail = pixiTerrainRenderer.isEnabled();
+  const lowDetail = zoom < 0.48 && !fullSpriteDetail;
+  const veryLowDetail = zoom < 0.30 && !fullSpriteDetail;
   const terrainLowDetail = zoom < 0.82;
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
@@ -22620,6 +22767,8 @@ function render(frame = null) {
     !window._terrainCachePartial &&
     !_rebuildMapAsyncRunning);
   const _overviewTerrain = drawTerrainOverview(ctx, W, H);
+  if (fullSpriteDetail && window._holdReadyForStart && !window.currentInterior &&
+      (!_overviewTerrain || _terrainOverviewDirty || _terrainOverviewBuilding)) return;
   let _terrainCached = zoom >= 0.82 && !_overviewTerrain &&
     (cacheCompleta || (_mcAlDia && _terrainPartialUsable)) &&
     !window._noTerrainCacheBlit;
@@ -22883,7 +23032,17 @@ function render(frame = null) {
       if (!isWaterPaintCell(c, r)) drawRainFloodCell(c, r, now, { x, y });
     }
   }
-  const _staticOverviewActive = drawStaticWorldOverview(ctx);
+  // El atlas estático no sustituye el mundo: omitía actores y variantes reales.
+  // Se conserva el renderer normal; sólo las texturas usan LOD automáticos.
+  const _staticOverviewActive = zoom < 0.48 && drawStaticWorldOverview(ctx);
+  if (_pixiTerrainFrame) {
+    ctx = pixiTerrainRenderer.beginSprites(ctx, W, H, {
+      zoom,
+      interior: !!window.currentInterior,
+      overlay: worldMapOverlayVisible || observatory.estaAbierto(),
+      pixelated: PIXELADO.activo && zoom >= 0.30
+    });
+  }
 
   // Marcas sobre el terreno: van debajo de árboles, edificios y personajes.
   try {
@@ -23000,6 +23159,20 @@ function render(frame = null) {
   })() : (() => {
     const out = _entityVisibleScratch;
     out.length = 0;
+    if (_staticOverviewActive) {
+      const px = player.x || 0;
+      const py = player.y || 0;
+      const nearbyRadius = zoom <= 0.24 ? 10 : 14;
+      for (let i = 0; i < _entitySource.length; i++) {
+        const e = _entitySource[i];
+        if (!e || npcOcultoEnRefugio(e)) continue;
+        if (e.kind === 'tree' || e.kind === 'ambient') continue;
+        const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
+        const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
+        if (Math.abs(ex - px) <= nearbyRadius && Math.abs(ey - py) <= nearbyRadius) out.push(e);
+      }
+      return _sortEntities(out);
+    }
     const c0 = minC - _cullPad, c1 = maxC + _cullPad, r0 = minR - _cullPad, r1 = maxR + _cullPad;
     let candidates = _entitySource;
     try {
@@ -23254,7 +23427,7 @@ function render(frame = null) {
           ctx.beginPath(); ctx.ellipse(fcx, fcy - ih2*0.12, iw2*0.09, ih2*(0.12 + fa*0.02), 0, 0, Math.PI*2); ctx.fill();
           ctx.restore();
           // smoke emission (soft cap to reduce particle overhead)
-            if (!lowDetail && window.smokeParticles.length < FX_MAX_SMOKE && Math.random() < 0.18) {
+            if (zoom >= 0.48 && window.smokeParticles.length < FX_MAX_SMOKE && Math.random() < 0.18) {
               const smoke = smokeParticlePool.acquire();
               smoke.x = fcx + (Math.random()-0.5)*iw2*0.12;
               smoke.y = fcy - ih2*0.22;
@@ -23362,7 +23535,7 @@ function render(frame = null) {
           ctx.beginPath(); ctx.ellipse(fcx2, fcy2 - tileSize*0.13, tileSize*0.065, tileSize*(0.08+fa2*0.015), 0, 0, Math.PI*2); ctx.fill();
           ctx.restore();
           // smoke emission
-          if (!lowDetail && window.smokeParticles.length < FX_MAX_SMOKE && Math.random() < 0.18) {
+          if (zoom >= 0.48 && window.smokeParticles.length < FX_MAX_SMOKE && Math.random() < 0.18) {
             const smoke = smokeParticlePool.acquire();
             smoke.x = fcx2+(Math.random()-0.5)*tileSize*0.12;
             smoke.y = fcy2-tileSize*0.2;
@@ -23443,41 +23616,54 @@ function render(frame = null) {
           // aparca con su profundidad y se pinta nítido tras el filtro. La
           // armadura del guardia y la caña del pescador van con él, que se
           // dibujan encima del mismo sprite y en las mismas coordenadas.
-          spriteSinFiltro(_entitySortKey(ent), () => {
-          if (ent.isDrunk) ctx.save();
-          if (ent.isDrunk) ctx.translate(Math.sin(now * 0.004 + (ent.id || '').length) * 1.5, 0);
-          if (npcCustomSprite) {
-            try { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(npcCustomSprite, px, py, spriteW, spriteH); ctx.restore(); } catch(e) {}
-          } else {
-            ent._swimming = ent._swimming || false;
-            const _animNpc = characterAnimState(ent, now);
-            drawCharacterPixels(ctx, palette, px, py, scale, { dir, frame: walkFrame, anim: _animNpc });
-            // Guardia de puerta: la armadura (casco, coraza y arma) se pinta
-            // ENCIMA del mismo sprite del personaje, en las mismas coordenadas.
-            if (ent.armored) {
-              try { drawSoldierKit(ctx, px, py, scale, { dir, epoch: window._currentEpoch || 'mesopotamia', anim: _animNpc }); } catch (e) {}
-            }
-            // Pescador: la caña y el corcho van encima, apuntando al agua.
-            if (ent.isFisher) {
-              try { drawFisherKit(ctx, px, py, scale, { dir, now }); } catch (e) {}
-            }
-            if (ent.isDrunk && ent.bottleVisible) {
-              try {
-                const bottleScale = Math.max(1, Math.round(scale));
-                const bx = px + spriteW - bottleScale * 4;
-                const by = py + spriteH * 0.52;
+          spriteSinFiltro(_entitySortKey(ent), function drawNpc() {
+            const isDrunk = !!ent.isDrunk;
+            if (isDrunk) ctx.save();
+            try {
+              if (isDrunk) ctx.translate(Math.sin(now * 0.004 + (ent.id || '').length) * 1.5, 0);
+              if (npcCustomSprite) {
                 ctx.save();
-                ctx.imageSmoothingEnabled = false;
-                ctx.fillStyle = '#6A2A18';
-                ctx.fillRect(bx, by, bottleScale * 3, bottleScale * 5);
-                ctx.fillStyle = '#B87932';
-                ctx.fillRect(bx + bottleScale, by - bottleScale * 3, bottleScale, bottleScale * 3);
-                ctx.fillStyle = '#DCA84C';
-                ctx.fillRect(bx + bottleScale, by + bottleScale, bottleScale, bottleScale);
-                ctx.restore();
-              } catch (e) {}
+                try {
+                  ctx.imageSmoothingEnabled = false;
+                  ctx.drawImage(npcCustomSprite, px, py, spriteW, spriteH);
+                } finally {
+                  ctx.restore();
+                }
+              } else {
+                ent._swimming = ent._swimming || false;
+                const _animNpc = characterAnimState(ent, now);
+                drawCharacterPixels(ctx, palette, px, py, scale, { dir, frame: walkFrame, anim: _animNpc });
+                // Guardia de puerta: la armadura (casco, coraza y arma) se pinta
+                // ENCIMA del mismo sprite del personaje, en las mismas coordenadas.
+                if (ent.armored) {
+                  try { drawSoldierKit(ctx, px, py, scale, { dir, epoch: window._currentEpoch || 'mesopotamia', anim: _animNpc }); } catch (e) {}
+                }
+                // Pescador: la caña y el corcho van encima, apuntando al agua.
+                if (ent.isFisher) {
+                  try { drawFisherKit(ctx, px, py, scale, { dir, now }); } catch (e) {}
+                }
+                if (isDrunk && ent.bottleVisible) {
+                  ctx.save();
+                  try {
+                    const bottleScale = Math.max(1, Math.round(scale));
+                    const bx = px + spriteW - bottleScale * 4;
+                    const by = py + spriteH * 0.52;
+                    ctx.imageSmoothingEnabled = false;
+                    ctx.fillStyle = '#6A2A18';
+                    ctx.fillRect(bx, by, bottleScale * 3, bottleScale * 5);
+                    ctx.fillStyle = '#B87932';
+                    ctx.fillRect(bx + bottleScale, by - bottleScale * 3, bottleScale, bottleScale * 3);
+                    ctx.fillStyle = '#DCA84C';
+                    ctx.fillRect(bx + bottleScale, by + bottleScale, bottleScale, bottleScale);
+                  } finally {
+                    ctx.restore();
+                  }
+                }
+              }
+            } finally {
+              if (isDrunk) ctx.restore();
             }
-          }
+            _occlusionSprites.set(ent, { x: px, y: py, w: spriteW, h: spriteH, draw: drawNpc });
           });
         }
         // draw hp bar above the tile
@@ -23637,11 +23823,14 @@ function render(frame = null) {
         ent._speedNow = (ent._speedNow || 0) * 0.7 + inst * 0.3;
         ent._pxForGait = ent.x; ent._pyForGait = ent.y;
       } catch (e) {}
-      drawAnimal(ctx, 'horse', cxH, cyH, anchoH, {
+      const horseOptions = {
         state: horseStateFor(ent, now), phase01: horseActPhase(ent, now),
         flip: (dirH === 'left'), back: (dirH === 'up'), dir: dirH, now,
         variant: horseCoatOf(ent), mounted: (ent === player._mount)
-      });
+      };
+      const drawHorse = () => drawAnimal(ctx, 'horse', cxH, cyH, anchoH, horseOptions);
+      const horseBox = drawHorse();
+      _occlusionSprites.set(ent, { ...horseBox, draw: drawHorse });
       // Cuerda al poste si esta amarrado
       if (ent.tethered) {
         const post = (window._hitchingPosts || []).reduce((best, p) => {
@@ -23712,11 +23901,15 @@ function render(frame = null) {
         ctx.ellipse(cx, cyBase + baseH * 0.3, baseW * 0.38, Math.max(3, baseH * 0.09), 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        drawAnimal(ctx, 'dog', cx, cyBase + baseH * 0.42 - (ent._petHop || 0), baseW * 1.35, {
+        const dogBase = cyBase + baseH * 0.42 - (ent._petHop || 0);
+        const dogOptions = {
           state: (ent._petUntil && ent._petUntil > now) ? 'run' : ((ent.moveTarget || ent.fetchMode) ? 'run' : 'idle'),
           flip: facingLeft,
           now
-        });
+        };
+        const drawDog = () => drawAnimal(ctx, 'dog', cx, dogBase, baseW * 1.35, dogOptions);
+        const dogBox = drawDog();
+        _occlusionSprites.set(ent, { ...dogBox, draw: drawDog });
         });
         const hpPct = Math.max(0, (ent.hp || 0) / Math.max(1, ent.maxHp || 1));
         if (shouldShowEntityHealthBar(ent, now)) {
@@ -23854,7 +24047,7 @@ function render(frame = null) {
       const tileSize = getTileSize();
       const variant = (ent.variant || 'oak');
       // very low-detail fallback when zoomed far out
-      if (zoom < 0.5) {
+      if (zoom < 0.5 && !fullSpriteDetail) {
         try {
           const cx = Math.floor(x + tileSize * 0.5);
           const cy = Math.floor(y + tileSize - 2);
@@ -23893,7 +24086,7 @@ function render(frame = null) {
         // If the variant has a registered pixel-art sprite, use it directly
         const renderVariant = resolveTreeSpriteVariant(variant, ent.col || 0, ent.row || 0);
         if (hasRegisteredSprite(renderVariant)) {
-          const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
+          const lodFactor = fullSpriteDetail || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
           // Tamaño del árbol clásico de esa celda (plantilla × escala), no un valor fijo:
           // el recorte del PNG no puede salir tres veces más pequeño que los de siempre.
           const baseEscala = (viewMode === 'iso') ? getIsoTileSize().w : tileSize;
@@ -23913,7 +24106,7 @@ function render(frame = null) {
         idx = Math.max(0, Math.min(GLOBAL_TREE_TEMPLATES.length - 1, idx));
         const tpl = GLOBAL_TREE_TEMPLATES[idx];
         // scale trees based on tile size and entity size hint
-        const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
+        const lodFactor = fullSpriteDetail || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
         // keep trees proportional to tile/building scale
         let baseScale = Math.floor((tileSize / 4.8) * lodFactor);
         if ((window._currentEpoch || 'mesopotamia') === 'urss') baseScale = Math.max(1, Math.floor(baseScale / 3));
@@ -23922,7 +24115,7 @@ function render(frame = null) {
         const jitterX = Math.floor((worldTileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
         const cx = Math.floor(x + tileSize * 0.5 + jitterX);
         const cy = Math.floor(y + tileSize - 2);
-        const bend = Math.sin(nowEnt * 0.0016 + swayPhaseOf(ent)) * scale * 0.5 * windStrength();
+        const bend = scaleSwayForZoom(Math.sin(nowEnt * 0.0016 + swayPhaseOf(ent)) * scale * 0.5 * windStrength(), zoom, fullSpriteDetail);
         drawTreeTemplateSway(tpl, scale, cx, cy, bend);
         } // end else !hasRegisteredSprite
       } // end else !tallgrass/hedge
@@ -24297,7 +24490,7 @@ function render(frame = null) {
 
   // draw smoke particles (ambient campfire smoke)
   try {
-    if (lowDetail && window.smokeParticles && window.smokeParticles.length > 24) {
+    if (zoom < 0.48 && window.smokeParticles && window.smokeParticles.length > 24) {
       while (window.smokeParticles.length > 24) {
         removeTransient(window.smokeParticles, 0, smokeParticlePool);
       }
@@ -24755,12 +24948,14 @@ function render(frame = null) {
     }
   } catch (e) {}
   _mark('cola');
+  pixiTerrainRenderer.endSprites();
+  ctx = baseCtx;
 
   // ── NIGHT TORCH VIGNETTE ─────────────────────────────────
   // Radial gradient: transparent at player centre → dark at edges.
   // No compositing tricks needed – one fillRect does it all.
   try {
-    if (!veryLowDetail && nightAlpha > 0.12 && !window.currentInterior) {
+    if (zoom >= 0.30 && nightAlpha > 0.12 && !window.currentInterior) {
       const { x: pvx, y: pvy } = worldToScreen(player.x + 0.5, player.y + 0.5);
       const tileSize = getTileSize();
       const flicker = 1 + 0.04 * Math.sin(now / 180) + 0.02 * Math.sin(now / 87);
@@ -24790,7 +24985,7 @@ function render(frame = null) {
   // Al alejar a mapa completo el filtro mezcla y vuelve a escalar el lienzo entero
   // en cada frame, pero sus bloques de 2 px ya no se distinguen. Se evita esa
   // pasada; al volver a zoom legible reaparece sin reconstruir ninguna caché.
-  try { if (!veryLowDetail) aplicarPixeladoMundo(); } catch (e) {}
+  try { if (zoom >= 0.30) aplicarPixeladoMundo(); } catch (e) {}
   _mark('filtro');
 
   // ── SPRITES Y TEXTOS QUE NO SE FILTRAN ─────────────────────────────────
@@ -25692,20 +25887,38 @@ function render(frame = null) {
       window._perfSectionsTotal = _pt;
     } catch (e) {}
   }
-  if (window._mesoReleaseAfterFrame || (!window._mesoEngineReadyReported && window._onEngineReady)) {
-    window._mesoReleaseAfterFrame = false;
-    window._mesoEngineReadyReported = true;
-    if (!window._holdReadyForStart) {
-      setWorldLoading(false);
-      window._hudVisible = true;
+  if (window._mesoReleaseAfterFrame) {
+    const cellPx = terrainOverviewCellSize();
+    const terrainReady = window.currentInterior || (window._holdReadyForStart
+      ? !!_terrainOverviewCanvas && !_terrainOverviewDirty && !_terrainOverviewBuilding &&
+        _terrainOverviewCanvas.width === COLS * cellPx &&
+        _terrainOverviewCanvas.height === ROWS * cellPx &&
+        _overviewTerrain && (fullSpriteDetail ||
+          (_staticWorldOverviewReady && _staticWorldOverviewView === viewMode))
+      : !terrainChunkCacheEnabled() || terrainChunkCacheCoversVisible());
+    if (terrainReady) {
+      window._mesoReadyStableFrames = (window._mesoReadyStableFrames || 0) + 1;
+    } else {
+      if (window._mesoReadyStableFrames !== 0 && window._onEngineProgress) {
+        window._onEngineProgress(92, 'Terminando de pintar el terreno...');
+      }
+      window._mesoReadyStableFrames = 0;
     }
-    try {
-      requestAnimationFrame(() => {
-        try {
-          if (window._onEngineReady) window._onEngineReady();
-        } catch (e) {}
-      });
-    } catch (e) {}
+    if (terrainReady && window._mesoReadyStableFrames >= 2) {
+      window._mesoReleaseAfterFrame = false;
+      window._mesoEngineReadyReported = true;
+      if (!window._holdReadyForStart) {
+        setWorldLoading(false);
+        window._hudVisible = true;
+      }
+      try {
+        requestAnimationFrame(() => {
+          try {
+            if (window._onEngineReady) window._onEngineReady();
+          } catch (e) {}
+        });
+      } catch (e) {}
+    }
   }
   } catch (err) {
     // draw error message to canvas for debugging
@@ -30849,7 +31062,10 @@ function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase, staticFra
     if (!def || ((!Array.isArray(def.pixels) || !def.pixels.length) && !def.sourceImage)) return false;
     const gw = def.gridW || def.grid || 9;
     const gh = def.gridH || def.grid || 9;
-    const swayPx = staticFrame ? 0 : Math.sin(Date.now() * 0.0016 + (Number(fase) || 0)) * 0.8 * windStrength();
+    const swayPx = staticFrame ? 0 : scaleSwayForZoom(
+      Math.sin(Date.now() * 0.0016 + (Number(fase) || 0)) * 0.8 * windStrength(),
+      zoom, pixiTerrainRenderer.isEnabled()
+    );
     if (def.sourceImage && _tinteSequiaPaso <= 0) {
       const offX = cx - ancho / 2;
       const offY = cyBase - alto + alto * 0.08;
@@ -30902,7 +31118,8 @@ function drawTreesVisible() {
   // quedaban SIEMPRE detrás del personaje.
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
-  const veryLowDetail = zoom < 0.30;
+  const fullSpriteDetail = pixiTerrainRenderer.isEnabled();
+  const veryLowDetail = zoom < 0.30 && !fullSpriteDetail;
   let entityTreeCells = window._entityTreeCells;
   const shouldRebuildTreeCells =
     !entityTreeCells ||
@@ -30940,7 +31157,7 @@ function drawTreesVisible() {
       // scale for iso/ortho with balanced proportions · cada árbol un poco
       // distinto de tamaño (0,88-1,18) para que el bosque no parezca calcado
       const iso = getIsoTileSize();
-      const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.75;
+      const lodFactor = fullSpriteDetail || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.75;
       const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
       let scale = viewMode === 'iso'
         ? Math.max(0.08, (iso.w / 4.8) * lodFactor * sizeJitter)
@@ -30969,7 +31186,7 @@ function drawTreesVisible() {
         const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[claveArteBosque];
         const materializado = !!(def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)));
         if (materializado) {
-          if (!veryLowDetail && r >= _treePlayerRow && zoom >= 0.48) {
+          if (!veryLowDetail && r >= _treePlayerRow && (zoom >= 0.48 || fullSpriteDetail)) {
             window._deferredForestTrees.push({
               arte: claveArteBosque,
               w: ancho,
@@ -30981,7 +31198,7 @@ function drawTreesVisible() {
               row: r,
               fase
             });
-          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85)) {
+          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85 && !fullSpriteDetail)) {
             continue;
           } else {
             drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, {
@@ -31015,7 +31232,7 @@ function drawTreesVisible() {
 // Aclara un CIRCULO alrededor de los personajes que han quedado tapados por algo
 // que se dibuja delante (murallas, casas, copas de arboles). El jugador se
 // redibuja como silueta translucida (se le ve atravesando el obstaculo) y los
-// NPCs cercanos reciben un disco suave que los senala.
+// Los actores visibles reutilizan su dibujo exacto de este fotograma.
 // `rects` son los rectangulos de pantalla de los ocultadores de este fotograma.
 function drawOccludedReveals(rects) {
   try {
@@ -31025,70 +31242,35 @@ function drawOccludedReveals(rects) {
     // aro duro): se ve lo que hay detras sin cortar el dibujado del obstaculo.
     const revelar = (cx, cy, radio, pintar) => {
       ctx.save();
-      const g = ctx.createRadialGradient(cx, cy, radio * 0.25, cx, cy, radio);
-      g.addColorStop(0, 'rgba(10,12,18,0.42)');
-      g.addColorStop(0.62, 'rgba(10,12,18,0.30)');
-      g.addColorStop(1, 'rgba(10,12,18,0)');
-      ctx.beginPath();
-      ctx.arc(cx, cy, radio, 0, Math.PI * 2);
-      ctx.closePath();
-      ctx.fillStyle = g;
-      ctx.fill();
-      ctx.clip();
-      ctx.globalAlpha = 0.9;
-      pintar();
-      ctx.restore();
-    };
-    const box = _playerScreenBox;
-    if (box && !window.currentInterior) {
-      if (choca(box.x, box.y, box.w, box.h)) {
-        const cx = box.x + box.w / 2;
-        const cy = box.y + box.h / 2;
-        revelar(cx, cy, Math.max(box.w, box.h) * 1.05, () => {
-          try {
-            drawCharacterPixels(ctx, player.palette, box.x, box.y, box.scale || 1, {
-              dir: player.dir || 'down',
-              frame: player._walkFrame || 0,
-              outfit: player.outfit || 'tunic',
-              anim: characterAnimState(player, Date.now())
-            });
-          } catch (e) {}
-        });
+      try {
+        const g = ctx.createRadialGradient(cx, cy, radio * 0.25, cx, cy, radio);
+        g.addColorStop(0, 'rgba(10,12,18,0.42)');
+        g.addColorStop(0.62, 'rgba(10,12,18,0.30)');
+        g.addColorStop(1, 'rgba(10,12,18,0)');
+        ctx.beginPath();
+        ctx.arc(cx, cy, radio, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.clip();
+        ctx.globalAlpha = 0.9;
+        pintar();
+      } finally {
+        ctx.restore();
       }
-    }
-    // NPCs, perros y caballos tapados: mismo circulo difuminado (y a los NPCs se
-    // les redibuja su propio sprite dentro, con su paleta).
-    const ts = getTileSize();
-    const escalaPers = Math.max(1, Math.round(ts / 20));
-    for (const ent of (window.entities || [])) {
-      if (!ent || ent === player || ent === player._mount) continue;
-      if (ent.kind !== 'player' && ent.kind !== 'pet' && ent.kind !== 'horse') continue;
+    };
+    for (const [ent, sprite] of _occlusionSprites) {
+      if (ent === player || ent === player._mount) continue;
       const ex = (typeof ent.x === 'number') ? ent.x : ent.col;
       const ey = (typeof ent.y === 'number') ? ent.y : ent.row;
       if (Math.abs(ex - player.x) > 9 || Math.abs(ey - player.y) > 9) continue;
-      const { x, y } = worldToScreen(ex, ey);
-      if (!choca(x, y - ts * 0.6, ts, ts * 1.6)) continue;
-      const cx = x + ts * 0.5;
-      const cy = y + ts * 0.25;
-      revelar(cx, cy, ts * 1.05, () => {
-        if (ent.kind === 'player') {
-          try {
-            drawCharacterPixels(ctx, ent.palette || DEFAULT_PALETTE, Math.round(cx - 12 * escalaPers), Math.round(y + ts - 24 * escalaPers), escalaPers, {
-              dir: ent.dir || 'down', frame: ent._walkFrame || 0, outfit: ent.outfit || 'tunic'
-            });
-          } catch (e) {}
-        } else {
-          try {
-            drawAnimal(ctx, ent.kind === 'horse' ? 'horse' : 'dog', cx, y + ts * 0.92, ts * (ent.kind === 'horse' ? 1.5 : 1.0), {
-              state: ent.kind === 'horse' ? horseStateFor(ent, Date.now()) : 'idle',
-              flip: !!ent._flip, now: Date.now(),
-              variant: ent.kind === 'horse' ? horseCoatOf(ent) : 0
-            });
-          } catch (e) {}
-        }
-      });
+      if (!choca(sprite.x, sprite.y, sprite.w, sprite.h)) continue;
+      revelar(sprite.x + sprite.w / 2, sprite.y + sprite.h / 2,
+        Math.max(sprite.w, sprite.h) * 1.05, sprite.draw);
     }
-  } catch (e) {}
+  } catch (error) {
+    console.warn('[render] No se pudo dibujar la oclusión de personajes', error);
+  }
 }
 
 function isTreeOccludingPlayer(ent, tileSize) {
@@ -31109,7 +31291,7 @@ function isTreeOccludingPlayer(ent, tileSize) {
 
 function drawTreeOcclusionOverlay(ent) {
   try {
-    if (zoom < 0.30) {
+    if (zoom < 0.30 && !pixiTerrainRenderer.isEnabled()) {
       const { x, y } = entityScreenPos(ent);
       const tile = getTileSize();
       ctx.fillStyle = 'rgba(74,132,61,0.72)';
@@ -31135,7 +31317,7 @@ function drawTreeOcclusionOverlay(ent) {
       const scale = Math.max(1, Math.floor(tileSize / 7 * (ent.size || 0.6)));
       const cx = Math.floor(x + tileSize * 0.5);
       const cy = Math.floor(y + tileSize - 2);
-      const bend = Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.7 * windStrength();
+      const bend = scaleSwayForZoom(Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.7 * windStrength(), zoom, pixiTerrainRenderer.isEnabled());
       const r = drawTreeTemplateSway(tpl, scale, cx, cy, bend);
       return { x: cx, y: (r ? r.y : cy - scale * 8) - 10, dist: Math.hypot(ex - player.x, ey - player.y) };
     }
@@ -31146,14 +31328,14 @@ function drawTreeOcclusionOverlay(ent) {
       const scale = Math.max(1, Math.floor(tileSize / 6 * (ent.size || 0.8)));
       const cx = Math.floor(x + tileSize * 0.5);
       const cy = Math.floor(y + tileSize - 2);
-      const bend = Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.4 * windStrength();
+      const bend = scaleSwayForZoom(Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.4 * windStrength(), zoom, pixiTerrainRenderer.isEnabled());
       const r = drawTreeTemplateSway(tpl, scale, cx, cy, bend);
       return { x: cx, y: (r ? r.y : cy - scale * 6) - 10, dist: Math.hypot(ex - player.x, ey - player.y) };
     }
 
     const renderVariant = resolveTreeSpriteVariant(variant, ent.col || 0, ent.row || 0);
     if (hasRegisteredSprite(renderVariant)) {
-      const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
+      const lodFactor = pixiTerrainRenderer.isEnabled() || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
       const baseEscala = (viewMode === 'iso') ? getIsoTileSize().w : tileSize;
       const spriteH = alturaArteArbol(plantillaArbolPara(variant, ent.col || 0, ent.row || 0), baseEscala, lodFactor, ent.size || 1);
       const aspect = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(renderVariant)));
@@ -31167,7 +31349,7 @@ function drawTreeOcclusionOverlay(ent) {
     if (idx < 0) return null;
     idx = Math.max(0, Math.min(GLOBAL_TREE_TEMPLATES.length - 1, idx));
     const tpl = GLOBAL_TREE_TEMPLATES[idx];
-    const lodFactor = zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
+    const lodFactor = pixiTerrainRenderer.isEnabled() || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.8;
     let baseScale = Math.floor((tileSize / 4.8) * lodFactor);
     if ((window._currentEpoch || 'mesopotamia') === 'urss') baseScale = Math.max(1, Math.floor(baseScale / 3));
     if (variant === 'tall' || variant === 'tallslim') baseScale = Math.floor(baseScale * 1.2);
@@ -31175,7 +31357,7 @@ function drawTreeOcclusionOverlay(ent) {
     const jitterX = Math.floor((worldTileNoise(ent.col || 0, ent.row || 0, 7, 8) - 0.5) * tileSize * 0.18);
     const cx = Math.floor(x + tileSize * 0.5 + jitterX);
     const cy = Math.floor(y + tileSize - 2);
-    const bend = Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.5 * windStrength();
+    const bend = scaleSwayForZoom(Math.sin(Date.now() * 0.0016 + swayPhaseOf(ent)) * scale * 0.5 * windStrength(), zoom, pixiTerrainRenderer.isEnabled());
     const rr = drawTreeTemplateSway(tpl, scale, cx, cy, bend);
     return { x: cx, y: (rr ? rr.y : cy - scale * 10) - 12, dist: Math.hypot(ex - player.x, ey - player.y) };
   } catch (e) {
@@ -37424,6 +37606,7 @@ canvas.addEventListener('wheel', (ev) => {
   if (loadingRevealZoomActive || fitTransition) {
     loadingRevealZoomActive = false;
     fitTransition = null;
+    targetZoom = zoom;
   }
   ev.preventDefault();
   const ptr = getCanvasPointerPosition(ev);
@@ -37434,23 +37617,6 @@ canvas.addEventListener('wheel', (ev) => {
   const factor = delta > 0 ? 0.92 : 1.08;
   const newTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
-  if (delta > 0 && newTarget <= 0.82) {
-    if (viewMode !== 'iso') {
-      const fullZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX,
-        Math.min(anchoVista() / (COLS * TILE), altoVista() / (ROWS * TILE))));
-      targetZoom = zoom = fullZoom;
-      targetCam = {
-        x: anchoVista() / 2 - COLS * TILE * fullZoom / 2,
-        y: altoVista() / 2 - ROWS * TILE * fullZoom / 2
-      };
-      camVX = camVY = 0;
-      followPlayer = false;
-    } else {
-      fitMapToViewSmooth(360);
-    }
-    markCameraInput();
-    return;
-  }
   // El zoom se ancla EXACTAMENTE al punto del mundo que hay bajo el cursor: aquí
   // sólo se guarda ese punto, y `render()` recoloca la cámara cada fotograma con
   // el zoom que hay en ese momento. Compensar aquí la cámara con el zoom OBJETIVO
@@ -37796,15 +37962,7 @@ function centerCameraOnPlayer() {
 }
 
 window._playLoadingRevealZoom = function() {
-  fitTransition = null;
-  zoomAnchor = null;
-  targetCam = null;
-  followPlayer = false;
-  camVX = 0;
-  camVY = 0;
-  zoom = ZOOM_MIN;
-  targetZoom = ZOOM_MIN;
-  centerCameraOnPlayer();
+  prepareLoadingReveal();
 
   const focusX = player.x + 0.5;
   const focusY = player.y + 0.5;
@@ -37817,6 +37975,18 @@ window._playLoadingRevealZoom = function() {
     duration: 2400
   };
 };
+
+function prepareLoadingReveal() {
+  fitTransition = null;
+  zoomAnchor = null;
+  targetCam = null;
+  followPlayer = false;
+  camVX = 0;
+  camVY = 0;
+  zoom = ZOOM_MIN;
+  targetZoom = ZOOM_MIN;
+  centerCameraOnPlayer();
+}
 
 if (btnCenterPlayer) btnCenterPlayer.addEventListener('click', () => {
   if (!editMode) centerCameraOnPlayer();
@@ -39213,6 +39383,8 @@ function postMapInit() {
   addLog(getEpochProfile(window._currentEpoch || 'mesopotamia').foundedLog || 'Asentamiento fundado.');
   addLog(getEpochShortcutSummary());
   notify(getEpochProfile(window._currentEpoch || 'mesopotamia').welcomeLog || '¡Bienvenido a Mesopotamia! Construye tu ciudad.');
+  if (window._holdReadyForStart) prepareLoadingReveal();
+  window._mesoReadyStableFrames = -1;
   try { startRenderLoop(); } catch (e) {}
   window._mesoReleaseAfterFrame = !!window._mesoWorldLoading || !!document.body.classList.contains('meso-world-loading');
   // HUD de supervivencia del lienzo (reloj + vitalidad/hambre/sed): se quedaba

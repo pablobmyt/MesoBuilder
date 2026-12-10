@@ -145,9 +145,10 @@ export async function preloadAllBeforeStart(deps) {
   try {
     p.update(0, 'Iniciando...');
     try { await loadEntityDefinitions(p); } catch (e) {}
-    await cacheIcons(p);
-    await buildSpritesheet(p);
-    await preRenderEntities(p, { COLS, ROWS, grid });
+    // El sistema antiguo cacheaba iconos, atlas y entidades de marcador antes de
+    // que existieran los recortes nuevos. Ya no se construyen: generan copias
+    // placeholder que después tenía que reemplazar generateSpriteImages.
+    p.update(25, 'Sprites nuevos');
     try { p.update(55, 'Generando imágenes de sprites...'); await generateSpriteImages(p); } catch (e) { console.warn('sprite gen failed', e); }
     await preRenderMapChunks(p, { COLS, ROWS, TILE, tileBiome, grid });
     p.update(99, 'Finalizando...');
@@ -158,6 +159,7 @@ export async function preloadAllBeforeStart(deps) {
 
 export function clearRuntimeCaches(deps) {
   const { resetMapCaches } = deps;
+  window._mesoSpriteGenerationComplete = null;
   try { if (typeof resetMapCaches === 'function') resetMapCaches(); } catch (e) {}
   try { window.MAP_CHUNKS = {}; } catch (e) {}
   try { window._ICON_BITMAPS = {}; } catch (e) {}

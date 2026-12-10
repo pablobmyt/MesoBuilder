@@ -1,7 +1,11 @@
-const { app, BrowserWindow, Menu, globalShortcut, protocol, net, ipcMain } = require('electron')
+const { app, BrowserWindow, Menu, globalShortcut, protocol, net, ipcMain, session } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { pathToFileURL } = require('url')
+const { clearElectronCache } = require('./clear-cache')
+
+const clearCacheOnly = process.argv.includes('--mesobuilder-clear-cache')
+if (clearCacheOnly) app.disableHardwareAcceleration()
 
 // ── Chromium GPU / rendering switches ──────────────────────────────
 // Conservative GPU tuning for Electron game canvas.
@@ -150,6 +154,23 @@ function findExternalIndex() {
   return null
 }
 
+function getLaunchOptions() {
+  const args = process.argv.slice(2);
+  const searchParams = new URLSearchParams();
+  const usePixi = process.env.MESOBUILDER_USE_PIXI === '1' ||
+    args.includes('-p') ||
+    args.includes('--pixi');
+  const useNaram = process.env.MESOBUILDER_USE_NARAM === '1' ||
+    args.includes('-e') ||
+    args.includes('--naram') ||
+    args.includes('--dialog-engine');
+
+  if (usePixi) searchParams.set('pixiTerrain', '1');
+  if (useNaram) searchParams.set('naram', '1');
+  const search = searchParams.toString();
+  return search ? `?${search}` : '';
+}
+
 function createWindow () {
   const isPackagedRun = app.isPackaged;
   const win = new BrowserWindow({
@@ -186,7 +207,7 @@ function createWindow () {
   const external = findExternalIndex()
   if (external) {
     console.log('Loading external index.html from', external)
-    win.loadFile(external)
+    win.loadFile(external, { search: getLaunchOptions() })
   } else {
     const indexPath = path.join(resolveProjectRoot(), 'index.html')
     console.log('Loading bundled index.html from', indexPath)
@@ -206,7 +227,23 @@ function createWindow () {
 // Single instance lock
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
-  app.quit()
+  if (clearCacheOnly) {
+    console.error('[clean-cache] Cierra MesoBuilder antes de limpiar su caché.')
+    app.exit(1)
+  } else {
+    app.quit()
+  }
+} else if (clearCacheOnly) {
+  app.whenReady().then(async () => {
+    const result = await clearElectronCache(session.defaultSession, app.getPath('userData'))
+    console.log(`[clean-cache] Caché HTTP anterior: ${result.httpBytes} bytes.`)
+    console.log('[clean-cache] Limpias las cachés HTTP, de shaders, Cache Storage y compilación.')
+    console.log('[clean-cache] Partidas, ajustes y caché de sprites en localStorage conservados.')
+    app.exit(0)
+  }).catch(error => {
+    console.error('[clean-cache] No se pudo limpiar la caché:', error.message)
+    app.exit(1)
+  })
 } else {
   app.on('second-instance', () => {})
 
