@@ -14,6 +14,7 @@ import {
 } from '../../save-repository.js';
 import EventManager from '../../event-manager.js';
 import { buildTreeAtlas } from '../../atlas-builder.js';
+import { radixSortByKey } from '../../render-soa-buffer.js';
 import {
   showProgressOverlay
 } from '../../game-engine-bootstrap-utils.js';
@@ -8916,12 +8917,12 @@ let zoomLodTerrain = false;
 function zoomVeryLowDetail() {
   if (zoom <= 0.24) zoomLodVeryLow = true;
   else if (zoom >= 0.34) zoomLodVeryLow = false;
-  return zoomLodVeryLow && !pixiTerrainRenderer.isEnabled();
+  return zoomLodVeryLow;
 }
 function zoomLowDetailMode() {
   if (zoom <= 0.42) zoomLodLow = true;
   else if (zoom >= 0.54) zoomLodLow = false;
-  return zoomLodLow && !pixiTerrainRenderer.isEnabled();
+  return zoomLodLow;
 }
 function zoomTerrainLowDetailMode() {
   if (zoom <= 0.76) zoomLodTerrain = true;
@@ -11390,6 +11391,21 @@ function getSpriteBitmap(name, gw, gh, tw, th, pixels) {
 
 // Draw a registered sprite centered at world coords (x,y) using caches or pixel defs
 // options.ent  → entidad asociada (necesario para los ajustes del modo debug)
+let _shadowSpriteCanvas = null;
+function _getShadowSpriteCanvas() {
+  if (_shadowSpriteCanvas) return _shadowSpriteCanvas;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,0.28)';
+  g.beginPath();
+  g.ellipse(32, 16, 30, 14, 0, 0, Math.PI * 2);
+  g.fill();
+  _shadowSpriteCanvas = c;
+  return c;
+}
+
 function drawEntitySpriteAt(name, x, y, w, h, options) {
   try {
     const dbgEnt = (options && options.ent) ? options.ent : null;
@@ -11456,10 +11472,9 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
       try {
         const sx = x;
         const sy = y - Math.max(drawH * 0.06, 0.25);
-        ctx.fillStyle = 'rgba(0,0,0,0.28)';
-        ctx.beginPath();
-        ctx.ellipse(sx, sy, Math.max(0.15, drawW * 0.45), Math.max(0.10, drawH * 0.08), 0, 0, Math.PI * 2);
-        ctx.fill();
+        const rx = Math.max(0.15, drawW * 0.45);
+        const ry = Math.max(0.10, drawH * 0.08);
+        ctx.drawImage(_getShadowSpriteCanvas(), sx - rx, sy - ry, rx * 2, ry * 2);
       } catch (e) {}
     }
 
@@ -11508,7 +11523,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
         // ritmo) y la fuerza del viento es global.
         let swayPx = 0;
         let swaySpan = 0;
-        if (options && options.sway) {
+        if (options && options.sway && zoom >= 0.72) {
           const wind = windStrength();
           const phase = Number(options.phase) || 0;
           const amp = (Number.isFinite(options.sway) ? options.sway : 1.8) * wind;
@@ -11517,7 +11532,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
         }
         if (dbgAlpha !== 1) ctx.globalAlpha = dbgAlpha;
         // Atajo rápido: sprite ya rasterizado en un lienzo → un solo drawImage.
-        if (!(options && options.sway)) {
+        if (!(options && options.sway && zoom >= 0.72)) {
           if (def.sourceImage && !plantTint &&
               drawSourceImageSprite(def, _snapPx(x - spriteW / 2), _snapPx(y - spriteH + drawH * 0.08), spriteW, spriteH, 0)) {
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
@@ -15995,8 +16010,10 @@ function spawnVillageInner(baseCol, baseRow, opts) {
       if (biome === 'forest' || biome === 'water') continue;
       if (i === 0) tryPlaceFallback(hc, hr, 'market');
       else if (i === 1 || i === -1) tryPlaceFallback(hc, hr, 'granary');
-      else { const r = Math.random(); const v = r < 0.40 ? 'longhouse' : r < 0.65 ? 'house_small' : r < 0.85 ? 'house' : 'reed_hut';
+      else {
+        const r = Math.random(); const v = r < 0.40 ? 'longhouse' : r < 0.65 ? 'house_small' : r < 0.85 ? 'house' : 'reed_hut';
         tryPlaceFallback(hc, hr, v);
+      }
     }
     // Lamp posts along street
     for (let i = -2; i <= 2; i++) {
@@ -17933,7 +17950,7 @@ function drawBuilding(col, row, type, alpha) {
       // hoja de arte). Dibujar aquí el alzado de frente es lo que hacía que los
       // edificios pareciesen recortes planos y, al ganarle volumen, tiendas de
       // campaña. Se puede apagar: `MESO_DEBUG.testDraw.vistas({ superior:false })`.
-      if (viewMode === 'ortho' && (zoom >= 0.6 || pixiTerrainRenderer.isEnabled()) && VISTAS.superior && !PLANTA_SKIP.has(type)) {
+      if (viewMode === 'ortho' && zoom >= 0.6 && VISTAS.superior && !PLANTA_SKIP.has(type)) {
         const def = window.ENTITY_PIXEL_LIBRARY[useKey];
         if (def && Array.isArray(def.pixels) && def.pixels.length) {
           try {
@@ -20470,7 +20487,7 @@ function pintarAvisoDeAccion(dt) {
     const quiere = !!(objetivo && objetivo.showPrompt !== false && objetivo.showTip !== false &&
       window._gameStarted && !editMode && !worldMapOverlayVisible &&
       !window.currentInterior && !isCinematicActive() &&
-      !_focoEntidad && !_focoDetalle);
+      !_focoEntidad && !_focoDetalle && zoom >= 0.48);
     if (quiere) {
       const texto = String(objetivo.actionText || objetivo.prompt || objetivo.name || '').trim();
       if (texto) _avisoTexto = texto;
@@ -22147,7 +22164,7 @@ function render(frame = null) {
   // El atlas estático sustituía sprites reales por una imagen precomprimida:
   // omitía personajes, animales y variantes y producía el mapa vacío visto.
   // Siempre usamos el renderer normal; los LOD reducen texturas, no entidades.
-  const _staticOverviewActive = zoom < 0.48 && drawStaticWorldOverview(ctx);
+  const _staticOverviewActive = false;
   if (_pixiTerrainFrame) {
     ctx = pixiTerrainRenderer.beginSprites(ctx, W, H, {
       zoom,
@@ -22254,14 +22271,7 @@ function render(frame = null) {
     const ey = (typeof E.y === 'number') ? E.y : (E.row || 0);
     return (viewMode === 'iso') ? (ex + ey) : ey;
   };
-  const _sortEntities = (list) => list.sort((A, B) => {
-    const d = _entitySortKey(A) - _entitySortKey(B);
-    if (Math.abs(d) > 0.0001) return d;
-    const ax = (typeof A.x === 'number') ? A.x : (A.col || 0);
-    const bx = (typeof B.x === 'number') ? B.x : (B.col || 0);
-    if (Math.abs(ax - bx) > 0.0001) return ax - bx;
-    return String(A.id || '').localeCompare(String(B.id || ''));
-  });
+  const _sortEntities = (list) => radixSortByKey(list, _entitySortKey);
   let _lodSkippedEntities = 0;
   const _entityList = window.currentInterior ? (() => {
     _entityVisibleScratch.length = 0;
@@ -30116,6 +30126,88 @@ function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase, staticFra
   } catch (e) { return false; }
 }
 
+const FOREST_CHUNK_CELLS = 16;
+const FOREST_CHUNK_TILE_PX = 24;
+const FOREST_CHUNK_PAD = 40;
+
+function _buildForestChunkOrtho(cc, cr, entityTreeCells, TREE_TEMPLATES, forestLib, metaCache) {
+  const r0 = cr * FOREST_CHUNK_CELLS;
+  const r1 = Math.min(ROWS - 1, r0 + FOREST_CHUNK_CELLS - 1);
+  const c0 = cc * FOREST_CHUNK_CELLS;
+  const c1 = Math.min(COLS - 1, c0 + FOREST_CHUNK_CELLS - 1);
+  const items = [];
+  for (let r = r0; r <= r1; r++) {
+    const rowBiome = tileBiome[r];
+    if (!rowBiome) continue;
+    for (let c = c0; c <= c1; c++) {
+      if (rowBiome[c] !== 'forest') continue;
+      const cellKey = r * COLS + c;
+      if (entityTreeCells.has(cellKey)) continue;
+      let meta = metaCache.get(cellKey);
+      if (meta === undefined) {
+        const idxForest = pickForestTreeTemplateIndex('birch', c, r);
+        const tplIndex = Math.max(0, Math.min(TREE_TEMPLATES.length - 1, idxForest));
+        const tpl = TREE_TEMPLATES[tplIndex];
+        const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
+        const jitterNoise = worldTileNoise(c, r, 5, 6) - 0.5;
+        const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
+          ? arteDeArbolPara('tree' + idxForest, c, r)
+          : null;
+        const aspecto = claveArteBosque
+          ? Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)))
+          : 1;
+        const fase = treeSwayPhase(c, r);
+        meta = { tplIndex, tpl, sizeJitter, jitterNoise, claveArteBosque, aspecto, fase };
+        metaCache.set(cellKey, meta);
+      } else if (meta === null) {
+        continue;
+      }
+      if (!meta.claveArteBosque) continue;
+      const def = forestLib && forestLib[meta.claveArteBosque];
+      if (!def || (!def.sourceImage && (!Array.isArray(def.pixels) || !def.pixels.length))) continue;
+      items.push({ c, r, meta, def });
+    }
+  }
+  if (!items.length) return null;
+  const size = FOREST_CHUNK_CELLS * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD * 2;
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const g = cv.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  try { g.imageSmoothingQuality = 'medium'; } catch (e) {}
+  for (let i = 0; i < items.length; i++) {
+    const { c, r, meta, def } = items[i];
+    const lx = (c - c0) * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD + FOREST_CHUNK_TILE_PX * 0.5 + Math.floor(meta.jitterNoise * FOREST_CHUNK_TILE_PX * 0.18);
+    const ly = (r - r0) * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD + FOREST_CHUNK_TILE_PX;
+    const alto = alturaArteArbol(meta.tpl, FOREST_CHUNK_TILE_PX, 1, meta.sizeJitter);
+    const ancho = Math.max(FOREST_CHUNK_TILE_PX * 0.46, Math.round(alto * meta.aspecto));
+    const dx = lx - ancho * 0.5;
+    const dy = ly - alto + alto * 0.08;
+    const source = def.sourceImage;
+    if (source && source.image && source.width > 0 && source.height > 0) {
+      const gw = Math.max(1, def.gridW || def.grid || source.width);
+      const gh = Math.max(1, def.gridH || def.grid || source.height);
+      const sxScale = ancho / gw;
+      const syScale = alto / gh;
+      g.drawImage(
+        source.image,
+        source.x, source.y, source.width, source.height,
+        dx + (Number(source.offsetX) || 0) * sxScale,
+        dy + (Number(source.offsetY) || 0) * syScale,
+        source.width * sxScale,
+        source.height * syScale
+      );
+    } else if (Array.isArray(def.pixels) && def.pixels.length) {
+      const bmp = getSpriteSourceBitmap(meta.claveArteBosque, def.pixels, def.gridW || def.grid || 9, def.gridH || def.grid || 9);
+      if (bmp && bmp.cv) {
+        g.drawImage(bmp.cv, 0, 0, bmp.w, bmp.h, dx, dy, ancho, alto);
+      }
+    }
+  }
+  return _tinteSequiaPaso > 0 ? _lienzoConTinteSequia(cv) : cv;
+}
+
 function drawTreesVisible() {
   const tileSize = getTileSize();
   // Use shared pixel templates declared globally
@@ -30170,6 +30262,61 @@ function drawTreesVisible() {
   // resoluble: sí que es resoluble una muchedumbre de copas de 1-2 píxeles.
   // El muestreo determinista no cambia entre fotogramas, evita parpadeos y se
   // desactiva progresivamente al acercar.
+  const _forestLib = window.ENTITY_PIXEL_LIBRARY;
+  const _forestLibCount = _forestLib ? Object.keys(_forestLib).length : 0;
+  if (!window._forestCellMetaCache ||
+      window._forestCellMetaCols !== COLS ||
+      window._forestCellMetaRows !== ROWS ||
+      window._forestCellMetaLibCount !== _forestLibCount) {
+    window._forestCellMetaCache = new Map();
+    window._forestCellMetaCols = COLS;
+    window._forestCellMetaRows = ROWS;
+    window._forestCellMetaLibCount = _forestLibCount;
+  }
+  const _forestMetaCache = window._forestCellMetaCache;
+
+  if (viewMode === 'ortho' && zoom < 0.78) {
+    const chunkVer = COLS + '|' + ROWS + '|' + _forestLibCount + '|' + _tinteSequiaPaso + '|' + entityTreeCells.size;
+    if (!window._forestChunkCache || window._forestChunkCacheVer !== chunkVer) {
+      window._forestChunkCache = new Map();
+      window._forestChunkCacheVer = chunkVer;
+    }
+    const chunkCache = window._forestChunkCache;
+    const cc0 = Math.max(0, Math.floor(minC / FOREST_CHUNK_CELLS));
+    const cc1 = Math.min(Math.floor((COLS - 1) / FOREST_CHUNK_CELLS), Math.floor(maxC / FOREST_CHUNK_CELLS));
+    const cr0 = Math.max(0, Math.floor(minR / FOREST_CHUNK_CELLS));
+    const cr1 = Math.min(Math.floor((ROWS - 1) / FOREST_CHUNK_CELLS), Math.floor(maxR / FOREST_CHUNK_CELLS));
+    const scaleRatio = tileSize / FOREST_CHUNK_TILE_PX;
+    const padDraw = FOREST_CHUNK_PAD * scaleRatio;
+    const chunkFullPx = (FOREST_CHUNK_CELLS * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD * 2) * scaleRatio;
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = true;
+    const chunkBuildStart = performance.now();
+    for (let cr = cr0; cr <= cr1; cr++) {
+      for (let cc = cc0; cc <= cc1; cc++) {
+        const key = cr * 1024 + cc;
+        let cv = chunkCache.get(key);
+        if (cv === undefined) {
+          if ((performance.now() - chunkBuildStart) < 5) {
+            cv = _buildForestChunkOrtho(cc, cr, entityTreeCells, TREE_TEMPLATES, _forestLib, _forestMetaCache);
+            chunkCache.set(key, cv);
+          } else {
+            continue;
+          }
+        }
+        if (cv) {
+          const wx = cc * FOREST_CHUNK_CELLS;
+          const wy = cr * FOREST_CHUNK_CELLS;
+          const sx = Math.round(camX + wx * tileSize - padDraw);
+          const sy = Math.round(camY + wy * tileSize - padDraw);
+          ctx.drawImage(cv, sx, sy, chunkFullPx, chunkFullPx);
+        }
+      }
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+    return;
+  }
+
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       if (tileBiome[r][c] !== 'forest') continue;
@@ -30216,7 +30363,7 @@ function drawTreesVisible() {
         const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[claveArteBosque];
         const materializado = !!(def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)));
         if (materializado) {
-          if (!veryLowDetail && r >= _treePlayerRow && (zoom >= 0.48 || pixiTerrainRenderer.isEnabled())) {
+          if (!veryLowDetail && r >= _treePlayerRow && zoom >= 0.48) {
             window._deferredForestTrees.push({
               arte: claveArteBosque,
               w: ancho,
@@ -30228,12 +30375,12 @@ function drawTreesVisible() {
               row: r,
               fase
             });
-          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85 && !pixiTerrainRenderer.isEnabled())) {
+          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.72)) {
             continue;
           } else {
             drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, {
               noShadow: true,
-              sway: 0.8,
+              sway: zoom < 0.72 ? 0 : 0.8,
               phase: fase,
               plantTint: true
             });

@@ -8,6 +8,7 @@ import {
 } from './save-repository.js';
 import EventManager from './event-manager.js';
 import { buildTreeAtlas } from './atlas-builder.js';
+import { radixSortByKey } from './render-soa-buffer.js';
 import {
   showProgressOverlay
 } from './game-engine-bootstrap-utils.js';
@@ -1324,6 +1325,7 @@ function invalidateTerrainChunks(c0, r0, c1, r1) {
 let _terrainOverviewCanvas = null;
 let _terrainOverviewDirty = true;
 let _terrainOverviewRevision = 0;
+let _terrainOverviewReadyRevision = 0;
 let _terrainOverviewBuildToken = 0;
 let _terrainOverviewBuilding = false;
 let _staticWorldOverviewCanvas = null;
@@ -1332,6 +1334,16 @@ let _staticWorldOverviewReady = false;
 let _staticWorldOverviewBuilding = false;
 let _staticWorldOverviewRevision = 0;
 let _staticWorldOverviewTimer = 0;
+// Versión del arte de entidades con la que se coció el atlas. Si cambia (llegan
+// recortes de árboles/edificios en diferido), hay que volver a cocerlo o el mapa
+// lejano se queda con los respaldos (manchas) del arranque.
+let _staticWorldOverviewArtVersion = -1;
+// Tipos que NO se cuecen en el atlas: se mueven y animan, así que se dibujan
+// vivos cada fotograma sobre el atlas. Los recursos sí se cuecen (apenas se
+// mueven); si se recogen, el atlas se rehace (ver `syncStaticOverviewResources`).
+const STATIC_OVERVIEW_LIVE_KINDS = new Set([
+  'npc', 'player', 'pet', 'horse', 'livestock', 'rabbit', 'fox'
+]);
 const TERRAIN_OVERVIEW_CELL_PX = 8;
 const TERRAIN_OVERVIEW_MAX_PIXELS = 16 * 1024 * 1024;
 function terrainOverviewCellSize() {
@@ -1344,12 +1356,51 @@ function terrainOverviewCellSize() {
 function markStaticWorldOverviewDirty() {
   _staticWorldOverviewRevision++;
   _staticWorldOverviewReady = false;
-  if (zoom < 0.48 && !pixiTerrainRenderer.isEnabled() && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
+  if (zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
     clearTimeout(_staticWorldOverviewTimer);
     _staticWorldOverviewTimer = setTimeout(() => {
       try { rebuildStaticWorldOverview(); } catch (e) {}
     }, 500);
   }
+}
+
+// El arte de entidades (árboles/edificios) llega en diferido: si el atlas ya
+// estaba cocido, se marca para rehacerse con los sprites definitivos.
+function invalidateStaticOverviewArt() {
+  try {
+    if (_staticWorldOverviewReady) markStaticWorldOverviewDirty();
+  } catch (e) {}
+}
+
+// Los recursos van cocidos en el atlas (son casi todos plantas fijas). Para que
+// recogerlos no deje "fantasmas" se compara de vez en cuando una huella barata
+// de la lista; recorrer 3.000 entidades en cada fotograma costaba más que el
+// propio mapa.
+let _staticOverviewResourceStamp = '';
+let _staticOverviewResourceCheckedAt = 0;
+function staticOverviewResourceFingerprint() {
+  let count = 0;
+  let hash = 0;
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i];
+    if (!e || e.kind !== 'resource') continue;
+    count++;
+    const x = (typeof e.x === 'number' ? e.x : e.col) | 0;
+    const y = (typeof e.y === 'number' ? e.y : e.row) | 0;
+    hash = (hash + (Math.imul(x, 73856093) ^ Math.imul(y, 19349663))) | 0;
+    if (e.subtype) hash = (hash + e.subtype.length) | 0;
+  }
+  return count + ':' + hash;
+}
+function syncStaticOverviewResources(now) {
+  if (zoom >= 0.48 || !_staticWorldOverviewReady) return;
+  if (now - _staticOverviewResourceCheckedAt < 900) return;
+  _staticOverviewResourceCheckedAt = now;
+  const stamp = staticOverviewResourceFingerprint();
+  if (_staticOverviewResourceStamp && stamp !== _staticOverviewResourceStamp) {
+    markStaticWorldOverviewDirty();
+  }
+  _staticOverviewResourceStamp = stamp;
 }
 
 function staticOverviewImageKeyForEntity(ent) {
@@ -1461,7 +1512,7 @@ async function rebuildStaticWorldOverview() {
   if (_staticWorldOverviewBuilding) return false;
   _staticWorldOverviewBuilding = true;
   const revision = ++_staticWorldOverviewRevision;
-  const cellPx = Math.max(1, Math.min(4, terrainOverviewCellSize()));
+  const cellPx = Math.max(1, Math.min(6, terrainOverviewCellSize()));
   const atlasView = viewMode;
   const isoTileW = 8;
   const isoTileH = isoTileW * ISO_RATIO;
@@ -1526,6 +1577,9 @@ async function rebuildStaticWorldOverview() {
     for (const ent of (entities || [])) {
       if (revision !== _staticWorldOverviewRevision) return false;
       if (!ent || ent._flyLoop || ent.subtype === 'soviet_fighter_jet') continue;
+      // Actores y recursos se dibujan vivos (se mueven/recogen): cocerlos aquí
+      // dejaba "fantasmas" en su posición de cuando se construyó el atlas.
+      if (STATIC_OVERVIEW_LIVE_KINDS.has(ent.kind)) continue;
       const key = staticOverviewImageKeyForEntity(ent);
       const x = Number.isFinite(ent.x) ? ent.x + 0.5 : (Number(ent.col) || 0) + 0.5;
       const y = Number.isFinite(ent.y) ? ent.y + 1 : (Number(ent.row) || 0) + 1;
@@ -1597,6 +1651,7 @@ async function rebuildStaticWorldOverview() {
     _staticWorldOverviewCanvas = canvas;
     _staticWorldOverviewView = atlasView;
     _staticWorldOverviewReady = true;
+    _staticWorldOverviewArtVersion = _versionArteEntidades;
     window._staticWorldOverviewObjects = painted;
     window._staticWorldOverviewMs = Math.round(performance.now() - started);
     console.log('[render] atlas estático lejano: ' + painted + ' imágenes en ' + window._staticWorldOverviewMs + ' ms');
@@ -1612,8 +1667,18 @@ async function rebuildStaticWorldOverview() {
   }
 }
 
-function drawStaticWorldOverview(targetCtx) {
-  if (zoom >= 0.48) return false;
+function ensureStaticWorldOverview() {
+  if (_staticWorldOverviewReady && _staticWorldOverviewArtVersion !== _versionArteEntidades) {
+    // El arte de árboles/edificios terminó de cargarse después de cocer el
+    // atlas: hay que rehacerlo para que el mapa lejano use los sprites reales.
+    _staticWorldOverviewRevision++;
+    _staticWorldOverviewReady = false;
+    clearTimeout(_staticWorldOverviewTimer);
+    _staticWorldOverviewTimer = setTimeout(() => {
+      _staticWorldOverviewTimer = 0;
+      try { rebuildStaticWorldOverview(); } catch (e) {}
+    }, 0);
+  }
   if (_staticWorldOverviewView !== viewMode || !_staticWorldOverviewReady || !_staticWorldOverviewCanvas) {
     if (!_staticWorldOverviewBuilding && !_staticWorldOverviewTimer) {
       _staticWorldOverviewTimer = setTimeout(() => {
@@ -1621,36 +1686,62 @@ function drawStaticWorldOverview(targetCtx) {
         rebuildStaticWorldOverview();
       }, 0);
     }
-    return false;
+    return null;
   }
+  return _staticWorldOverviewCanvas;
+}
+
+function stageStaticWorldOverviewInPixi() {
+  if (zoom >= 0.48 || viewMode !== 'ortho') return false;
+  const atlas = ensureStaticWorldOverview();
+  if (!atlas) return false;
+  const cellPx = atlas._cellPixels || terrainOverviewCellSize();
+  const origin = worldToScreen(0, 0);
+  const size = getTileSize();
+  return pixiTerrainRenderer.stageOverviewLayer(
+    'objects',
+    atlas,
+    _snapPx(origin.x),
+    _snapPx(origin.y),
+    atlas.width * size / cellPx,
+    atlas.height * size / cellPx,
+    size > cellPx,
+    _staticWorldOverviewRevision
+  );
+}
+
+function drawStaticWorldOverview(targetCtx) {
+  if (zoom >= 0.48) return false;
+  const atlas = ensureStaticWorldOverview();
+  if (!atlas) return false;
   if (viewMode === 'iso') {
     const iso = getIsoTileSize();
-    const scaleX = iso.w / _staticWorldOverviewCanvas._isoTileW;
-    const scaleY = iso.h / _staticWorldOverviewCanvas._isoTileH;
+    const scaleX = iso.w / atlas._isoTileW;
+    const scaleY = iso.h / atlas._isoTileH;
     targetCtx.drawImage(
-      _staticWorldOverviewCanvas,
+      atlas,
       0, 0,
-      _staticWorldOverviewCanvas.width,
-      _staticWorldOverviewCanvas.height,
-      camX + _staticWorldOverviewCanvas._isoMinX * scaleX,
-      camY + _staticWorldOverviewCanvas._isoMinY * scaleY,
-      _staticWorldOverviewCanvas.width * scaleX,
-      _staticWorldOverviewCanvas.height * scaleY
+      atlas.width,
+      atlas.height,
+      camX + atlas._isoMinX * scaleX,
+      camY + atlas._isoMinY * scaleY,
+      atlas.width * scaleX,
+      atlas.height * scaleY
     );
     return true;
   }
-  const cellPx = _staticWorldOverviewCanvas._cellPixels || terrainOverviewCellSize();
+  const cellPx = atlas._cellPixels || terrainOverviewCellSize();
   const origin = worldToScreen(0, 0);
   const size = getTileSize();
   targetCtx.drawImage(
-    _staticWorldOverviewCanvas,
+    atlas,
     0, 0,
-    _staticWorldOverviewCanvas.width,
-    _staticWorldOverviewCanvas.height,
+    atlas.width,
+    atlas.height,
     _snapPx(origin.x),
     _snapPx(origin.y),
-    _staticWorldOverviewCanvas.width * size / cellPx,
-    _staticWorldOverviewCanvas.height * size / cellPx
+    atlas.width * size / cellPx,
+    atlas.height * size / cellPx
   );
   return true;
 }
@@ -2325,6 +2416,7 @@ function rebuildTerrainOverview() {
     }
     _terrainOverviewCanvas = canvas;
     _terrainOverviewDirty = false;
+    _terrainOverviewReadyRevision++;
     return true;
   } catch (e) {
     console.warn('[terreno] no se pudo reconstruir el overview', e);
@@ -2381,6 +2473,7 @@ function scheduleTerrainOverviewRebuild() {
       }
       _terrainOverviewCanvas = canvas;
       _terrainOverviewDirty = false;
+      _terrainOverviewReadyRevision++;
       _terrainOverviewBuilding = false;
     } catch (e) {
       _terrainOverviewBuilding = false;
@@ -2390,8 +2483,11 @@ function scheduleTerrainOverviewRebuild() {
   setTimeout(buildBatch, 0);
 }
 
-function drawTerrainOverview(targetCtx, W, H, force = false) {
-  if ((!force && zoom >= 0.82) || window.currentInterior) return false;
+// Devuelve el lienzo general del mundo si está listo; si no, deja programada su
+// reconstrucción incremental. Lo comparten el volcado a Canvas 2D y la subida a
+// Pixi, para que ambos caminos usen exactamente el mismo mapa.
+function ensureTerrainOverviewCanvas(force = false) {
+  if ((!force && zoom >= 0.82) || window.currentInterior) return null;
   const cellPx = terrainOverviewCellSize();
   const expectedW = COLS * cellPx;
   const expectedH = ROWS * cellPx;
@@ -2400,8 +2496,35 @@ function drawTerrainOverview(targetCtx, W, H, force = false) {
     _terrainOverviewCanvas.height === expectedH;
   if (_terrainOverviewDirty || !overviewMatchesWorld) {
     scheduleTerrainOverviewRebuild();
-    if (!overviewMatchesWorld) return false;
+    if (!overviewMatchesWorld) return null;
   }
+  return _terrainOverviewCanvas;
+}
+
+function stageTerrainOverviewInPixi() {
+  if (zoom >= 0.82 || window.currentInterior || viewMode !== 'ortho') return false;
+  const overview = ensureTerrainOverviewCanvas();
+  if (!overview) return false;
+  const cellPx = overview._cellPixels || terrainOverviewCellSize();
+  const origin = worldToScreen(0, 0);
+  const size = getTileSize();
+  return pixiTerrainRenderer.stageOverviewLayer(
+    'terrain',
+    overview,
+    _snapPx(origin.x),
+    _snapPx(origin.y),
+    overview.width * size / cellPx,
+    overview.height * size / cellPx,
+    false,
+    _terrainOverviewReadyRevision
+  );
+}
+
+function drawTerrainOverview(targetCtx, W, H, force = false) {
+  if ((!force && zoom >= 0.82) || window.currentInterior) return false;
+  const overview = ensureTerrainOverviewCanvas(force);
+  if (!overview) return false;
+  const cellPx = terrainOverviewCellSize();
   targetCtx.save();
   targetCtx.imageSmoothingEnabled = false;
   if (viewMode === 'iso') {
@@ -2413,16 +2536,16 @@ function drawTerrainOverview(targetCtx, W, H, force = false) {
     );
   }
   if (viewMode === 'iso') {
-    targetCtx.drawImage(_terrainOverviewCanvas, 0, 0);
+    targetCtx.drawImage(overview, 0, 0);
   } else {
     const origin = worldToScreen(0, 0);
     const size = getTileSize();
     targetCtx.drawImage(
-      _terrainOverviewCanvas,
-      0, 0, _terrainOverviewCanvas.width, _terrainOverviewCanvas.height,
+      overview,
+      0, 0, overview.width, overview.height,
       _snapPx(origin.x), _snapPx(origin.y),
-      _terrainOverviewCanvas.width * size / cellPx,
-      _terrainOverviewCanvas.height * size / cellPx
+      overview.width * size / cellPx,
+      overview.height * size / cellPx
     );
   }
   targetCtx.restore();
@@ -11643,7 +11766,7 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
       ctx.save();
       ctx.imageSmoothingEnabled = reducing;
       if (reducing) {
-        try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+        try { ctx.imageSmoothingQuality = zoom < 0.6 ? 'medium' : 'high'; } catch (e) {}
       }
       const shear = (Math.max(-8, Math.min(8, Number(bendPx) || 0))) / Math.max(1, dh);
       ctx.translate(dx, dy + dh);
@@ -11660,7 +11783,7 @@ function drawSourceImageSprite(def, dx, dy, dw, dh, bendPx) {
       const previousQuality = ctx.imageSmoothingQuality;
       ctx.imageSmoothingEnabled = reducing;
       if (reducing) {
-        try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+        try { ctx.imageSmoothingQuality = zoom < 0.6 ? 'medium' : 'high'; } catch (e) {}
       }
       drawSourceTexture(source, contentX, contentY, contentW, contentH);
       ctx.imageSmoothingEnabled = previousSmoothing;
@@ -11769,6 +11892,21 @@ function getSpriteBitmap(name, gw, gh, tw, th, pixels) {
 
 // Draw a registered sprite centered at world coords (x,y) using caches or pixel defs
 // options.ent  → entidad asociada (necesario para los ajustes del modo debug)
+let _shadowSpriteCanvas = null;
+function _getShadowSpriteCanvas() {
+  if (_shadowSpriteCanvas) return _shadowSpriteCanvas;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,0.28)';
+  g.beginPath();
+  g.ellipse(32, 16, 30, 14, 0, 0, Math.PI * 2);
+  g.fill();
+  _shadowSpriteCanvas = c;
+  return c;
+}
+
 function drawEntitySpriteAt(name, x, y, w, h, options) {
   try {
     const dbgEnt = (options && options.ent) ? options.ent : null;
@@ -11803,7 +11941,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
     // siendo imágenes reales. Aquí sólo se escala la región residente; se evita
     // save/restore, sombra, balanceo, textura de sequía, volumen y cachés de
     // tamaño temporales. Es el equivalente a "cargar una vez y luego mostrar".
-    if (zoom < 0.48 && !pixiTerrainRenderer.isEnabled()) {
+    if (zoom < 0.48) {
       const fastDef = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[name];
       const source = fastDef && fastDef.sourceImage;
       if (source && source.image && source.width > 0 && source.height > 0) {
@@ -11835,10 +11973,9 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
       try {
         const sx = x;
         const sy = y - Math.max(drawH * 0.06, 0.25);
-        ctx.fillStyle = 'rgba(0,0,0,0.28)';
-        ctx.beginPath();
-        ctx.ellipse(sx, sy, Math.max(0.15, drawW * 0.45), Math.max(0.10, drawH * 0.08), 0, 0, Math.PI * 2);
-        ctx.fill();
+        const rx = Math.max(0.15, drawW * 0.45);
+        const ry = Math.max(0.10, drawH * 0.08);
+        ctx.drawImage(_getShadowSpriteCanvas(), sx - rx, sy - ry, rx * 2, ry * 2);
       } catch (e) {}
     }
 
@@ -11887,7 +12024,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
         // ritmo) y la fuerza del viento es global.
         let swayPx = 0;
         let swaySpan = 0;
-        if (options && options.sway) {
+        if (options && options.sway && zoom >= 0.72) {
           const wind = windStrength();
           const phase = Number(options.phase) || 0;
           const amp = (Number.isFinite(options.sway) ? options.sway : 1.8) * wind;
@@ -11896,7 +12033,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
         }
         if (dbgAlpha !== 1) ctx.globalAlpha = dbgAlpha;
         // Atajo rápido: sprite ya rasterizado en un lienzo → un solo drawImage.
-        if (!(options && options.sway)) {
+        if (!(options && options.sway && zoom >= 0.72)) {
           if (def.sourceImage && !plantTint &&
               drawSourceImageSprite(def, _snapPx(x - spriteW / 2), _snapPx(y - spriteH + drawH * 0.08), spriteW, spriteH, 0)) {
             try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
@@ -12617,6 +12754,7 @@ function ensureLazyViewCrop(def) {
         }
       }
       try { _versionArteEntidades++; } catch (e) {}
+      invalidateStaticOverviewArt();
       return bitmap;
     })
     .catch(error => {
@@ -13052,6 +13190,7 @@ async function cargarVistasDeEntidades() {
     try { rebuildMapCacheDebounced(40); } catch (e) {}
     console.log('[vistas] ' + registradas + ' vistas de entidad registradas desde PNG');
   }
+  invalidateStaticOverviewArt();
   // Los recortes permanecen perezosos. Materializar los ~200 ImageBitmap durante
   // la pantalla de carga retenía decenas de MB y repetía el trabajo de todas las
   // épocas antes de que el jugador viera una sola entidad.
@@ -18587,7 +18726,7 @@ function drawBuilding(col, row, type, alpha) {
       // hoja de arte). Dibujar aquí el alzado de frente es lo que hacía que los
       // edificios pareciesen recortes planos y, al ganarle volumen, tiendas de
       // campaña. Se puede apagar: `MESO_DEBUG.testDraw.vistas({ superior:false })`.
-      if (viewMode === 'ortho' && (zoom >= 0.6 || pixiTerrainRenderer.isEnabled()) && VISTAS.superior && !PLANTA_SKIP.has(type)) {
+      if (viewMode === 'ortho' && zoom >= 0.6 && VISTAS.superior && !PLANTA_SKIP.has(type)) {
         const def = window.ENTITY_PIXEL_LIBRARY[useKey];
         if (def && Array.isArray(def.pixels) && def.pixels.length) {
           try {
@@ -18619,7 +18758,7 @@ function drawBuilding(col, row, type, alpha) {
       }
       // A distancia se conserva SIEMPRE la silueta del sprite. El ahorro viene de
       // omitir animación y sombra, no de sustituir el edificio por rectángulos.
-      const spriteOptions = ((zoom < 0.48 && !pixiTerrainRenderer.isEnabled()) || type === 'house_isolated')
+      const spriteOptions = (zoom < 0.48 || type === 'house_isolated')
         ? _SPRITE_OPTS_BUILDING_NOSHADOW
         : _SPRITE_OPTS_BUILDING;
       drawEntitySpriteAt(useKey, x + W * 0.5, spriteAnchorY, spriteW, spriteH, spriteOptions);
@@ -18853,7 +18992,7 @@ function drawBuilding(col, row, type, alpha) {
   }
 
   if (spriteKey && !PATH_BUILDING_TYPES.has(type)) {
-    const opts = zoom < 0.48 && !pixiTerrainRenderer.isEnabled() ? _SPRITE_OPTS_BUILDING_NOSHADOW : _SPRITE_OPTS_BUILDING;
+    const opts = zoom < 0.48 ? _SPRITE_OPTS_BUILDING_NOSHADOW : _SPRITE_OPTS_BUILDING;
     drawEntitySpriteAt(spriteKey, x + W * 0.5, y + H, W, H, opts);
     ctx.restore();
     return;
@@ -21362,7 +21501,7 @@ function pintarAvisoDeAccion(dt) {
     const quiere = !!(objetivo && objetivo.showPrompt !== false && objetivo.showTip !== false &&
       window._gameStarted && !editMode && !worldMapOverlayVisible &&
       !window.currentInterior && !isCinematicActive() &&
-      !_focoEntidad && !_focoDetalle);
+      !_focoEntidad && !_focoDetalle && zoom >= 0.48);
     if (quiere) {
       const texto = String(objetivo.actionText || objetivo.prompt || objetivo.name || '').trim();
       if (texto) _avisoTexto = texto;
@@ -21679,8 +21818,8 @@ function render(frame = null) {
   // low-detail mode when zoomed out, or when camera is moving AND we're not close to the world
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
   const fullSpriteDetail = pixiTerrainRenderer.isEnabled();
-  const lowDetail = zoom < 0.48 && !fullSpriteDetail;
-  const veryLowDetail = zoom < 0.30 && !fullSpriteDetail;
+  const lowDetail = zoom < 0.48;
+  const veryLowDetail = zoom < 0.30;
   const terrainLowDetail = zoom < 0.82;
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
@@ -22766,7 +22905,9 @@ function render(frame = null) {
   const cacheCompleta = _terrainChunked || (_mcAlDia &&
     !window._terrainCachePartial &&
     !_rebuildMapAsyncRunning);
-  const _overviewTerrain = drawTerrainOverview(ctx, W, H);
+  const _overviewTerrain = (viewMode === 'ortho' && _pixiTerrainFrame)
+    ? stageTerrainOverviewInPixi()
+    : drawTerrainOverview(ctx, W, H);
   if (fullSpriteDetail && window._holdReadyForStart && !window.currentInterior &&
       (!_overviewTerrain || _terrainOverviewDirty || _terrainOverviewBuilding)) return;
   let _terrainCached = zoom >= 0.82 && !_overviewTerrain &&
@@ -23034,13 +23175,15 @@ function render(frame = null) {
   }
   // El atlas estático no sustituye el mundo: omitía actores y variantes reales.
   // Se conserva el renderer normal; sólo las texturas usan LOD automáticos.
-  const _staticOverviewActive = zoom < 0.48 && drawStaticWorldOverview(ctx);
+  try { syncStaticOverviewResources(now); } catch (e) {}
+  const _staticOverviewActive = false;
   if (_pixiTerrainFrame) {
     ctx = pixiTerrainRenderer.beginSprites(ctx, W, H, {
       zoom,
+      iso: viewMode === 'iso',
       interior: !!window.currentInterior,
       overlay: worldMapOverlayVisible || observatory.estaAbierto(),
-      pixelated: PIXELADO.activo && zoom >= 0.30
+      pixelated: PIXELADO.activo && zoom >= 0.48
     });
   }
 
@@ -23141,14 +23284,7 @@ function render(frame = null) {
     const ey = (typeof E.y === 'number') ? E.y : (E.row || 0);
     return (viewMode === 'iso') ? (ex + ey) : ey;
   };
-  const _sortEntities = (list) => list.sort((A, B) => {
-    const d = _entitySortKey(A) - _entitySortKey(B);
-    if (Math.abs(d) > 0.0001) return d;
-    const ax = (typeof A.x === 'number') ? A.x : (A.col || 0);
-    const bx = (typeof B.x === 'number') ? B.x : (B.col || 0);
-    if (Math.abs(ax - bx) > 0.0001) return ax - bx;
-    return String(A.id || '').localeCompare(String(B.id || ''));
-  });
+  const _sortEntities = (list) => radixSortByKey(list, _entitySortKey);
   let _lodSkippedEntities = 0;
   const _entityList = window.currentInterior ? (() => {
     _entityVisibleScratch.length = 0;
@@ -23160,16 +23296,21 @@ function render(frame = null) {
     const out = _entityVisibleScratch;
     out.length = 0;
     if (_staticOverviewActive) {
-      const px = player.x || 0;
-      const py = player.y || 0;
-      const nearbyRadius = zoom <= 0.24 ? 10 : 14;
+      // A zoom lejano el atlas ya trae árboles y edificios cocidos. Los actores,
+      // animales y recursos NO se cuecen (se mueven/recogen), así que se dibujan
+      // vivos en TODO el encuadre: antes sólo se veían los que estaban a 10-14
+      // celdas del jugador y el resto del mundo parecía vacío.
+      const c0 = minC - 2, c1 = maxC + 2, r0 = minR - 2, r1 = maxR + 2;
       for (let i = 0; i < _entitySource.length; i++) {
         const e = _entitySource[i];
         if (!e || npcOcultoEnRefugio(e)) continue;
-        if (e.kind === 'tree' || e.kind === 'ambient') continue;
+        // Lo que ya está cocido en el atlas (árboles, recursos, ambiente) no se
+        // recorre ni se ordena cada fotograma: sólo los actores vivos y animados.
+        if (!STATIC_OVERVIEW_LIVE_KINDS.has(e.kind)) continue;
         const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
         const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
-        if (Math.abs(ex - px) <= nearbyRadius && Math.abs(ey - py) <= nearbyRadius) out.push(e);
+        if (ex < c0 || ex > c1 || ey < r0 || ey > r1) continue;
+        out.push(e);
       }
       return _sortEntities(out);
     }
@@ -23217,10 +23358,10 @@ function render(frame = null) {
     if (typeof ent.y !== 'number') ent.y = ent.row;
     if (_staticOverviewActive && ['tree', 'ambient'].includes(ent.kind) &&
         !ent._flyLoop && ent.subtype !== 'soviet_fighter_jet') return;
+    const tileSize = getTileSize();
     // compute a conservative center-based visibility test to avoid drawing
     // entities whose visual bounds do not intersect the canvas.
     const center = worldToScreen((ent.x || 0) + 0.5, (ent.y || 0) + 0.5);
-    const tileSize = getTileSize();
     // estimate visual radius (px) for the entity — scale with entity.size when present
     const estRadius = Math.max(24, Math.round(tileSize * (ent.size || 1) * 1.4));
     const isOffscreen = (center.x + estRadius < -24 || center.x - estRadius > W + 24 || center.y + estRadius < -24 || center.y - estRadius > H + 24);
@@ -23264,18 +23405,6 @@ function render(frame = null) {
       // Si la partida antigua contiene una montaña guardada, se conserva la
       // simplificación histórica y no se duplica sobre el relieve del terreno.
       if (ent.subtype === 'mountain') return;
-      if (veryLowDetail) {
-        const color = ent.subtype === 'wood' ? '#9B6840'
-          : (ent.subtype === 'stone' ? '#B9B4AA' : '#D2B65A');
-        ctx.save();
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.72;
-        ctx.beginPath();
-        ctx.arc(x + tileSize * 0.5, y + tileSize * 0.62, Math.max(0.45, tileSize * 0.10), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-        return;
-      }
       const subtype = ent.subtype;
       const canAnimatePickup = !!ent._pickupAnimated && isGroundPickupResourceSubtype(subtype);
       const pickupPhase = (ent._dropSeed !== undefined ? ent._dropSeed : Math.random()) * Math.PI * 2;
@@ -23552,19 +23681,6 @@ function render(frame = null) {
       }
       if (canAnimatePickup) ctx.restore();
     } else if (ent.kind === 'player') {
-      if (lowDetail) {
-        try {
-          const cx = x + tileSize * 0.5;
-          const cy = y + tileSize * 0.62;
-          ctx.save();
-          ctx.fillStyle = 'rgba(235,210,170,0.95)';
-          ctx.beginPath();
-          ctx.arc(cx, cy, Math.max(0.65, tileSize * 0.11), 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        } catch (e) {}
-        return;
-      }
       // draw NPC using character pixels if a palette is present so NPCs look like the player
         const tileSize = getTileSize();
       if (isOffscreen) return;
@@ -23631,8 +23747,13 @@ function render(frame = null) {
                 }
               } else {
                 ent._swimming = ent._swimming || false;
-                const _animNpc = characterAnimState(ent, now);
-                drawCharacterPixels(ctx, palette, px, py, scale, { dir, frame: walkFrame, anim: _animNpc });
+                // A zoom lejano (mapa general) los aldeanos miden dos píxeles:
+                // animar cada uno obliga a rehacer su lienzo de muñeco todo el
+                // rato. Se congela la pose base y la caché acierta siempre.
+                const _animNpc = _staticOverviewActive ? null : characterAnimState(ent, now);
+                drawCharacterPixels(ctx, palette, px, py, scale, _staticOverviewActive
+                  ? { dir, frame: 0 }
+                  : { dir, frame: walkFrame, anim: _animNpc });
                 // Guardia de puerta: la armadura (casco, coraza y arma) se pinta
                 // ENCIMA del mismo sprite del personaje, en las mismas coordenadas.
                 if (ent.armored) {
@@ -23785,16 +23906,7 @@ function render(frame = null) {
       const tileSizeH = getTileSize();
       const offPadH = viewMode === 'iso' ? Math.max(30, isoSize.w) : Math.max(30, tileSizeH);
       if (x < -offPadH || x > W + offPadH || y < -offPadH || y > H + offPadH) return;
-      if (lowDetail) {
-        ctx.save();
-        ctx.fillStyle = '#B68A57';
-        ctx.beginPath();
-        ctx.ellipse(x + tileSizeH * 0.5, y + tileSizeH * 0.65, Math.max(0.7, tileSizeH * 0.18), Math.max(0.45, tileSizeH * 0.09), 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-        return;
-      }
-      const anchoH = Math.max(20, tileSizeH * (ent.size || 1.5));
+      const anchoH = Math.max(1, tileSizeH * (ent.size || 1.5));
       const cxH = x + tileSizeH * 0.5;
       const cyH = y + tileSizeH * 0.92;
       const miraIzq = !!(ent.moveTarget && ent.moveTarget.x < ent.x) || (ent._lastX !== undefined && ent.x < ent._lastX);
@@ -23861,18 +23973,7 @@ function render(frame = null) {
       const tileSize = getTileSize();
       const offPad = viewMode === 'iso' ? Math.max(24, isoSize.w) : Math.max(24, tileSize);
       if (x < -offPad || x > W + offPad || y < -offPad || y > H + offPad) return;
-      if (lowDetail) {
-        try {
-          ctx.save();
-          ctx.fillStyle = '#9A5A39';
-          ctx.beginPath();
-          ctx.ellipse(x + tileSize * 0.5, y + tileSize * 0.62, Math.max(0.65, tileSize * 0.12), Math.max(0.45, tileSize * 0.08), 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        } catch (e) {}
-        return;
-      }
-      const baseW = Math.max(14, tileSize * Math.max(0.75, ent.size || 0.8));
+      const baseW = Math.max(1, tileSize * Math.max(0.75, ent.size || 0.8));
       const baseH = baseW;
       const cx = x + tileSize * 0.5;
       const cyBase = y + tileSize * 0.6;
@@ -24435,12 +24536,6 @@ function render(frame = null) {
       const offPad = viewMode === 'iso' ? Math.max(24, isoSize.w) : Math.max(24, tileSize);
       if (gx < -offPad || gx > W + offPad || gy < -offPad || gy > H + offPad) return;
       
-      if (lowDetail) {
-        ctx.fillStyle = '#333';
-        ctx.fillRect(gx + tileSize * 0.3, gy + tileSize * 0.5, tileSize * 0.4, tileSize * 0.3);
-        return;
-      }
-      
       // ── La lápida es un SPRITE (clave `tumba`) ────────────────────────────
       // Antes los píxeles de la cruz y su relleno estaban aquí dentro, así que
       // la tumba no existía en la librería del motor: no salía en el editor de
@@ -24985,7 +25080,7 @@ function render(frame = null) {
   // Al alejar a mapa completo el filtro mezcla y vuelve a escalar el lienzo entero
   // en cada frame, pero sus bloques de 2 px ya no se distinguen. Se evita esa
   // pasada; al volver a zoom legible reaparece sin reconstruir ninguna caché.
-  try { if (zoom >= 0.30) aplicarPixeladoMundo(); } catch (e) {}
+  try { if (zoom >= 0.48 || !pixiTerrainRenderer.isEnabled()) aplicarPixeladoMundo(); } catch (e) {}
   _mark('filtro');
 
   // ── SPRITES Y TEXTOS QUE NO SE FILTRAN ─────────────────────────────────
@@ -31088,6 +31183,93 @@ function dibujarArbolArteDirecto(clave, cx, cyBase, ancho, alto, fase, staticFra
   } catch (e) { return false; }
 }
 
+const FOREST_CHUNK_CELLS = 16;
+const FOREST_CHUNK_TILE_PX = 24;
+const FOREST_CHUNK_PAD = 40;
+
+function _buildForestChunkOrtho(cc, cr, entityTreeCells, TREE_TEMPLATES, forestLib, metaCache) {
+  const r0 = cr * FOREST_CHUNK_CELLS;
+  const r1 = Math.min(ROWS - 1, r0 + FOREST_CHUNK_CELLS - 1);
+  const c0 = cc * FOREST_CHUNK_CELLS;
+  const c1 = Math.min(COLS - 1, c0 + FOREST_CHUNK_CELLS - 1);
+  const items = [];
+  for (let r = r0; r <= r1; r++) {
+    const rowBiome = tileBiome[r];
+    if (!rowBiome) continue;
+    for (let c = c0; c <= c1; c++) {
+      if (rowBiome[c] !== 'forest') continue;
+      const cellKey = r * COLS + c;
+      if (entityTreeCells.has(cellKey)) continue;
+      let meta = metaCache.get(cellKey);
+      if (meta === undefined) {
+        const rnd = worldTileNoise(c, r, 0, 0);
+        if (worldTileNoise(c, r, 97, 101) >= 0.5 || rnd < GRAPHICS_CONFIG.treeSkip.near) {
+          metaCache.set(cellKey, null);
+          continue;
+        }
+        const idxForest = pickForestTreeTemplateIndex('birch', c, r);
+        const tplIndex = Math.max(0, Math.min(TREE_TEMPLATES.length - 1, idxForest));
+        const tpl = TREE_TEMPLATES[tplIndex];
+        const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
+        const jitterNoise = worldTileNoise(c, r, 5, 6) - 0.5;
+        const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
+          ? arteDeArbolPara('tree' + idxForest, c, r)
+          : null;
+        const aspecto = claveArteBosque
+          ? Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)))
+          : 1;
+        const fase = treeSwayPhase(c, r);
+        meta = { tplIndex, tpl, sizeJitter, jitterNoise, claveArteBosque, aspecto, fase };
+        metaCache.set(cellKey, meta);
+      } else if (meta === null) {
+        continue;
+      }
+      if (!meta.claveArteBosque) continue;
+      const def = forestLib && forestLib[meta.claveArteBosque];
+      if (!def || (!def.sourceImage && (!Array.isArray(def.pixels) || !def.pixels.length))) continue;
+      items.push({ c, r, meta, def });
+    }
+  }
+  if (!items.length) return null;
+  const size = FOREST_CHUNK_CELLS * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD * 2;
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const g = cv.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  try { g.imageSmoothingQuality = 'medium'; } catch (e) {}
+  for (let i = 0; i < items.length; i++) {
+    const { c, r, meta, def } = items[i];
+    const lx = (c - c0) * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD + FOREST_CHUNK_TILE_PX * 0.5 + Math.floor(meta.jitterNoise * FOREST_CHUNK_TILE_PX * 0.18);
+    const ly = (r - r0) * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD + FOREST_CHUNK_TILE_PX;
+    const alto = alturaArteArbol(meta.tpl, FOREST_CHUNK_TILE_PX, 1, meta.sizeJitter);
+    const ancho = Math.max(FOREST_CHUNK_TILE_PX * 0.46, Math.round(alto * meta.aspecto));
+    const dx = lx - ancho * 0.5;
+    const dy = ly - alto + alto * 0.08;
+    const source = def.sourceImage;
+    if (source && source.image && source.width > 0 && source.height > 0) {
+      const gw = Math.max(1, def.gridW || def.grid || source.width);
+      const gh = Math.max(1, def.gridH || def.grid || source.height);
+      const sxScale = ancho / gw;
+      const syScale = alto / gh;
+      g.drawImage(
+        source.image,
+        source.x, source.y, source.width, source.height,
+        dx + (Number(source.offsetX) || 0) * sxScale,
+        dy + (Number(source.offsetY) || 0) * syScale,
+        source.width * sxScale,
+        source.height * syScale
+      );
+    } else if (Array.isArray(def.pixels) && def.pixels.length) {
+      const bmp = getSpriteSourceBitmap(meta.claveArteBosque, def.pixels, def.gridW || def.grid || 9, def.gridH || def.grid || 9);
+      if (bmp && bmp.cv) {
+        g.drawImage(bmp.cv, 0, 0, bmp.w, bmp.h, dx, dy, ancho, alto);
+      }
+    }
+  }
+  return _tinteSequiaPaso > 0 ? _lienzoConTinteSequia(cv) : cv;
+}
+
 function drawTreesVisible() {
   const tileSize = getTileSize();
   // Use shared pixel templates declared globally
@@ -31119,7 +31301,7 @@ function drawTreesVisible() {
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
   const fullSpriteDetail = pixiTerrainRenderer.isEnabled();
-  const veryLowDetail = zoom < 0.30 && !fullSpriteDetail;
+  const veryLowDetail = zoom < 0.30;
   let entityTreeCells = window._entityTreeCells;
   const shouldRebuildTreeCells =
     !entityTreeCells ||
@@ -31143,50 +31325,119 @@ function drawTreesVisible() {
   // resoluble: sí que es resoluble una muchedumbre de copas de 1-2 píxeles.
   // El muestreo determinista no cambia entre fotogramas, evita parpadeos y se
   // desactiva progresivamente al acercar.
+  const _forestLib = window.ENTITY_PIXEL_LIBRARY;
+  const _forestLibCount = _forestLib ? Object.keys(_forestLib).length : 0;
+  if (!window._forestCellMetaCache ||
+      window._forestCellMetaCols !== COLS ||
+      window._forestCellMetaRows !== ROWS ||
+      window._forestCellMetaLibCount !== _forestLibCount) {
+    window._forestCellMetaCache = new Map();
+    window._forestCellMetaCols = COLS;
+    window._forestCellMetaRows = ROWS;
+    window._forestCellMetaLibCount = _forestLibCount;
+  }
+  const _forestMetaCache = window._forestCellMetaCache;
+
+  if (viewMode === 'ortho' && zoom < 0.78) {
+    const chunkVer = COLS + '|' + ROWS + '|' + _forestLibCount + '|' + _tinteSequiaPaso + '|' + entityTreeCells.size;
+    if (!window._forestChunkCache || window._forestChunkCacheVer !== chunkVer) {
+      window._forestChunkCache = new Map();
+      window._forestChunkCacheVer = chunkVer;
+    }
+    const chunkCache = window._forestChunkCache;
+    const cc0 = Math.max(0, Math.floor(minC / FOREST_CHUNK_CELLS));
+    const cc1 = Math.min(Math.floor((COLS - 1) / FOREST_CHUNK_CELLS), Math.floor(maxC / FOREST_CHUNK_CELLS));
+    const cr0 = Math.max(0, Math.floor(minR / FOREST_CHUNK_CELLS));
+    const cr1 = Math.min(Math.floor((ROWS - 1) / FOREST_CHUNK_CELLS), Math.floor(maxR / FOREST_CHUNK_CELLS));
+    const scaleRatio = tileSize / FOREST_CHUNK_TILE_PX;
+    const padDraw = FOREST_CHUNK_PAD * scaleRatio;
+    const chunkFullPx = (FOREST_CHUNK_CELLS * FOREST_CHUNK_TILE_PX + FOREST_CHUNK_PAD * 2) * scaleRatio;
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = true;
+    const chunkBuildStart = performance.now();
+    for (let cr = cr0; cr <= cr1; cr++) {
+      for (let cc = cc0; cc <= cc1; cc++) {
+        const key = cr * 1024 + cc;
+        let cv = chunkCache.get(key);
+        if (cv === undefined) {
+          if ((performance.now() - chunkBuildStart) < 5) {
+            cv = _buildForestChunkOrtho(cc, cr, entityTreeCells, TREE_TEMPLATES, _forestLib, _forestMetaCache);
+            chunkCache.set(key, cv);
+          } else {
+            continue;
+          }
+        }
+        if (cv) {
+          const wx = cc * FOREST_CHUNK_CELLS;
+          const wy = cr * FOREST_CHUNK_CELLS;
+          const sx = Math.round(camX + wx * tileSize - padDraw);
+          const sy = Math.round(camY + wy * tileSize - padDraw);
+          ctx.drawImage(cv, sx, sy, chunkFullPx, chunkFullPx);
+        }
+      }
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+    return;
+  }
+
+  const _isIso = viewMode === 'iso';
+  const _iso = getIsoTileSize();
+  const _lodFactor = fullSpriteDetail || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.75;
+  const _baseH = _isIso ? _iso.h : tileSize;
+  const _baseW = _isIso ? _iso.w : tileSize;
+
   for (let r = minR; r <= maxR; r++) {
+    const rowBiome = tileBiome[r];
+    if (!rowBiome) continue;
     for (let c = minC; c <= maxC; c++) {
-      if (tileBiome[r][c] !== 'forest') continue;
-      if (entityTreeCells.has(r * COLS + c)) continue;
-      const rnd = worldTileNoise(c, r, 0, 0);
-      if (worldTileNoise(c, r, 97, 101) >= 0.5) continue;
-      if (rnd < GRAPHICS_CONFIG.treeSkip.near) continue;
+      if (rowBiome[c] !== 'forest') continue;
+      const cellKey = r * COLS + c;
+      if (entityTreeCells.has(cellKey)) continue;
+      let meta = _forestMetaCache.get(cellKey);
+      if (meta === undefined) {
+        const rnd = worldTileNoise(c, r, 0, 0);
+        if (worldTileNoise(c, r, 97, 101) >= 0.5 || rnd < GRAPHICS_CONFIG.treeSkip.near) {
+          _forestMetaCache.set(cellKey, null);
+          continue;
+        }
+        const idxForest = pickForestTreeTemplateIndex('birch', c, r);
+        const tplIndex = Math.max(0, Math.min(TREE_TEMPLATES.length - 1, idxForest));
+        const tpl = TREE_TEMPLATES[tplIndex];
+        const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
+        const jitterNoise = worldTileNoise(c, r, 5, 6) - 0.5;
+        const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
+          ? arteDeArbolPara('tree' + idxForest, c, r)
+          : null;
+        const aspecto = claveArteBosque
+          ? Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)))
+          : 1;
+        const fase = treeSwayPhase(c, r);
+        meta = { tplIndex, tpl, sizeJitter, jitterNoise, claveArteBosque, aspecto, fase };
+        _forestMetaCache.set(cellKey, meta);
+      } else if (meta === null) {
+        continue;
+      }
       const { x, y } = worldToScreen(c, r);
-      // choose a template and draw scaled pixel-art tree
-      const idxForest = pickForestTreeTemplateIndex('birch', c, r);
-      const tpl = TREE_TEMPLATES[Math.max(0, Math.min(TREE_TEMPLATES.length - 1, idxForest))];
-      // scale for iso/ortho with balanced proportions · cada árbol un poco
-      // distinto de tamaño (0,88-1,18) para que el bosque no parezca calcado
-      const iso = getIsoTileSize();
-      const lodFactor = fullSpriteDetail || zoom >= GRAPHICS_CONFIG.smoothingThreshold ? 1 : 0.75;
-      const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
-      let scale = viewMode === 'iso'
-        ? Math.max(0.08, (iso.w / 4.8) * lodFactor * sizeJitter)
-        : Math.max(0.08, (tileSize / 4.8) * lodFactor * sizeJitter);
-      // if template is hedge or grass (small indices near end), reduce scale
-      const tplIndex = TREE_TEMPLATES.indexOf(tpl);
+      const { tplIndex, tpl, sizeJitter, jitterNoise, claveArteBosque, aspecto, fase } = meta;
+      const iso = _iso;
+      const lodFactor = _lodFactor;
+      let scale = Math.max(0.08, (_baseW / 4.8) * lodFactor * sizeJitter);
       if (tplIndex === 5) scale = Math.max(1, Math.floor(scale * 0.95)); // hedge slightly smaller
       if (tplIndex === 6) scale = Math.max(1, Math.floor(scale * 0.6));  // grass tuft much smaller
       // Posición del tronco: la base del árbol apoya cerca del borde de abajo de
       // la celda (vale para iso y para ortogonal).
-      const jitterX = Math.floor((worldTileNoise(c, r, 5, 6) - 0.5) * (viewMode === 'iso' ? iso.w : tileSize) * 0.18);
-      const cx = Math.floor(x + (viewMode === 'iso' ? 0 : tileSize * 0.5) + jitterX);
-      const cy = Math.floor(y + (viewMode === 'iso' ? iso.h : tileSize) - 2);
+      const jitterX = Math.floor(jitterNoise * _baseW * 0.18);
+      const cx = Math.floor(x + (_isIso ? 0 : tileSize * 0.5) + jitterX);
+      const cy = Math.floor(y + (_isIso ? iso.h : tileSize) - 2);
       // Preferimos los recortes nuevos del editor. El render clásico sólo entra
       // cuando la variante nueva no existe o su bitmap aún no está materializado.
-      const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
-        ? arteDeArbolPara('tree' + idxForest, c, r)
-        : null;
       if (claveArteBosque) {
-        const base = viewMode === 'iso' ? iso.h : tileSize;
-        const baseEscala = viewMode === 'iso' ? iso.w : tileSize;
-        const alto = alturaArteArbol(tpl, baseEscala, lodFactor, sizeJitter);
-        const aspecto = Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)));
-        const ancho = Math.max(base * 0.46, Math.round(alto * aspecto));
-        const fase = treeSwayPhase(c, r);
-        const def = window.ENTITY_PIXEL_LIBRARY && window.ENTITY_PIXEL_LIBRARY[claveArteBosque];
+        const alto = alturaArteArbol(tpl, _baseW, lodFactor, sizeJitter);
+        const ancho = Math.max(_baseH * 0.46, Math.round(alto * aspecto));
+        const def = _forestLib && _forestLib[claveArteBosque];
         const materializado = !!(def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)));
         if (materializado) {
-          if (!veryLowDetail && r >= _treePlayerRow && (zoom >= 0.48 || fullSpriteDetail)) {
+          if (!veryLowDetail && r >= _treePlayerRow && zoom >= 0.48) {
             window._deferredForestTrees.push({
               arte: claveArteBosque,
               w: ancho,
@@ -31198,12 +31449,12 @@ function drawTreesVisible() {
               row: r,
               fase
             });
-          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.85 && !fullSpriteDetail)) {
+          } else if (dibujarArbolArteDirecto(claveArteBosque, cx, cy + 2, ancho, alto, fase, zoom < 0.72)) {
             continue;
           } else {
             drawEntitySpriteAt(claveArteBosque, cx, cy + 2, ancho, alto, {
               noShadow: true,
-              sway: 0.8,
+              sway: zoom < 0.72 ? 0 : 0.8,
               phase: fase,
               plantTint: true
             });

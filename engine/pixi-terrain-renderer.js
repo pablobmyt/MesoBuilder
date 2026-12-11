@@ -13,6 +13,8 @@ let initializing = false;
 let failed = false;
 let frameTerrain = [];
 let terrainContainer = null;
+let overviewContainer = null;
+const overviewLayers = new Map();
 let skySprite = null;
 let spriteRenderer = null;
 const spriteContexts = new WeakMap();
@@ -52,6 +54,7 @@ function isEnabled() {
 
 function beginFrame(options) {
   if (spriteRenderer) spriteRenderer.reset();
+  for (const record of overviewLayers.values()) record.sprite.visible = false;
   if (!canUse(options)) return false;
   frameTerrain = [];
   for (const record of chunkSprites.values()) record.sprite.visible = false;
@@ -92,7 +95,8 @@ async function initialize() {
       autoDensity: false,
       autoStart: false,
       backgroundAlpha: 0,
-      preference: 'webgl'
+      preference: 'webgl',
+      powerPreference: 'high-performance'
     });
     app.ticker.stop();
 
@@ -108,8 +112,9 @@ async function initialize() {
     const stage = new PIXI.Container();
     skySprite = new PIXI.Sprite(PIXI.Texture.from(skyCanvas));
     terrainContainer = new PIXI.Container();
+    overviewContainer = new PIXI.Container();
     skySprite.texture.source.scaleMode = 'linear';
-    stage.addChild(skySprite, terrainContainer);
+    stage.addChild(skySprite, terrainContainer, overviewContainer);
     app.stage = stage;
     spriteRenderer = createPixiSpriteRenderer(PIXI, app, failSprites);
     console.info('[pixi] Renderizador WebGL del terreno disponible');
@@ -126,14 +131,16 @@ async function initialize() {
 function beginSprites(context, width, height, options = {}) {
   let record = spriteContexts.get(context);
   const nativeContext = record ? record.native : context;
-  // Canvas wins at medium/near zoom. A frame with more than 9000 sprites also
-  // proved slower on GPU in the real Electron benchmark, so keep it in Canvas.
+  // Canvas 2D sigue ganando a zoom medio/cercano; a zoom lejano el mundo es un
+  // puñado de sprites (terreno + atlas + actores) y WebGL los compone de una vez.
+  const far = options.zoom < 0.48 && options.iso !== true;
   let previousSprites = 0;
   if (spriteRenderer) {
     try { previousSprites = Number(spriteRenderer.status().sprites) || 0; } catch (e) {}
   }
-  if (!canUse(options) || options.pixelated || options.zoom >= 0.10 ||
-      previousSprites > 9000 || !spriteRenderer) return nativeContext;
+  if (!canUse(options) || options.pixelated ||
+      (!far && (options.zoom >= 0.10 || previousSprites > 9000)) ||
+      !spriteRenderer) return nativeContext;
   if (app.screen.width !== width || app.screen.height !== height) app.renderer.resize(width, height);
   if (!record) {
     record = { native: nativeContext, wrapped: spriteRenderer.wrap(nativeContext) };
@@ -141,7 +148,9 @@ function beginSprites(context, width, height, options = {}) {
     spriteContexts.set(record.wrapped, record);
   }
   try {
-    if (spriteRenderer.begin(record.native, width, height) === false) return record.native;
+    // A zoom lejano el terreno y el atlas van directamente a Pixi: el lienzo 2D
+    // está vacío antes de los sprites, así que no hace falta copiarlo entero.
+    if (spriteRenderer.begin(record.native, width, height, { copyNative: !far }) === false) return record.native;
   } catch (error) {
     failSprites(error);
     return record.native;
@@ -347,6 +356,34 @@ function invalidateFullTerrain() {
   fullTerrainRevision++;
 }
 
+// Capas de "mapa lejano" (terreno general y atlas de objetos). Van una sola vez
+// a la GPU y se recolocan/escalan por sprite: a zoom lejano el mundo entero son
+// dos draw calls, no miles de operaciones de Canvas 2D.
+function stageOverviewLayer(id, canvas, x, y, width, height, smooth, revision = 0) {
+  if (!overviewContainer || !canvas) return false;
+  let record = overviewLayers.get(id);
+  if (!record || record.canvas !== canvas) {
+    if (record) {
+      overviewContainer.removeChild(record.sprite);
+      record.sprite.destroy({ texture: true, textureSource: true });
+    }
+    const sprite = new PIXI.Sprite(PIXI.Texture.from(canvas));
+    record = { canvas, sprite, revision: null };
+    overviewLayers.set(id, record);
+    overviewContainer.addChild(sprite);
+  }
+  if (record.revision !== revision) {
+    record.sprite.texture.source.update();
+    record.revision = revision;
+  }
+  record.sprite.texture.source.scaleMode = smooth ? 'linear' : 'nearest';
+  record.sprite.position.set(x, y);
+  record.sprite.width = width;
+  record.sprite.height = height;
+  record.sprite.visible = true;
+  return true;
+}
+
 function compose(options) {
   if (!canUse(options)) {
     suspend();
@@ -410,6 +447,7 @@ export {
   invalidateFullTerrain,
   suspend,
   stageFullTerrain,
+  stageOverviewLayer,
   stageTerrain,
   status
 };

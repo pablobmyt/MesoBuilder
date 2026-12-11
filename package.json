@@ -1,66 +1,28 @@
 {
   "name": "mesobuilder",
   "version": "0.1.0",
-  "description": "MesoBuilder - standalone desktop wrapper",
-  "main": "electron/main.js",
+  "description": "MesoBuilder - standalone desktop wrapper (Tauri v2)",
   "scripts": {
     "audit-sprites": "node tools/audit-sprites.js",
     "audit-urss-sprites": "node tools/audit-urss-sprites.js",
     "audit-assets": "node tools/audit-assets.js",
     "dev": "node scripts/dev-server.js",
     "syntax-check": "node tools/syntax_check.js",
-    "start-electron": "npx electron --js-flags=\"--max-old-space-size=4096\" .",
-    "start-electron-dev": "node scripts/start-electron-dev.js",
-    "start-electron-dev-limpio": "node scripts/clean-dev.js --hard && set MESOBUILDER_EXTERNAL_PATH=%CD% && set MESOBUILDER_CLEAR_CACHE=1 && npx electron --js-flags=\"--max-old-space-size=4096\" .",
-    "start-electron-pro": "node scripts/clean-dev.js && npm run package-win && start dist\\portable\\MesoBuilder.exe",
-    "package-win": "electron-builder --win portable --x64 && node scripts/clean-portable-output.js",
-    "clean-cache": "electron . --mesobuilder-clear-cache",
+    "tauri": "tauri",
+    "start": "node scripts/start-tauri-dev.js -p -e",
+    "start-tauri": "node scripts/start-tauri-dev.js -p -e",
+    "start-tauri-dev": "node scripts/start-tauri-dev.js",
+    "start-tauri-dev-limpio": "node scripts/clean-dev.js --hard && node scripts/start-tauri-dev.js -p -e",
+    "package-win": "tauri build",
+    "prepare-tauri-dist": "node scripts/prepare-tauri-dist.js",
     "pixel-editor": "node scripts/serve-pixel-editor.js",
     "editor": "node scripts/serve-entity-editor.js",
     "docs-index": "node tools/build-docs-index.mjs",
     "entity-index": "node tools/build-entity-index.mjs"
   },
   "devDependencies": {
-    "electron": "^26.0.0",
-    "electron-builder": "^26.0.0"
-  },
-  "build": {
-    "appId": "com.pablobmyt.mesobuilder",
-    "productName": "MesoBuilder",
-    "asar": true,
-    "directories": {
-      "output": "dist/portable"
-    },
-    "files": [
-      "index.html",
-      "game.js",
-      "styles.css",
-      "ui-kit.css",
-      "version.properties",
-      "package.json",
-      "*.md",
-      "docs/**/*",
-      "electron/**/*",
-      "engine/**/*",
-      "node_modules/pixi.js/dist/pixi.min.js",
-      "node_modules/pixi.js/dist/packages/unsafe-eval.min.js",
-      "data/**/*",
-      "!data/**/*.exe",
-      "!data/**/*.zip",
-      "!data/**/*.7z",
-      "miniJuegos/**/*"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "MesoBuilder.${ext}"
-    }
+    "@tauri-apps/cli": "^2.13.0",
+    "puppeteer-core": "^26.1.0"
   },
   "dependencies": {
     "pixi.js": "^8.14.3"
