@@ -175,7 +175,9 @@ function fijos() {
     { clave: 'CONEJO', grupo: 'Personajes y animales' },
     { clave: 'ZORRO', grupo: 'Personajes y animales' },
     { clave: 'statue', grupo: 'Edificios', nota: 'estatua para plazas; sprite editable por el usuario' },
-    { clave: 'observatory', grupo: 'Edificios', nota: 'recortes observatory_sup / observatory_iso' }
+    { clave: 'observatory', grupo: 'Edificios', nota: 'recortes observatory_sup / observatory_iso' },
+    { clave: 'amphora', grupo: 'Edificios', nota: 'ánfora de cobertura y decorado; sprite editable por el usuario' },
+    { clave: 'barrel', grupo: 'Edificios', nota: 'barril de cobertura y decorado; sprite editable por el usuario' }
   ];
   return lista.map(x => ({ ...x, origen: 'fijo' }));
 }

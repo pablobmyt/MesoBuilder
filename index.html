@@ -1346,7 +1346,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         load.style.background = '#120d08'; load.style.zIndex = 300000; load.style.color = '#FFD27A';
         load.setAttribute('role', 'status');
         load.setAttribute('aria-live', 'polite');
-        load.innerHTML = '<div class="game-loading-scene" aria-hidden="true"><img src="data/loading/mesopotamia-arrival.webp" alt=""><img src="data/loading/arrival-characters.png" alt=""></div><div class="game-loading-shade" aria-hidden="true"></div><div class="game-loading-content"><div class="game-loading-status" id="global-loading-msg">Cargando escena...</div><button type="button" class="game-loading-prompt" id="global-loading-prompt" hidden>Pulsa cualquier tecla para comenzar</button><div class="game-loading-note" id="global-loading-note">Preparando el mundo...</div></div>';
+        load.innerHTML = '<div class="game-loading-scene" aria-hidden="true"><img src="data/loading/mesopotamia-arrival.webp" alt=""></div><div class="game-loading-shade" aria-hidden="true"></div><div class="game-loading-content"><div class="game-loading-status" id="global-loading-msg">Cargando escena...</div><button type="button" class="game-loading-prompt" id="global-loading-prompt" hidden>Pulsa cualquier tecla para comenzar</button><div class="game-loading-note" id="global-loading-note">Preparando el mundo...</div></div>';
         document.body.appendChild(load);
       }
       load.style.display = 'flex';
@@ -1372,6 +1372,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
         const l = document.getElementById('global-loading-overlay');
         if (!l || !prompt) return;
+        const showReadyPrompt = () => {
+          prompt.hidden = false;
+          if (status) status.textContent = 'La aventura te espera';
+          if (note) note.textContent = '';
+          prompt.addEventListener('click', beginGame);
+          window.addEventListener('keydown', beginGame, true);
+        };
         const beginGame = (event) => {
           if (event) {
             event.preventDefault();
@@ -1388,11 +1395,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           l.classList.add('is-leaving');
           setTimeout(() => { l.style.display = 'none'; }, 850);
         };
-        prompt.hidden = false;
-        if (status) status.textContent = 'La aventura te espera';
-        if (note) note.textContent = '';
-        prompt.addEventListener('click', beginGame);
-        window.addEventListener('keydown', beginGame, true);
+        if (typeof window._playSpriteWarmupZooms === 'function') {
+          if (status) status.textContent = 'Precalentando sprites...';
+          if (note) note.textContent = 'Ajustando niveles de zoom (3 pasadas)...';
+          window._playSpriteWarmupZooms(showReadyPrompt);
+        } else {
+          showReadyPrompt();
+        }
       };
       // allow engine to report intermediate progress
       window._onEngineProgress = function(p, msg) {
@@ -3479,5 +3488,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 </script>
 <!-- Sound Manager (Web Audio API) -->
 <script src="engine/sound-manager.js"></script>
+<script src="engine/pixi-hud.js"></script>
 </body>
 </html>

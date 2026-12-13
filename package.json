@@ -25,6 +25,7 @@
     "puppeteer-core": "^26.1.0"
   },
   "dependencies": {
+    "@pixi/ui": "^2.4.1",
     "pixi.js": "^8.14.3"
   }
 }

@@ -37,7 +37,9 @@ for (const dir of dirs) {
 
 const pixiFiles = [
   'node_modules/pixi.js/dist/pixi.min.js',
-  'node_modules/pixi.js/dist/packages/unsafe-eval.min.js'
+  'node_modules/pixi.js/dist/packages/unsafe-eval.min.js',
+  'node_modules/tweedle.js/dist/tweedle.umd.min.js',
+  'node_modules/@pixi/ui/dist/pixi-ui.js'
 ];
 for (const rel of pixiFiles) {
   const src = path.join(ROOT, rel);

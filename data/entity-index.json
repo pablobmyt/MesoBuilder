@@ -1,7 +1,7 @@
 {
-  "generado": "2026-12-04T09:08:23.671Z",
+  "generado": "2026-12-11T12:29:26.213Z",
   "nota": "Generado por tools/build-entity-index.mjs. Es la lista que enseña el editor de entidades (npm run editor).",
-  "total": 169,
+  "total": 171,
   "grupos": [
     {
       "nombre": "Suelos (baldosas)",
@@ -29,7 +29,7 @@
     },
     {
       "nombre": "Edificios",
-      "cuantos": 56
+      "cuantos": 58
     },
     {
       "nombre": "URSS",
@@ -6674,6 +6674,20 @@
           ]
         ]
       }
+    },
+    {
+      "clave": "amphora",
+      "grupo": "Edificios",
+      "nota": "ánfora de cobertura y decorado; sprite editable por el usuario",
+      "origen": "fijo",
+      "orden": 11
+    },
+    {
+      "clave": "barrel",
+      "grupo": "Edificios",
+      "nota": "barril de cobertura y decorado; sprite editable por el usuario",
+      "origen": "fijo",
+      "orden": 12
     },
     {
       "clave": "checkpoint_gate",

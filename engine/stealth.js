@@ -431,16 +431,16 @@ export function createStealthSystem(deps) {
     // ── 1. Cerco: muros con dos vanos (la puerta principal y una tronera) ──
     const puertaC = cx - 2;                    // vano sur (por donde se entra)
     const troneraR = cy - hh;                  // vano norte (salida de emergencia)
-    for (let c = zona.minC; c <= zona.maxC; c++) {
+    for (let c = zona.minC; c <= zona.maxC; c += 2) {
       for (const r of [zona.minR, zona.maxR]) {
-        const esVano = (r === zona.maxR && (c === puertaC || c === puertaC + 1)) || (r === zona.minR && c === cx + 3);
+        const esVano = (r === zona.maxR && (c >= puertaC - 1 && c <= puertaC + 1)) || (r === zona.minR && Math.abs(c - (cx + 3)) <= 1);
         if (esVano) continue;
         ponerMuro(c, r, 'h');
       }
     }
-    for (let r = zona.minR; r <= zona.maxR; r++) {
+    for (let r = zona.minR + 2; r <= zona.maxR - 2; r += 2) {
       for (const c of [zona.minC, zona.maxC]) {
-        if (c === zona.minC && r === troneraR) continue;
+        if (c === zona.minC && Math.abs(r - troneraR) <= 1) continue;
         ponerMuro(c, r, 'v');
       }
     }

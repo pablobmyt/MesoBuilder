@@ -4,11 +4,91 @@
 let SoundManager = (() => {
   let isInitialized = false;
   let audioContext = null;
+  let masterBus = null;
+  let masterGain = null;
+  let reverbNode = null;
+  let reverbGain = null;
+  let pinkNoiseBuffer = null;
+  const sampleBuffers = new Map();
   const config = {
-    volume: 0.6,
+    volume: 0.45,
     muted: false,
     enableSFX: true
   };
+
+  // Genera una respuesta al impulso estéreo suave para dar profundidad natural (sin archivos externos).
+  function createReverbImpulse(durationSec = 0.85, decay = 2.6) {
+    const sr = audioContext.sampleRate;
+    const len = Math.max(1, Math.floor(sr * durationSec));
+    const buf = audioContext.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, decay);
+        const white = (Math.random() * 2 - 1) * env;
+        lp = lp * 0.72 + white * 0.28; // amortiguación cálida de agudos
+        data[i] = lp * 0.45;
+      }
+    }
+    return buf;
+  }
+
+  function ensureAudioGraph() {
+    if (!audioContext) return false;
+    if (!masterBus) {
+      // Master bus cálido: filtro paso bajo + reverb sutil en paralelo + compresor suave.
+      const lp = audioContext.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2200, audioContext.currentTime);
+      lp.Q.setValueAtTime(0.65, audioContext.currentTime);
+
+      const comp = audioContext.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-18, audioContext.currentTime);
+      comp.knee.setValueAtTime(20, audioContext.currentTime);
+      comp.ratio.setValueAtTime(6, audioContext.currentTime);
+      comp.attack.setValueAtTime(0.006, audioContext.currentTime);
+      comp.release.setValueAtTime(0.18, audioContext.currentTime);
+
+      masterGain = audioContext.createGain();
+      masterGain.gain.setValueAtTime(config.muted ? 0 : config.volume, audioContext.currentTime);
+
+      try {
+        reverbNode = audioContext.createConvolver();
+        reverbNode.buffer = createReverbImpulse(0.85, 2.6);
+        reverbGain = audioContext.createGain();
+        reverbGain.gain.setValueAtTime(0.22, audioContext.currentTime);
+        lp.connect(reverbNode);
+        reverbNode.connect(reverbGain);
+        reverbGain.connect(comp);
+      } catch (e) { reverbNode = null; }
+
+      lp.connect(comp);
+      comp.connect(masterGain);
+      masterGain.connect(audioContext.destination);
+      masterBus = lp;
+    }
+    if (!pinkNoiseBuffer) {
+      // Ruido rosa precalculado (reutilizable): mucho más natural y suave que el ruido blanco puro.
+      const sr = audioContext.sampleRate;
+      const len = sr * 2;
+      pinkNoiseBuffer = audioContext.createBuffer(1, len, sr);
+      const data = pinkNoiseBuffer.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.08;
+        b6 = white * 0.115926;
+      }
+    }
+    return true;
+  }
 
   // Initialize audio context
   function init() {
@@ -48,50 +128,83 @@ let SoundManager = (() => {
         audioContext = new AC();
       }
       if (audioContext.state === 'suspended') audioContext.resume();
-      return true;
+      return ensureAudioGraph();
     } catch (e) { return false; }
   }
 
-  // Un tono con envolvente (ataque corto + caída exponencial) y glissando opcional.
+  // Suaviza ondas estridentes ('square'/'sawtooth') para evitar pitidos tipo PC speaker.
+  function softWave(type) {
+    if (type === 'square' || type === 'sawtooth') return 'triangle';
+    return type || 'sine';
+  }
+
+  // Un tono cálido con envolvente suave, filtro paso bajo y leve variación orgánica.
   function tone(freq, dur, type, vol, glide, delay) {
     try {
       const now = audioContext.currentTime + (delay || 0) / 1000;
+      const durSec = Math.max(0.025, (dur || 100) / 1000);
+      const jitterPitch = 1 + (Math.random() - 0.5) * 0.035;
+      const jitterVol = 0.92 + Math.random() * 0.16;
+      const f0 = Math.max(30, Math.min(1800, freq * jitterPitch));
       const osc = audioContext.createOscillator();
+      const filter = audioContext.createBiquadFilter();
       const gain = audioContext.createGain();
-      osc.connect(gain); gain.connect(audioContext.destination);
-      osc.type = type || 'sine';
-      osc.frequency.setValueAtTime(Math.max(20, freq), now);
-      if (glide && glide !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, glide), now + dur / 1000);
-      const v = Math.max(0.0001, (vol || 0.2) * config.volume);
+      const wave = softWave(type);
+      osc.type = wave;
+      osc.frequency.setValueAtTime(f0, now);
+      if (glide && glide !== freq) {
+        const f1 = Math.max(30, Math.min(1800, glide * jitterPitch));
+        osc.frequency.exponentialRampToValueAtTime(f1, now + durSec);
+      }
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(
+        Math.min(1900, Math.max(260, (type === 'square' || type === 'sawtooth') ? f0 * 2.1 : f0 * 3.2)),
+        now
+      );
+      filter.Q.setValueAtTime(0.6, now);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(masterBus || audioContext.destination);
+
+      const peakScale = (type === 'square' || type === 'sawtooth') ? 0.52 : 0.72;
+      const v = Math.max(0.0001, (vol || 0.14) * peakScale * jitterVol);
+      const attack = Math.min(0.022, durSec * 0.28);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(v, now + Math.min(0.03, dur / 3000));
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur / 1000);
+      gain.gain.exponentialRampToValueAtTime(v, now + attack);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
       osc.start(now);
-      osc.stop(now + dur / 1000 + 0.02);
+      osc.stop(now + durSec + 0.03);
     } catch (e) {}
   }
 
-  // Ruido blanco filtrado: golpes, pasos, agua, viento, explosiones.
+  // Ruido rosa filtrado (comparte buffer): golpes, pasos, agua, lluvia y viento cálidos.
   function noise(dur, vol, freq, q, delay, type) {
     try {
       const now = audioContext.currentTime + (delay || 0) / 1000;
-      const len = Math.max(1, Math.floor(audioContext.sampleRate * (dur / 1000)));
-      const buf = audioContext.createBuffer(1, len, audioContext.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      const durSec = Math.max(0.03, (dur || 100) / 1000);
+      if (!pinkNoiseBuffer) ensureAudioGraph();
       const src = audioContext.createBufferSource();
-      src.buffer = buf;
+      src.buffer = pinkNoiseBuffer;
+      const maxOffset = Math.max(0, pinkNoiseBuffer.duration - durSec - 0.05);
+      const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+
       const filter = audioContext.createBiquadFilter();
-      filter.type = type || 'lowpass';
-      filter.frequency.setValueAtTime(Math.max(60, freq || 1200), now);
-      if (q) filter.Q.value = q;
+      filter.type = (type === 'highpass' && (freq || 0) >= 2000) ? 'bandpass' : (type || 'lowpass');
+      filter.frequency.setValueAtTime(Math.max(80, Math.min(2000, freq || 900)), now);
+      if (q) filter.Q.setValueAtTime(Math.min(3.5, Math.max(0.3, q)), now);
+
       const gain = audioContext.createGain();
-      src.connect(filter); filter.connect(gain); gain.connect(audioContext.destination);
-      const v = Math.max(0.0001, (vol || 0.2) * config.volume);
-      gain.gain.setValueAtTime(v, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur / 1000);
-      src.start(now);
-      src.stop(now + dur / 1000 + 0.02);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(masterBus || audioContext.destination);
+
+      const v = Math.max(0.0001, (vol || 0.16) * 0.9);
+      const attack = Math.min(0.018, durSec * 0.25);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(v, now + attack);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
+      src.start(now, offset, durSec + 0.02);
     } catch (e) {}
   }
 
@@ -110,17 +223,17 @@ let SoundManager = (() => {
   // cuando un suceso se dispara en cascada.
   const SFX = {
     // Interfaz
-    click:       { r: [['t', 620, 45, 'triangle', 0.20], ['t', 880, 35, 'triangle', 0.10, 660, 25]], min: 40 },
-    clickSoft:   { r: [['t', 420, 40, 'sine', 0.16]], min: 40 },
-    hover:       { r: [['t', 900, 25, 'sine', 0.06]], min: 90 },
-    open:        { r: [['t', 380, 60, 'triangle', 0.18, 620], ['t', 760, 70, 'sine', 0.12, 900, 55]], min: 120 },
-    close:       { r: [['t', 620, 60, 'triangle', 0.18, 340], ['t', 300, 70, 'sine', 0.10, 200, 55]], min: 120 },
-    tab:         { r: [['t', 520, 35, 'square', 0.10], ['t', 700, 35, 'square', 0.08, 700, 45]], min: 60 },
-    toggle:      { r: [['t', 540, 50, 'square', 0.14, 900]], min: 80 },
-    error:       { r: [['t', 220, 130, 'square', 0.22, 150], ['t', 165, 160, 'sawtooth', 0.16, 120, 90]], min: 150 },
-    deny:        { r: [['t', 300, 90, 'square', 0.18, 200]], min: 150 },
-    notify:      { r: [['t', 900, 90, 'sine', 0.16, 1200]], min: 150 },
-    notifyBad:   { r: [['t', 380, 190, 'sine', 0.18, 240]], min: 200 },
+    click:       { r: [['t', 420, 42, 'sine', 0.11, 320]], min: 55 },
+    clickSoft:   { r: [['t', 320, 38, 'sine', 0.08, 250]], min: 55 },
+    hover:       { r: [['n', 20, 0.018, 700, 0.8]], min: 280 },
+    open:        { r: [['t', 310, 65, 'sine', 0.10, 420], ['t', 460, 75, 'sine', 0.08, 520, 50]], min: 140 },
+    close:       { r: [['t', 420, 60, 'sine', 0.10, 280], ['t', 280, 70, 'sine', 0.07, 190, 50]], min: 140 },
+    tab:         { r: [['n', 30, 0.06, 1000, 0.9], ['t', 360, 40, 'sine', 0.08, 420, 18]], min: 80 },
+    toggle:      { r: [['t', 360, 45, 'sine', 0.09, 480]], min: 90 },
+    error:       { r: [['t', 190, 120, 'triangle', 0.14, 145], ['t', 150, 140, 'triangle', 0.11, 115, 95]], min: 180 },
+    deny:        { r: [['t', 220, 85, 'triangle', 0.11, 165]], min: 160 },
+    notify:      { r: [['t', 480, 95, 'sine', 0.09, 620]], min: 220 },
+    notifyBad:   { r: [['t', 290, 160, 'sine', 0.11, 200]], min: 240 },
     log:         { r: [['n', 40, 0.07, 1600]], min: 90 },
     turn:        { r: [['t', 420, 110, 'triangle', 0.16, 520], ['t', 620, 150, 'triangle', 0.14, 780, 120]], min: 400 },
     // Construcción y mundo
@@ -166,11 +279,11 @@ let SoundManager = (() => {
     missionFail: { r: [['t', 420, 200, 'triangle', 0.20, 300], ['t', 260, 300, 'sine', 0.16, 180, 220]], min: 500 },
     quest:       { r: [['t', 1040, 90, 'sine', 0.14], ['t', 1560, 160, 'sine', 0.12, 1560, 120]], min: 400 },
     // Animales y montura
-    step_grass:  { r: [['n', 70, 0.10, 1200, 1]], min: 110 },
-    step_sand:   { r: [['n', 80, 0.09, 900, 0.8]], min: 110 },
-    step_stone:  { r: [['n', 60, 0.11, 2400, 1]], min: 110 },
-    step_wood:   { r: [['n', 90, 0.12, 700, 2]], min: 110 },
-    footstep:    { r: [['n', 70, 0.10, 1100, 1]], min: 110 },
+    step_grass:  { r: [['n', 85, 0.08, 620, 0.9, 0, 'lowpass'], ['n', 55, 0.045, 1100, 0.7, 25, 'bandpass']], min: 160 },
+    step_sand:   { r: [['n', 95, 0.075, 520, 0.7, 0, 'lowpass'], ['n', 70, 0.05, 880, 0.6, 20, 'bandpass']], min: 160 },
+    step_stone:  { r: [['n', 45, 0.09, 1300, 1.3, 0, 'bandpass'], ['n', 55, 0.07, 260, 0.8, 0, 'lowpass']], min: 160 },
+    step_wood:   { r: [['n', 65, 0.10, 340, 1.5, 0, 'lowpass'], ['n', 40, 0.05, 780, 1.1, 10, 'bandpass']], min: 160 },
+    footstep:    { r: [['n', 85, 0.08, 560, 0.9, 0, 'lowpass'], ['n', 55, 0.04, 960, 0.7, 22, 'bandpass']], min: 160 },
     mount:       { r: [['t', 300, 120, 'triangle', 0.18, 460], ['n', 160, 0.14, 800, 1, 60]], min: 200 },
     dismount:    { r: [['n', 150, 0.16, 700, 1], ['t', 460, 120, 'triangle', 0.14, 300, 80]], min: 200 },
     whinny:      { r: [['t', 620, 260, 'sawtooth', 0.16, 340], ['t', 480, 300, 'sawtooth', 0.12, 260, 120]], min: 600 },
@@ -182,20 +295,20 @@ let SoundManager = (() => {
     horsePaw:    { r: [['n', 120, 0.16, 500, 1.4], ['n', 90, 0.12, 420, 1.2, 180], ['n', 90, 0.10, 380, 1.2, 340]], min: 300 },
     horseChew:   { r: [['n', 110, 0.10, 1600, 0.8], ['n', 90, 0.08, 1400, 0.8, 150], ['n', 100, 0.07, 1200, 0.8, 290]], min: 400 },
     gallop:      { r: [['n', 90, 0.14, 380, 1.0], ['n', 80, 0.12, 340, 1.0, 150], ['n', 80, 0.11, 320, 1.0, 300], ['n', 80, 0.10, 300, 1.0, 450]], min: 300 },
-    dogBark:     { r: [['t', 420, 90, 'square', 0.22, 260], ['t', 380, 70, 'square', 0.18, 240, 130]], min: 300 },
-    // Ladrido grave (perro grande): más cuerpo y cola de espectro.
-    dogBark2:    { r: [['t', 300, 130, 'sawtooth', 0.24, 170], ['n', 90, 0.16, 900, 1], ['t', 240, 90, 'square', 0.14, 150, 150]], min: 350 },
-    dogBark3:    { r: [['t', 520, 60, 'square', 0.18, 380], ['t', 460, 55, 'square', 0.14, 340, 80], ['t', 400, 60, 'square', 0.12, 300, 150]], min: 500 },
-    dogGrowl:    { r: [['t', 120, 420, 'sawtooth', 0.16, 90], ['n', 380, 0.10, 300, 2]], min: 600 },
-    dogPant:     { r: [['n', 90, 0.06, 1400, 1], ['n', 110, 0.05, 1200, 1, 130]], min: 600 },
-    dogWhimper:  { r: [['t', 900, 200, 'sine', 0.14, 620], ['t', 720, 240, 'sine', 0.11, 480, 130]], min: 500 },
-    dogHappy:    { r: [['t', 760, 90, 'sine', 0.14, 1100], ['t', 1100, 80, 'sine', 0.11, 1400, 90], ['t', 1500, 120, 'sine', 0.08, 1700, 170]], min: 350 },
-    dogSniff:    { r: [['n', 70, 0.07, 2600, 1.2], ['n', 70, 0.06, 2200, 1.2, 110], ['n', 60, 0.05, 2000, 1.2, 200]], min: 500 },
-    dogHowl:     { r: [['t', 320, 520, 'sawtooth', 0.16, 420], ['t', 420, 620, 'sawtooth', 0.13, 300, 300]], min: 2000 },
-    dogPet:      { r: [['t', 700, 120, 'sine', 0.14, 980], ['t', 1100, 90, 'sine', 0.10, 1300, 110]], min: 300 },
-    sheep:       { r: [['t', 520, 260, 'sawtooth', 0.12, 420], ['t', 600, 200, 'sawtooth', 0.10, 480, 150]], min: 500 },
-    chicken:     { r: [['t', 1400, 60, 'square', 0.10], ['t', 1000, 50, 'square', 0.08, 900, 40]], min: 300 },
-    bird:        { r: [['t', 2200, 60, 'sine', 0.07, 2800], ['t', 2600, 70, 'sine', 0.06, 2100, 80]], min: 400 },
+    dogBark:     { r: [['n', 110, 0.18, 420, 1.8, 0, 'bandpass'], ['n', 95, 0.14, 360, 1.6, 140, 'bandpass']], min: 900 },
+    // Ladrido grave (perro grande): ruido vocal filtrado, sin pitidos.
+    dogBark2:    { r: [['n', 140, 0.20, 320, 1.9, 0, 'bandpass'], ['n', 110, 0.12, 180, 1.0, 20, 'lowpass'], ['n', 100, 0.14, 290, 1.7, 175, 'bandpass']], min: 950 },
+    dogBark3:    { r: [['n', 85, 0.14, 520, 1.8, 0, 'bandpass'], ['n', 80, 0.11, 460, 1.7, 110, 'bandpass']], min: 1100 },
+    dogGrowl:    { r: [['n', 460, 0.14, 150, 1.6, 0, 'lowpass'], ['n', 380, 0.09, 260, 2.0, 60, 'bandpass']], min: 1100 },
+    dogPant:     { r: [['n', 90, 0.05, 1100, 0.9], ['n', 110, 0.04, 950, 0.9, 130]], min: 900 },
+    dogWhimper:  { r: [['n', 220, 0.08, 680, 2.2, 0, 'bandpass'], ['n', 200, 0.06, 540, 2.2, 150, 'bandpass']], min: 1200 },
+    dogHappy:    { r: [['n', 95, 0.08, 560, 1.6, 0, 'bandpass'], ['n', 90, 0.07, 680, 1.6, 115, 'bandpass']], min: 1200 },
+    dogSniff:    { r: [['n', 70, 0.05, 1600, 1.0], ['n', 70, 0.04, 1400, 1.0, 110]], min: 900 },
+    dogHowl:     { r: [['n', 560, 0.10, 380, 2.8, 0, 'bandpass'], ['n', 620, 0.08, 320, 2.8, 280, 'bandpass']], min: 2500 },
+    dogPet:      { r: [['n', 140, 0.06, 420, 1.2, 0, 'lowpass']], min: 900 },
+    sheep:       { r: [['n', 260, 0.09, 520, 2.4, 0, 'bandpass'], ['n', 210, 0.07, 460, 2.2, 170, 'bandpass']], min: 1800 },
+    chicken:     { r: [['n', 55, 0.06, 1250, 2.2, 0, 'bandpass'], ['n', 50, 0.05, 1050, 2.2, 70, 'bandpass']], min: 1800 },
+    bird:        { r: [['n', 75, 0.04, 1750, 2.6, 0, 'bandpass'], ['n', 65, 0.035, 1550, 2.6, 100, 'bandpass']], min: 2500 },
     // Comer, beber, descanso
     eat:         { r: [['n', 90, 0.18, 900, 1.4], ['n', 90, 0.14, 700, 1.4, 140]], min: 200 },
     drink:       { r: [['t', 300, 120, 'sine', 0.16, 220], ['t', 260, 140, 'sine', 0.12, 180, 150]], min: 200 },
@@ -208,8 +321,13 @@ let SoundManager = (() => {
     mine:        { r: [['n', 90, 0.28, 2800, 2], ['t', 460, 80, 'square', 0.14, 320, 20]], min: 120 },
     splash:      { r: [['n', 260, 0.24, 1800, 0.7, 0, 'bandpass'], ['t', 520, 120, 'sine', 0.10, 340, 40]], min: 200 },
     swim:        { r: [['n', 200, 0.10, 1200, 0.6, 0, 'bandpass']], min: 400 },
-    wind:        { r: [['n', 700, 0.10, 800, 0.5]], min: 3000 },
-    rain:        { r: [['n', 900, 0.09, 3000, 0.4, 0, 'highpass']], min: 3000 },
+    wind:        { r: [['n', 750, 0.09, 550, 0.45]], min: 3000 },
+    rain:        { r: [['n', 1100, 0.075, 780, 0.38, 0, 'bandpass'], ['n', 1250, 0.065, 360, 0.45, 60, 'lowpass']], min: 3000 },
+    thunder:     { r: [['n', 140, 0.44, 1500, 0.65, 0, 'bandpass'], ['n', 1350, 0.62, 220, 0.6, 55, 'lowpass'], ['n', 900, 0.48, 95, 0.7, 90, 'lowpass'], ['n', 1600, 0.32, 160, 0.5, 480, 'lowpass']], min: 550 },
+    throw:       { r: [['n', 140, 0.14, 1100, 1.1, 0, 'bandpass'], ['t', 260, 90, 'sine', 0.06, 150, 20]], min: 140 },
+    jump:        { r: [['t', 150, 95, 'sine', 0.11, 240], ['n', 75, 0.07, 750, 0.8, 15, 'lowpass']], min: 180 },
+    hurt:        { r: [['n', 120, 0.24, 520, 1.1], ['t', 165, 160, 'triangle', 0.18, 92, 10]], min: 180 },
+    see:         { r: [['t', 280, 110, 'triangle', 0.10, 320], ['t', 380, 140, 'sine', 0.09, 360, 75]], min: 600 },
     fire:        { r: [['n', 500, 0.12, 1400, 0.5]], min: 600 },
     // Estado del jugador
     hunger:      { r: [['t', 300, 200, 'sine', 0.16, 220], ['t', 220, 240, 'sine', 0.12, 170, 160]], min: 900 },
@@ -222,17 +340,35 @@ let SoundManager = (() => {
     unpause:     { r: [['t', 500, 90, 'sine', 0.12, 700]], min: 200 }
   };
 
-  // Reproduce los pasos de una receta.
+  // Reproduce los pasos de una receta respetando sus retrasos numéricos o `{at}`.
   function playSteps(steps, mulVol, mulDur) {
     steps.forEach(step => {
       const last = step[step.length - 1];
-      const at = (last && typeof last === 'object') ? step[step.length - 1].at : 0;
       if (step[0] === 't') {
+        const at = (last && typeof last === 'object') ? (last.at || 0) : (typeof step[6] === 'number' ? step[6] : 0);
         tone(step[1], (step[2] || 100) * (mulDur || 1), step[3], (step[4] || 0.2) * (mulVol || 1), step[5], at);
       } else {
+        const at = (last && typeof last === 'object') ? (last.at || 0) : (typeof step[5] === 'number' ? step[5] : 0);
         noise((step[1] || 100) * (mulDur || 1), (step[2] || 0.2) * (mulVol || 1), step[3], step[4], at, step[6]);
       }
     });
+  }
+
+  // Permite cargar un clip real (.ogg/.wav/.mp3) para sustituir cualquier receta.
+  async function registerSample(soundId, url) {
+    if (!soundId || !url) return false;
+    try {
+      if (!audioContext) init();
+      if (!audioContext) return false;
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const arr = await res.arrayBuffer();
+      const decoded = await audioContext.decodeAudioData(arr);
+      sampleBuffers.set(soundId, decoded);
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   // Antirrepetición: evita el metralleo cuando un suceso se dispara en cascada.
@@ -240,15 +376,32 @@ let SoundManager = (() => {
   function playSFX(soundId, options = {}) {
     if (!config.enableSFX || config.muted || config.volume <= 0) return false;
     try {
+      const now = Date.now();
       const def = SFX[soundId];
+      const min = Number.isFinite(options.min) ? options.min : ((def && def.min) || 0);
+      if (!options.force && min && (now - (_lastPlayed[soundId] || 0)) < min) return false;
+
+      // Si hay un clip real registrado para este efecto, lo reproducimos por el masterBus.
+      const sample = sampleBuffers.get(soundId);
+      if (sample) {
+        if (!ready()) return false;
+        _lastPlayed[soundId] = now;
+        const src = audioContext.createBufferSource();
+        src.buffer = sample;
+        src.playbackRate.value = 0.97 + Math.random() * 0.06;
+        const gain = audioContext.createGain();
+        gain.gain.value = Math.max(0.0001, Math.min(1.5, options.volume || 1));
+        src.connect(gain);
+        gain.connect(masterBus || audioContext.destination);
+        src.start(audioContext.currentTime);
+        return true;
+      }
+
       if (!def) {
         // Nombre antiguo o desconocido: no rompemos, suena un clic suave.
         if (soundId && !options.silent) playSFX('clickSoft', Object.assign({}, options, { silent: true }));
         return false;
       }
-      const now = Date.now();
-      const min = Number.isFinite(options.min) ? options.min : (def.min || 0);
-      if (!options.force && min && (now - (_lastPlayed[soundId] || 0)) < min) return false;
       _lastPlayed[soundId] = now;
       if (!ready()) return false;
       playSteps(def.r.map(s => s.slice()), options.volume || 1, options.duration || 1);
@@ -262,11 +415,17 @@ let SoundManager = (() => {
   // Set master volume
   function setVolume(vol) {
     config.volume = Math.max(0, Math.min(1, vol));
+    if (masterGain && audioContext) {
+      try { masterGain.gain.setValueAtTime(config.muted ? 0 : config.volume, audioContext.currentTime); } catch (e) {}
+    }
   }
 
   // Mute/unmute
   function setMuted(muted) {
     config.muted = !!muted;
+    if (masterGain && audioContext) {
+      try { masterGain.gain.setValueAtTime(config.muted ? 0 : config.volume, audioContext.currentTime); } catch (e) {}
+    }
   }
 
   // Enable/disable SFX
@@ -280,6 +439,7 @@ let SoundManager = (() => {
     playSFX,
     playSfx: playSFX,
     playBeep,
+    registerSample,
     catalog: () => Object.keys(SFX),
     has: (id) => !!SFX[id],
     stopAll: () => { try { if (audioContext) audioContext.close(); } catch (e) {} },

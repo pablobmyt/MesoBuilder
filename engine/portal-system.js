@@ -3,7 +3,7 @@ const PORTAL_MISSION_MAP = {
     {
       missionId: 'story_ch1',
       constellationId: 'mulmul',
-      reference: 'Busca siete luces apretadas al sureste del eje central. La tablilla las llama «el rejo del toro».'
+      reference: 'Busca siete luces apretadas al sureste del eje central. La tablilla estelar de Enlil-Ama las llama «el rejo del toro».'
     },
     {
       missionId: 'story_ch2',
@@ -11,19 +11,44 @@ const PORTAL_MISSION_MAP = {
       reference: 'En el sector norte-oriental encontrarás una V abierta: el ojo más brillante pertenece al Toro del Cielo.'
     }
   ],
+  medieval: [
+    {
+      missionId: 'story_ch1',
+      constellationId: 'urgula',
+      reference: 'La carta del scriptorium señala al gran león celeste en el cuadrante central: su corazón brilla sobre el horizonte.'
+    },
+    {
+      missionId: 'story_ch2',
+      constellationId: 'absin',
+      reference: 'Sigue la espiga dorada que el Inquisidor intentó ocultar en la bóveda oriental.'
+    }
+  ],
   urss: [
     {
       missionId: 'story_ch1',
       constellationId: 'sipazianna',
-      reference: 'Sigue tres luces alineadas en el cuadrante sur. Son el cinturón del Pastor de Anu.'
+      reference: 'Coordenadas geomagnéticas de Novozarya: tres puntos alineados en el cuadrante sur (el cinturón del Pastor).'
     },
     {
       missionId: 'story_ch2',
       constellationId: 'sugi',
-      reference: 'Localiza la figura curva de un anciano apoyado en un cayado, al oeste del eje celeste.'
+      reference: 'Localiza el arco curvo al oeste del eje celeste; coincide con la tablilla enterrada bajo la presa.'
     }
   ]
 };
+
+function nextEpochFor(epoch) {
+  if (epoch === 'mesopotamia') return 'medieval';
+  if (epoch === 'medieval') return 'urss';
+  return 'climax';
+}
+
+function epochPortalLabel(epoch) {
+  if (epoch === 'medieval') return 'la España Medieval (siglo XIII)';
+  if (epoch === 'urss') return 'Novozarya (URSS, 1926)';
+  if (epoch === 'climax') return 'la Convergencia del Melammu';
+  return 'Mesopotamia';
+}
 
 const IMAGE_URL = 'data/sheets/Portal%20Isometrico.gif';
 
@@ -203,9 +228,11 @@ export function createTimePortalSystem(deps = {}) {
     state.crystalInserted = true;
     journey.phase = 'activating';
     journey.phaseAt = performance.now();
-    log('El cristal del tiempo entra en el portal. La siguiente época es la URSS.');
+    const dest = nextEpochFor(state.cycleEpoch);
+    const destLabel = epochPortalLabel(dest);
+    log(`El cristal del tiempo entra en el portal. Destino: ${destLabel}.`);
     onCrystalInserted();
-    notify('El portal se activa. La URSS aparece al otro lado.');
+    notify(`El portal se activa. ${destLabel} aparece al otro lado.`);
     playSound('levelUp');
     save();
     return true;
@@ -257,14 +284,16 @@ export function createTimePortalSystem(deps = {}) {
     }
     if (journey.phase === 'crossing' && !journey.crossingsStarted && now - journey.phaseAt >= 900) {
       journey.crossingsStarted = true;
-      const destination = state.cycleEpoch === 'mesopotamia' ? 'urss' : 'mesopotamia';
+      const destination = nextEpochFor(state.cycleEpoch);
       Promise.resolve(onCross(destination)).then(() => {
         state.traversals++;
-        state.cycleEpoch = destination;
-        state.unlocked = [];
-        state.registered = [];
-        state.crystalReady = false;
-        state.crystalTaken = false;
+        if (destination !== 'climax') {
+          state.cycleEpoch = destination;
+          state.unlocked = [];
+          state.registered = [];
+          state.crystalReady = false;
+          state.crystalTaken = false;
+        }
         state.crystalInserted = false;
         state.journey = null;
         keys.clear();

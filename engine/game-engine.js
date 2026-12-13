@@ -452,6 +452,23 @@ function crearHudDeColonia() {
       const ayuda = document.getElementById('ch-ayuda');
       if (ayuda) ayuda.addEventListener('click', () => mostrarBriefingDeColonia(true));
     } catch (e) {}
+    try {
+      if (window.MESO_PIXI_HUD && typeof window.MESO_PIXI_HUD.init === 'function') {
+        window.MESO_PIXI_HUD.init({
+          onHelp: () => { try { mostrarBriefingDeColonia(true); } catch (e) {} },
+          onToggleMenu: () => { const h = document.getElementById('menubar-handle'); if (h) h.click(); },
+          onOpenActions: () => {
+            const b = document.getElementById('btn-actions-open');
+            if (b) b.click();
+            else if (typeof togglePlayerActionsPanel === 'function') togglePlayerActionsPanel();
+          },
+          onOpenChar: () => { try { if (typeof togglePlayerInfoPanel === 'function') togglePlayerInfoPanel(); } catch (e) {} },
+          onAbility: (idx) => { try { if (typeof useAbility === 'function') useAbility(idx); } catch (e) {} },
+          onChop: () => { const b = document.getElementById('tree-chop-button'); if (b) b.click(); },
+          onCraft: () => { const c = document.getElementById('btn-craft-toggle'); if (c) c.click(); }
+        });
+      }
+    } catch (e) {}
   } catch (e) {}
 }
 function actualizarHudDeColonia() {
@@ -1086,7 +1103,7 @@ function tagTerrainCache(cache, layout, view) {
   cache._terrainHeight = layout.height;
 }
 const TERRAIN_CHUNK_CELLS = 16;
-const TERRAIN_CHUNK_MAX_ENTRIES = 32;
+const TERRAIN_CHUNK_MAX_ENTRIES = 80;
 const _terrainChunkCache = new Map();
 const _terrainChunkQueue = [];
 let _terrainChunkWorkerActive = false;
@@ -1180,6 +1197,7 @@ async function buildTerrainChunk(entry) {
   entry.canvas = canvasChunk;
   entry.originC = bounds.originC;
   entry.originR = bounds.originR;
+  entry.tileSize = TILE;
   entry.status = 'ready';
   entry.lastUse = ++_terrainChunkLastUse;
   window._terrainChunkBuilds = (window._terrainChunkBuilds || 0) + 1;
@@ -1236,10 +1254,10 @@ function requestTerrainChunk(chunkCol, chunkRow) {
 }
 
 function visibleTerrainChunks() {
-  // A zoom lejano el overview representa todo el mundo. Mientras se construye,
-  // el render usa el respaldo simple por celda; nunca se deben pedir cientos de
-  // chunks sólo para cubrir una pantalla alejada.
-  if (zoom < 0.82) return { chunks: [], allReady: true };
+  // A zoom muy lejano el overview representa todo el mundo. Entre 0.40 y 0.82
+  // mantenemos chunks cacheados para evitar el efecto borroso/escalonado y que
+  // el mapa no se quede vacío mientras se construye el overview.
+  if (zoom < 0.40) return { chunks: [], allReady: true };
   const visible = visibleTerrainCellRect(1);
   const chunkC0 = Math.floor(visible.c0 / TERRAIN_CHUNK_CELLS);
   const chunkC1 = Math.floor(visible.c1 / TERRAIN_CHUNK_CELLS);
@@ -1281,7 +1299,7 @@ function drawVisibleTerrainChunks(targetCtx) {
   const scale = zoom;
   if (_pixiTerrainFrame) {
     pixiTerrainRenderer.stageTerrain(
-      visible.chunks.map((entry) => ({ ...entry, tileSize: TILE })),
+      visible.chunks,
       camX,
       camY,
       scale
@@ -1356,7 +1374,7 @@ function terrainOverviewCellSize() {
 function markStaticWorldOverviewDirty() {
   _staticWorldOverviewRevision++;
   _staticWorldOverviewReady = false;
-  if (zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
+  if (false && zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
     clearTimeout(_staticWorldOverviewTimer);
     _staticWorldOverviewTimer = setTimeout(() => {
       try { rebuildStaticWorldOverview(); } catch (e) {}
@@ -2328,16 +2346,14 @@ function paintTerrainCellInCache(g, c, r, opts = {}) {
     };
     if (kind === 'water') paintTransition();
     if (biome === 'road' || biome === 'concrete_road' || biome === 'canal_road') {
-      if (biome === 'canal_road') {
-        // Corredor logístico: tierra apisonada (sin textura de calzada)
+      const kind = biome === 'concrete_road'
+        ? 'concrete'
+        : (biome === 'canal_road' ? (isUrss ? 'concrete' : 'dirt') : pathKindAt(c, r));
+      const axis = bridgeAxisAt(c, r);
+      if (axis) {
+        textures.drawBridgeCell(g, px, py, tw, th, axis, seed, 'wood', texOpts);
       } else {
-        const kind = biome === 'concrete_road' ? 'concrete' : pathKindAt(c, r);
-        const axis = bridgeAxisAt(c, r);
-        if (axis) {
-          textures.drawBridgeCell(g, px, py, tw, th, axis, seed, 'wood', texOpts);
-        } else {
-          drawPathCell(c, r, px, py, tw, th, { kind, iso, ctx: g });
-        }
+        drawPathCell(c, r, px, py, tw, th, { kind, iso, ctx: g });
       }
     } else if (biome !== 'water') {
       textures.drawDetailTile(g, px, py, tw, th, biome, seed, texOpts);
@@ -2376,12 +2392,23 @@ function paintTerrainOverviewCell(g, c, r, cellPx) {
     g.fillRect(ox, oy, cellPx, cellPx);
   }
   if (road) {
-    g.fillStyle = 'rgba(255,255,255,0.13)';
-    g.fillRect(ox + 1, oy + 1, 3, 2);
-    g.fillRect(ox + 5, oy + 5, 2, 1);
-    g.fillStyle = 'rgba(0,0,0,0.12)';
-    g.fillRect(ox, oy + 4, cellPx, 1);
-    g.fillRect(ox + 4, oy, 1, cellPx);
+    // Caminos continuos a distancia: sin la cruz "+" interior que hacía ver
+    // una rejilla rota. Solo bordes oscuros en los lados sin camino vecino.
+    const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
+    g.fillStyle = biome === 'concrete_road'
+      ? '#8b8f97'
+      : (isUrss ? '#7f867d' : (biome === 'canal_road' ? '#a69374' : '#bfa77e'));
+    g.fillRect(ox, oy, cellPx, cellPx);
+    const edge = Math.max(1, Math.floor(cellPx * 0.16));
+    g.fillStyle = biome === 'concrete_road' ? 'rgba(35,40,48,0.42)' : 'rgba(72,54,30,0.38)';
+    if (!isPathCell(c, r - 1)) g.fillRect(ox, oy, cellPx, edge);
+    if (!isPathCell(c, r + 1)) g.fillRect(ox, oy + cellPx - edge, cellPx, edge);
+    if (!isPathCell(c - 1, r)) g.fillRect(ox, oy, edge, cellPx);
+    if (!isPathCell(c + 1, r)) g.fillRect(ox + cellPx - edge, oy, edge, cellPx);
+    if (cellPx >= 4) {
+      g.fillStyle = 'rgba(255,255,255,0.08)';
+      g.fillRect(ox + (seed & 3), oy + ((seed >>> 2) & 3), 2, 1);
+    }
   } else if (biome === 'water' || biome === 'deep_water') {
     g.fillStyle = 'rgba(190,235,255,0.28)';
     g.fillRect(ox + (seed & 1), oy + 2, 5, 1);
@@ -2450,7 +2477,7 @@ function scheduleTerrainOverviewRebuild() {
 
   const buildBatch = () => {
     if (token !== _terrainOverviewBuildToken) return;
-    if ((zoom >= 0.82 && !terrainChunkCacheEnabled('ortho')) || window.currentInterior) {
+    if ((zoom >= 0.40 && !terrainChunkCacheEnabled('ortho')) || window.currentInterior) {
       _terrainOverviewBuilding = false;
       return;
     }
@@ -2487,7 +2514,7 @@ function scheduleTerrainOverviewRebuild() {
 // reconstrucción incremental. Lo comparten el volcado a Canvas 2D y la subida a
 // Pixi, para que ambos caminos usen exactamente el mismo mapa.
 function ensureTerrainOverviewCanvas(force = false) {
-  if ((!force && zoom >= 0.82) || window.currentInterior) return null;
+  if ((!force && zoom >= 0.40) || window.currentInterior) return null;
   const cellPx = terrainOverviewCellSize();
   const expectedW = COLS * cellPx;
   const expectedH = ROWS * cellPx;
@@ -2501,9 +2528,10 @@ function ensureTerrainOverviewCanvas(force = false) {
   return _terrainOverviewCanvas;
 }
 
-function stageTerrainOverviewInPixi() {
-  if (zoom >= 0.82 || window.currentInterior || viewMode !== 'ortho') return false;
-  const overview = ensureTerrainOverviewCanvas();
+function stageTerrainOverviewInPixi(force = false) {
+  if (window.currentInterior || viewMode !== 'ortho') return false;
+  if (!force && zoom >= 0.40) return false;
+  const overview = ensureTerrainOverviewCanvas(force);
   if (!overview) return false;
   const cellPx = overview._cellPixels || terrainOverviewCellSize();
   const origin = worldToScreen(0, 0);
@@ -2521,7 +2549,7 @@ function stageTerrainOverviewInPixi() {
 }
 
 function drawTerrainOverview(targetCtx, W, H, force = false) {
-  if ((!force && zoom >= 0.82) || window.currentInterior) return false;
+  if ((!force && zoom >= 0.40) || window.currentInterior) return false;
   const overview = ensureTerrainOverviewCanvas(force);
   if (!overview) return false;
   const cellPx = terrainOverviewCellSize();
@@ -5178,12 +5206,16 @@ let petRadialContext = 'player';
 let _lasso = { aiming: false, target: null, startedAt: 0, maxLength: 2.8 };
 let _petRadialBlurCanvas = null;
 
+let _petRadialOpenedAt = 0;
+let _petRadialSmoothAngle = -Math.PI / 2;
 function openPetRadialMenu() {
   closePlayerRadialMenu();
   petRadialMenuActive = true;
   petRadialMenuMode = 'main';
   petRadialSelection = -1;
   petRadialContext = contextoMenuRadial();
+  _petRadialOpenedAt = performance.now();
+  _petRadialSmoothAngle = -Math.PI / 2;
   if (petRadialTimeScaleBackup === null) {
     // Se guarda también el 0 (tiempo detenido): `0 || 1` devolvería 1 y al
     // cerrar el menú reanudaría una partida que estaba en pausa.
@@ -8168,7 +8200,7 @@ const debugTools = createDebugTools({
         hud: _perfHudOn,
         cacheTerrenoLista: terrainChunkCacheEnabled()
           ? !mapCacheDirty && (
-              (zoom < 0.82 && !!_terrainOverviewCanvas && !_terrainOverviewDirty) ||
+              (zoom < 0.40 && !!_terrainOverviewCanvas && !_terrainOverviewDirty) ||
               terrainChunkCacheCoversVisible()
             ) && !window._noTerrainCacheBlit
           : !mapCacheDirty &&
@@ -9330,7 +9362,20 @@ let _renderSubpixel = false;
 const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.02;
-const ZOOM_MAX = 2.5;
+const ZOOM_MAX = 4.0;
+function getEffectiveMinZoom() {
+  try {
+    const w = anchoVista();
+    const h = altoVista();
+    const baseTile = (typeof TILE !== 'undefined' && TILE > 0) ? TILE : 32;
+    const worldW = Math.max(1, COLS * baseTile);
+    const worldH = Math.max(1, ROWS * baseTile);
+    const fitZoom = Math.max(w / worldW, h / worldH);
+    return Math.max(0.45, Math.min(0.65, fitZoom));
+  } catch (e) {
+    return 0.45;
+  }
+}
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
 const HUD_ZOOM_LEJOS = 0.78;
@@ -9881,9 +9926,116 @@ const weather = createWeatherSystem({
     try { sfx('rain', { volume: 0.18 + intensidad * 0.34 }); } catch (e) {}
   },
   onLightning() {
-    try { sfx('wind', { volume: 0.95 }); } catch (e) {}
+    try { sfx('thunder', { volume: 0.78 }); } catch (e) {}
+    try { triggerPlayerLightningStrike({ force: false }); } catch (e) {}
   }
 });
+const LIGHTNING_STRIKE_CHANCE = 0.18;
+function _buildLightningSegments(tx, ty) {
+  const segs = [];
+  const startY = Math.max(-40, ty - 420);
+  const startX = tx + (Math.random() - 0.5) * 90;
+  const steps = 11;
+  let px = startX, py = startY;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const jitter = i === steps ? 0 : (Math.random() - 0.5) * 44;
+    const nx = startX + (tx - startX) * t + jitter;
+    const ny = startY + (ty - startY) * t;
+    segs.push({ x1: px, y1: py, x2: nx, y2: ny });
+    px = nx; py = ny;
+  }
+  return segs;
+}
+function triggerPlayerLightningStrike({ force = false, chance = LIGHTNING_STRIKE_CHANCE } = {}) {
+  try {
+    if (!window._gameStarted) {
+      if (force) notify('Inicia una partida para invocar un rayo.');
+      return false;
+    }
+    if (window.currentInterior) {
+      if (force) notify('Estás a cubierto en un interior; el rayo no alcanza.');
+      return false;
+    }
+    if (isPlayerDowned()) {
+      if (force) notify('El jugador ya está caído.');
+      return false;
+    }
+    if (!force) {
+      if (!weather || weather.state().id !== 'storm') return false;
+      if (Math.random() >= chance) return false;
+    }
+    const now = Date.now();
+    const wx = (player.x || 0) + 0.5;
+    const wy = (player.y || 0) + 0.5;
+    const sc = worldToScreen(wx, wy);
+    const bolts = window._lightningBolts || (window._lightningBolts = []);
+    bolts.push({
+      wx, wy,
+      segments: _buildLightningSegments(sc.x, sc.y),
+      createdAt: now,
+      duration: 420
+    });
+    if (bolts.length > 4) bolts.splice(0, bolts.length - 4);
+    try { if (force && weather && weather.triggerFlash) weather.triggerFlash(); } catch (e) {}
+    try { sfx('thunder', { volume: 1.0, force: true }); } catch (e) {}
+    const dmg = 22 + Math.floor(Math.random() * 17);
+    char.hp = Math.max(0, (char.hp || 0) - dmg);
+    char._flashUntil = now + 520;
+    player._shakeUntil = Math.max(player._shakeUntil || 0, now + 420);
+    player._shakeDur = Math.max(player._shakeDur || 0, 420);
+    player._shakeMag = Math.max(player._shakeMag || 0, 8);
+    try {
+      if (typeof spawnHitParticles === 'function') {
+        spawnHitParticles(sc.x, sc.y, 'rgba(180,235,255,0.95)', 14);
+      }
+      if (typeof spawnDamageText === 'function') {
+        spawnDamageText(sc.x, sc.y - 18, '-' + dmg, '#8BE8FF');
+      }
+    } catch (e) {}
+    addLog(`¡Un rayo te ha alcanzado! (-${dmg} HP)`);
+    notify(`¡Te ha alcanzado un rayo! (-${dmg} HP)`);
+    try { despertarHud('salud', 4000); } catch (e) {}
+    try { updateUI(); } catch (e) {}
+    if (char.hp <= 0) {
+      markPlayerDowned('¡Te ha fulminado un rayo!');
+    }
+    return true;
+  } catch (e) {
+    console.warn('triggerPlayerLightningStrike:', e);
+    return false;
+  }
+}
+function drawLightningBolts(targetCtx) {
+  const bolts = window._lightningBolts;
+  if (!bolts || !bolts.length) return;
+  const now = Date.now();
+  targetCtx.save();
+  for (let i = bolts.length - 1; i >= 0; i--) {
+    const b = bolts[i];
+    const age = now - b.createdAt;
+    if (age >= b.duration) {
+      bolts.splice(i, 1);
+      continue;
+    }
+    const alpha = Math.max(0, 1 - age / b.duration);
+    targetCtx.lineCap = 'round';
+    targetCtx.lineJoin = 'round';
+    targetCtx.beginPath();
+    for (let s = 0; s < b.segments.length; s++) {
+      const seg = b.segments[s];
+      if (s === 0) targetCtx.moveTo(seg.x1, seg.y1);
+      targetCtx.lineTo(seg.x2, seg.y2);
+    }
+    targetCtx.strokeStyle = `rgba(120,210,255,${(alpha * 0.55).toFixed(3)})`;
+    targetCtx.lineWidth = 10;
+    targetCtx.stroke();
+    targetCtx.strokeStyle = `rgba(235,250,255,${alpha.toFixed(3)})`;
+    targetCtx.lineWidth = 3;
+    targetCtx.stroke();
+  }
+  targetCtx.restore();
+}
 let _tinteSequiaPaso = 0;
 let _tinteSequiaCache = new WeakMap();
 let _tinteSequiaPasoCache = -1;
@@ -10222,7 +10374,7 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       let espejo = false;
       // Si no hay clip para esta dirección pero sí para la contraria, se usa
       // espejado (es lo que ya se hacía con el recorte fijo).
-      if (!cuadro && (dir === 'left' || dir === 'right')) {
+      if (!cuadro && animador && animador.artePersonaje && (dir === 'left' || dir === 'right')) {
         cuadro = animador.artePersonaje(dir === 'left' ? 'right' : 'left', accion, Date.now()) || null;
         espejo = !!cuadro;
       }
@@ -10238,10 +10390,14 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       if (def && (def.sourceImage || def.lazyCrop || (def.pixels && def.pixels.length))) {
         if (def.lazyCrop && !def.sourceImage) {
           ensureLazyViewCrop(def);
-          return;
+          const fallbackDef = lib['character_' + dir];
+          if (fallbackDef && fallbackDef !== def && fallbackDef.sourceImage) {
+            def = fallbackDef;
+            espejo = false;
+          }
         }
         const source = def.sourceImage;
-        if (source && source.image && source.width > 0 && source.height > 0) {
+        if (source && source.image && source.width > 0 && source.height > 0 && (!('complete' in source.image) || source.image.complete)) {
           const gw = def.gridW || def.grid || source.width;
           const gh = def.gridH || def.grid || source.height;
           const caja = 24 * scale;
@@ -10266,7 +10422,6 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
           }
           return;
         }
-        if (def.sourceImage) return;
       }
       if (def && def.pixels && def.pixels.length) {
         const gw = def.gridW || def.grid || 24, gh = def.gridH || def.grid || 24;
@@ -10420,7 +10575,11 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       }
       if (animSquash && row < BAND_LEGS0) dy += 1;
       ctx.fillStyle = colorPixel || mapDetailedHumanoidColor(rawColor, palette || DEFAULT_PALETTE, detailedSprite);
-      ctx.fillRect(x + (col + dx) * scale, y + (row + dy) * scale, scale, scale);
+      const rx0 = Math.floor(x + (col + dx) * scale);
+      const ry0 = Math.floor(y + (row + dy) * scale);
+      const rx1 = Math.ceil(x + (col + dx + 1) * scale);
+      const ry1 = Math.ceil(y + (row + dy + 1) * scale);
+      ctx.fillRect(rx0, ry0, Math.max(1, rx1 - rx0), Math.max(1, ry1 - ry0));
     }
     return;
   }
@@ -11360,6 +11519,7 @@ function fireMakarov(screenX, screenY) {
     try {
       const nowShot = Date.now();
       player._shakeUntil = Math.max(player._shakeUntil || 0, nowShot + 120);
+      player._shakeDur = 120;
       player._shakeMag = Math.max(player._shakeMag || 0, 2.5);
     } catch (_) {}
     try { if (SoundManager) SoundManager.playSFX('gunshot', { volume: 1.1 }); } catch (_) {}
@@ -11391,10 +11551,12 @@ function fireMakarov(screenX, screenY) {
       if (typeof spawnHitParticles === 'function') spawnHitParticles(muzzle.x, muzzle.y, 'rgba(255,220,50,0.9)', 6);
     } catch (e) {}
     if (!bestTargetInfo) {
+      triggerPlayerAttackSwing(false, null);
       notify('\u00a1Fallo! El disparo no dio en ning\u00fan objetivo.' + (getMakarovClip() === 0 ? ' Cargador vacío.' : ''));
       return;
     }
     if (missed) {
+      triggerPlayerAttackSwing(false, null);
       notify('\u00a1Fallo! La bala no alcanz\u00f3 a ' + (bestTargetInfo.label || 'el objetivo') + '. (dist: ' + distTiles.toFixed(1) + ' tiles)');
       return;
     }
@@ -11947,7 +12109,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
       if (source && source.image && source.width > 0 && source.height > 0) {
         const gw = Math.max(1, fastDef.gridW || fastDef.grid || source.width);
         const gh = Math.max(1, fastDef.gridH || fastDef.grid || source.height);
-        const maxH = Math.max(drawH * (fastDef.freeHeight ? 5.5 : 2.5), drawH + 8);
+        const maxH = Math.max(0.001, drawH * (fastDef.freeHeight ? 5.5 : 2.5));
         const scale = Math.max(0.001, Math.min(drawW / gw, maxH / gh));
         const spriteW = gw * scale;
         const spriteH = gh * scale;
@@ -12000,7 +12162,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           // un edificio alto lo correcto es que sobresalga hacia arriba, así que
           // para ellos el tope es mucho más holgado.
           const capMul = def.freeHeight ? 5.5 : 2.5;
-          const maxH = Math.max(drawH * capMul, drawH + 8);
+          const maxH = Math.max(0.001, drawH * capMul);
           const raw = Math.min(drawW / gw, maxH / gh);
           // Nunca imponer un mínimo en píxeles de pantalla: a zoom lejano una
           // rejilla de alta densidad terminaría dibujándose cientos de píxeles
@@ -12263,8 +12425,8 @@ function alturaArteArbol(tpl, base, lodFactor, sizeHint) {
   try {
     if (tpl && tpl.length) altoTpl = cajaDePlantilla(tpl).maxY + 1;
   } catch (e) {}
-  const escala = Math.max(1, Math.floor((base / 4.8) * (Number(lodFactor) || 1) * (Number(sizeHint) || 1)));
-  return Math.max(10, Math.round(altoTpl * escala * escalaArteArboles()));
+  const escala = Math.max(0.05, (base / 4.8) * (Number(lodFactor) || 1) * (Number(sizeHint) || 1));
+  return Math.max(1, Math.round(altoTpl * escala * escalaArteArboles()));
 }
 
 // Multiplicador del tamaño de los árboles con arte nuevo. Por defecto 1.15: un pelín
@@ -13657,10 +13819,14 @@ function playerGestureList(cfg) {
   return ordered.map(id => PLAYER_GESTURES.find(g => g.id === id)).filter(Boolean);
 }
 
+let _playerRadialOpenedAt = 0;
+let _playerRadialSmoothAngle = -Math.PI / 2;
 function openPlayerRadialMenu() {
   closePetRadialMenu();
   playerRadialMenuActive = true;
   playerRadialMode = 'main';
+  _playerRadialOpenedAt = performance.now();
+  _playerRadialSmoothAngle = -Math.PI / 2;
   try {
     const p = document.getElementById('action-list-panel');
     if (p) p.style.display = 'none';
@@ -14059,6 +14225,39 @@ try { window.refreshPlayerInfoPanel = refreshPlayerInfoPanel; } catch (e) {}
 
 function togglePlayerInfoPanel(force) {
   try {
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) {
+      const abrir = (force === undefined) ? !window.MESO_PIXI_HUD.isCharOpen() : !!force;
+      if (!abrir) {
+        window.MESO_PIXI_HUD.closeCharModal();
+        return false;
+      }
+      const w = ensureWoundsState();
+      const idMap = { head: 'head', torso: 'torso', lArm: 'leftArm', rArm: 'rightArm', lLeg: 'leftLeg', rLeg: 'rightLeg' };
+      const zones = WOUND_PARTS.map(id => {
+        const lvl = w[id] || 0;
+        const effect = id === 'torso' || id === 'head'
+          ? (id === 'torso' ? (lvl ? `Sangrado ${(woundBleedPerSecond()).toFixed(2)}/s` : 'Sin secuelas') : (lvl ? `Stamina x${woundStaminaFactor().toFixed(2)}` : 'Sin secuelas'))
+          : (id === 'lLeg' || id === 'rLeg' ? (lvl ? `Velocidad x${woundSpeedFactor().toFixed(2)}` : 'Sin secuelas') : (lvl ? `Ataque x${woundAttackFactor().toFixed(2)}` : 'Sin secuelas'));
+        return {
+          id: idMap[id] || id,
+          label: WOUND_NAMES[id],
+          lvl,
+          stateLabel: WOUND_LEVELS[lvl] || 'Sano',
+          effect
+        };
+      });
+      const hpPct = Math.round(100 * Math.max(0, Math.min(1, (char.hp || 0) / Math.max(1, char.maxHp || 1))));
+      const stPct = Math.round(100 * Math.max(0, Math.min(1, (player.stamina || 0) / Math.max(1, player._maxStamina || 100))));
+      const huPct = Math.round(100 * Math.max(0, Math.min(1, (char.hunger || 0) / Math.max(1, char.maxHunger || 100))));
+      const thPct = Math.round(100 * Math.max(0, Math.min(1, (char.thirst || 0) / Math.max(1, char.maxThirst || 100))));
+      window.MESO_PIXI_HUD.openCharModal({
+        subtitle: `${(player.name || 'Jugador')} · ${(window._currentEpoch === 'urss') ? 'Novozarya' : 'Mesopotamia'} · Día ${dayCount}`,
+        vitals: [hpPct, stPct, huPct, thPct],
+        zones
+      });
+      try { despertarHud('salud', 8000); } catch (e) {}
+      return true;
+    }
     let p = document.getElementById('player-info-panel');
     if (!p) p = createPlayerInfoPanel();
     if (!p) return false;
@@ -16363,7 +16562,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           [cx - baseR, cy + baseR - 1], [cx + baseR - 1, cy + baseR - 1]
         ];
         baseCorners.forEach(([tc, tr]) => { tryPlace(tc, tr, 'wall_tower'); });
-        for (let i = -baseR + 2; i <= baseR - 2; i++) {
+        for (let i = -baseR + 2; i <= baseR - 2; i += 2) {
           const skipGate = Math.abs(i) <= 1;
           if (!skipGate) {
             const northOk = tryPlace(cx + i, cy - baseR, 'wall_segment');
@@ -16511,7 +16710,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           [cx + fortR - 1, cy + fortR - 1]
         ];
         fortCorners.forEach(([tc, tr]) => { tryPlace(tc, tr, 'wall_tower'); });
-        for (let i = -fortR + 2; i <= fortR - 2; i++) {
+        for (let i = -fortR + 2; i <= fortR - 2; i += 2) {
           const skipGate = Math.abs(i) <= 1;
           if (!skipGate) {
             const northOk = tryPlace(cx + i, cy - fortR, 'wall_segment');
@@ -16679,7 +16878,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           }
         });
         // North and south wall rows (leave 3-tile gate gap centered on cx)
-        for (let i = -wallR; i <= wallR; i++) {
+        for (let i = -wallR; i <= wallR; i += 2) {
           const isGap = Math.abs(i) <= 1; // gate gap ±1 around center
           const nc = cx + i, nr = cy - wallR;
           const sc = cx + i, sr2 = cy + wallR;
@@ -16693,7 +16892,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           }
         }
         // West and east wall columns (skip corner tower footprints)
-        for (let i = -wallR + 1; i < wallR; i++) {
+        for (let i = -wallR + 1; i < wallR; i += 2) {
           const wc = cx - wallR, wr2 = cy + i;
           const ec = cx + wallR, er2 = cy + i;
           if (wc >= 1 && wr2 >= 1 && wr2 < ROWS - 1 && !grid[wr2][wc]) {
@@ -18855,24 +19054,55 @@ function drawBuilding(col, row, type, alpha) {
   if (type === 'wall_segment') {
     // Read stored orientation: 'h' = horizontal (N/S row), 'v' = vertical (E/W column)
     const _wallOrient = (grid[row] && grid[row][col] && grid[row][col].orient) ? grid[row][col].orient : 'h';
+    if (_wallOrient === 'v') {
+      if ((row & 1) === 1 &&
+          grid[row - 1] && grid[row - 1][col] && grid[row - 1][col].type === 'wall_segment' && grid[row - 1][col].orient === 'v' &&
+          grid[row + 1] && grid[row + 1][col] && grid[row + 1][col].type === 'wall_segment' && grid[row + 1][col].orient === 'v') {
+        ctx.restore();
+        return;
+      }
+    } else {
+      if ((col & 1) === 1 &&
+          grid[row] && grid[row][col - 1] && grid[row][col - 1].type === 'wall_segment' && grid[row][col - 1].orient !== 'v' &&
+          grid[row] && grid[row][col + 1] && grid[row][col + 1].type === 'wall_segment' && grid[row][col + 1].orient !== 'v') {
+        ctx.restore();
+        return;
+      }
+    }
     const _esIsometrica = viewMode === 'iso';
     const _wallVista = _esIsometrica ? '_iso' : '_sup';
     let _wallKey = 'wall_segment_h';
     let _wallOrientRendered = 'h';
     if (_wallOrient === 'v') {
       _wallOrientRendered = 'v';
-      const hayLateral = hasRegisteredSprite('wall_side' + _wallVista) || hasRegisteredSprite('wall_side');
-      _wallKey = hayLateral ? 'wall_side' : 'wall_segment_v';
+      const hayV = hasRegisteredSprite('wall_segment_v' + _wallVista) || hasRegisteredSprite('wall_segment_v');
+      _wallKey = hayV ? 'wall_segment_v' : 'wall_side';
     }
     const _wallVariante = _wallKey + _wallVista;
-    const _wallScale = viewMode === 'iso' ? 1.28 : 1.35;
+    const _wallScale = 2.12;
+    let _wallAnchorX = x + W * 0.5;
+    let _wallAnchorY = y + H;
+    let _wallW = W * _wallScale;
+    let _wallH = H * _wallScale;
+    if (_wallOrient === 'v') {
+      const below = grid[row + 1] && grid[row + 1][col];
+      if (below && below.type === 'wall_tower') {
+        _wallAnchorY += H * 0.55;
+        _wallH = H * 2.45;
+      }
+    } else {
+      const leftCell = grid[row] && grid[row][col - 1];
+      const rightCell = grid[row] && grid[row][col + 1];
+      if (leftCell && leftCell.type === 'wall_tower') _wallAnchorX -= W * 0.35;
+      if (rightCell && rightCell.type === 'wall_tower') _wallAnchorX += W * 0.35;
+    }
     if (hasRegisteredSprite(_wallVariante)) {
       drawEntitySpriteAt(
         _wallVariante,
-        x + W * 0.5,
-        y + H,
-        W * _wallScale,
-        H * _wallScale,
+        _wallAnchorX,
+        _wallAnchorY,
+        _wallW,
+        _wallH,
         { ignoreEntityScale: true, noShadow: true }
       );
       ctx.restore();
@@ -18881,10 +19111,10 @@ function drawBuilding(col, row, type, alpha) {
     if (hasRegisteredSprite(_wallKey)) {
       drawEntitySpriteAt(
         _wallKey,
-        x + W * 0.5,
-        y + H,
-        W * _wallScale,
-        H * _wallScale,
+        _wallAnchorX,
+        _wallAnchorY,
+        _wallW,
+        _wallH,
         { ignoreEntityScale: true, noShadow: true }
       );
       ctx.restore();
@@ -19699,25 +19929,37 @@ function refreshMiniMapObjectiveRoute() {
 function drawWorldMapOverlay(W, H) {
   try {
     ctx.save();
-    ctx.fillStyle = 'rgba(5, 10, 18, 0.74)';
+    ctx.fillStyle = 'rgba(8, 7, 5, 0.72)';
     ctx.fillRect(0, 0, W, H);
 
     const map = getWorldMapLayout(W, H);
     const mapX = map.x, mapY = map.y, mapW = map.w, mapH = map.h, cell = map.cell;
+    const fx = mapX - 14, fy = mapY - 46, fw = mapW + 28, fh = mapH + 60;
 
-    ctx.fillStyle = 'rgba(12, 18, 28, 0.92)';
-    ctx.fillRect(mapX - 14, mapY - 42, mapW + 28, mapH + 56);
-    ctx.strokeStyle = 'rgba(255, 210, 122, 0.85)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(mapX - 14, mapY - 42, mapW + 28, mapH + 56);
+    // Ventana cartográfica de estrategia mesopotámica
+    ctx.fillStyle = 'rgba(18, 16, 13, 0.88)';
+    ctx.fillRect(fx, fy, fw, fh);
+    ctx.fillStyle = 'rgba(38, 32, 24, 0.94)';
+    ctx.fillRect(fx, fy, fw, 38);
+    ctx.strokeStyle = 'rgba(168, 145, 102, 0.82)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(fx + 0.75, fy + 0.75, fw - 1.5, fh - 1.5);
+    ctx.strokeStyle = 'rgba(107, 90, 62, 0.50)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(fx + 2.5, fy + 2.5, fw - 5, fh - 5);
+    ctx.beginPath();
+    ctx.moveTo(fx + 2, fy + 38);
+    ctx.lineTo(fx + fw - 2, fy + 38);
+    ctx.strokeStyle = 'rgba(168, 145, 102, 0.45)';
+    ctx.stroke();
 
-    ctx.fillStyle = '#FFD27A';
-    ctx.font = 'bold 18px sans-serif';
+    ctx.fillStyle = '#f1eadc';
+    ctx.font = '700 16px "Palatino Linotype", Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText('Mapa cenital', mapX - 2, mapY - 18);
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    ctx.font = '12px sans-serif';
-    ctx.fillText('Clic: destino · Clic derecho: borrar · M/Esc: cerrar', mapX - 2, mapY - 2);
+    ctx.fillText('Mapa cenital', mapX - 2, mapY - 22);
+    ctx.fillStyle = '#b9ae99';
+    ctx.font = '11.5px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Clic: destino · Clic derecho: borrar · M / Esc: cerrar', mapX + 122, mapY - 22);
 
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -19865,29 +20107,39 @@ function drawWorldMapDashboard(W, H) {
       _worldMapRasterCache = raster;
     }
 
-    ctx.fillStyle = 'rgba(13,20,29,0.98)';
-    ctx.beginPath();
-    ctx.roundRect(16, 16, W - 32, H - 32, 12);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,210,122,0.78)';
+    // Marco de ventana de estrategia mesopotámica
+    ctx.fillStyle = 'rgba(18,16,13,0.94)';
+    ctx.fillRect(16, 16, W - 32, H - 32);
+    ctx.fillStyle = 'rgba(38,32,24,0.96)';
+    ctx.fillRect(17, 17, W - 34, 52);
+    ctx.strokeStyle = 'rgba(168,145,102,0.82)';
     ctx.lineWidth = 1.5;
+    ctx.strokeRect(16.75, 16.75, W - 33.5, H - 33.5);
+    ctx.strokeStyle = 'rgba(107,90,62,0.50)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(18.5, 18.5, W - 37, H - 37);
+    ctx.beginPath();
+    ctx.moveTo(18, 69);
+    ctx.lineTo(W - 18, 69);
+    ctx.strokeStyle = 'rgba(168,145,102,0.48)';
     ctx.stroke();
-    ctx.fillStyle = '#FFD27A';
-    ctx.font = '700 19px system-ui, sans-serif';
+
+    ctx.fillStyle = '#f1eadc';
+    ctx.font = '700 18px "Palatino Linotype", Georgia, serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillText('MAPA DEL MUNDO', map.viewX, 46);
-    ctx.fillStyle = 'rgba(230,235,240,0.72)';
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.fillText('Rueda: zoom · Clic en el mapa: marcar ruta · M/Esc: cerrar', map.viewX, 62);
+    ctx.fillStyle = '#b9ae99';
+    ctx.font = '11px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Rueda: zoom · Clic en el mapa: marcar ruta · M / Esc: cerrar', map.viewX, 62);
 
-    ctx.fillStyle = 'rgba(7,12,18,0.98)';
+    ctx.fillStyle = 'rgba(10,9,7,0.98)';
     ctx.beginPath();
-    ctx.roundRect(map.viewX, map.viewY, map.viewW, map.viewH, 8);
+    ctx.rect(map.viewX, map.viewY, map.viewW, map.viewH);
     ctx.fill();
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(map.viewX, map.viewY, map.viewW, map.viewH, 8);
+    ctx.rect(map.viewX, map.viewY, map.viewW, map.viewH);
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(_worldMapRasterCache, map.x, map.y, map.w, map.h);
@@ -19925,43 +20177,86 @@ function drawWorldMapDashboard(W, H) {
       drawWorldMapPlaceIcon(ctx, map.x + (place.col + 0.5) * map.cell, map.y + (place.row + 0.5) * map.cell, place.kind, Math.max(5, Math.min(10, map.cell * 0.62)));
     }
     drawWorldMapPlaceIcon(ctx, map.x + (player.x + 0.5) * map.cell, map.y + (player.y + 0.5) * map.cell, 'objective', 8);
+
+    // Retícula cartográfica antigua + rosa de los vientos ornamental
+    ctx.strokeStyle = 'rgba(217,190,134,0.09)';
+    ctx.lineWidth = 1;
+    const gridStep = Math.max(48, Math.round(map.viewW / 6));
+    for (let gx = map.viewX + gridStep; gx < map.viewX + map.viewW; gx += gridStep) {
+      ctx.beginPath(); ctx.moveTo(gx, map.viewY); ctx.lineTo(gx, map.viewY + map.viewH); ctx.stroke();
+    }
+    for (let gy = map.viewY + gridStep; gy < map.viewY + map.viewH; gy += gridStep) {
+      ctx.beginPath(); ctx.moveTo(map.viewX, gy); ctx.lineTo(map.viewX + map.viewW, gy); ctx.stroke();
+    }
+    // Rosa de los vientos en esquina superior derecha del mapa
+    const rcx = map.viewX + map.viewW - 34;
+    const rcy = map.viewY + 34;
+    ctx.save();
+    ctx.translate(rcx, rcy);
+    ctx.fillStyle = 'rgba(19,14,9,0.72)';
+    ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(217,190,134,0.55)'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = '#f7e6be';
+    ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(4, -3); ctx.lineTo(0, -5); ctx.lineTo(-4, -3); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(217,190,134,0.55)';
+    ctx.beginPath(); ctx.moveTo(0, 14); ctx.lineTo(3, 4); ctx.lineTo(-3, 4); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(4, 3); ctx.lineTo(4, -3); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-4, 3); ctx.lineTo(-4, -3); ctx.closePath(); ctx.fill();
+    ctx.font = '700 8px "Palatino Linotype", Georgia, serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f7e6be';
+    ctx.fillText('N', 0, -24);
     ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(168,145,102,0.42)';
     ctx.lineWidth = 1;
     ctx.strokeRect(map.viewX + 0.5, map.viewY + 0.5, map.viewW - 1, map.viewH - 1);
 
-    ctx.fillStyle = 'rgba(22,31,42,0.99)';
+    // Panel lateral de estrategia mesopotámica: «Lugares»
+    ctx.fillStyle = 'rgba(20,17,13,0.92)';
+    ctx.fillRect(map.sidebarX, map.sidebarY, map.sidebarW, map.sidebarH);
+    ctx.fillStyle = 'rgba(38,32,24,0.96)';
+    ctx.fillRect(map.sidebarX + 1, map.sidebarY + 1, map.sidebarW - 2, 30);
+    ctx.strokeStyle = 'rgba(168,145,102,0.74)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(map.sidebarX + 0.6, map.sidebarY + 0.6, map.sidebarW - 1.2, map.sidebarH - 1.2);
+    ctx.strokeStyle = 'rgba(107,90,62,0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(map.sidebarX + 2.5, map.sidebarY + 2.5, map.sidebarW - 5, map.sidebarH - 5);
     ctx.beginPath();
-    ctx.roundRect(map.sidebarX, map.sidebarY, map.sidebarW, map.sidebarH, 8);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.moveTo(map.sidebarX + 2, map.sidebarY + 31);
+    ctx.lineTo(map.sidebarX + map.sidebarW - 2, map.sidebarY + 31);
+    ctx.strokeStyle = 'rgba(168,145,102,0.45)';
     ctx.stroke();
-    ctx.fillStyle = '#F1F4F7';
-    ctx.font = '700 14px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('LUGARES', map.sidebarX + 14, map.sidebarY + 24);
-    ctx.fillStyle = 'rgba(230,235,240,0.62)';
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.fillText(`${_worldMapPlacesCache.length} sitios · selecciona para navegar`, map.sidebarX + 14, map.sidebarY + 42);
+
+    ctx.fillStyle = '#f1eadc';
+    ctx.font = '700 13px "Palatino Linotype", Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Lugares', map.sidebarX + map.sidebarW / 2, map.sidebarY + 20);
+    ctx.fillStyle = '#b9ae99';
+    ctx.font = '10px "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`${_worldMapPlacesCache.length} sitios conocidos`, map.sidebarX + map.sidebarW / 2, map.sidebarY + 44);
 
     const controlsY = map.sidebarY + 54;
     const controlW = (map.sidebarW - 36) / 3;
     ['−', `${Math.round(_worldMapZoom * 100)}%`, '+'].forEach((label, index) => {
       const x = map.sidebarX + 10 + index * (controlW + 3);
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.beginPath();
-      ctx.roundRect(x, controlsY, controlW, 28, 5);
-      ctx.fill();
-      ctx.fillStyle = '#F4D895';
-      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(32,28,22,0.92)';
+      ctx.fillRect(x, controlsY, controlW, 26);
+      ctx.strokeStyle = 'rgba(107,90,62,0.78)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, controlsY + 0.5, controlW - 1, 25);
+      ctx.fillStyle = '#f4e2b8';
+      ctx.font = '700 11.5px "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, x + controlW / 2, controlsY + 14);
+      ctx.fillText(label, x + controlW / 2, controlsY + 13);
     });
 
-    const listTop = controlsY + 40;
-    const rowH = 34;
-    const visibleRows = Math.max(1, Math.floor((map.sidebarH - (listTop - map.sidebarY) - 12) / rowH));
+    const listTop = controlsY + 38;
+    const rowH = 32;
+    const visibleRows = Math.max(1, Math.floor((map.sidebarH - (listTop - map.sidebarY) - 18) / rowH));
     _worldMapListScroll = Math.max(0, Math.min(Math.max(0, _worldMapPlacesCache.length - visibleRows), _worldMapListScroll));
     ctx.save();
     ctx.beginPath();
@@ -19972,26 +20267,26 @@ function drawWorldMapDashboard(W, H) {
       if (!place) break;
       const rowY = listTop + i * rowH;
       if (i % 2 === 0) {
-        ctx.fillStyle = 'rgba(255,255,255,0.035)';
+        ctx.fillStyle = 'rgba(217,190,134,0.04)';
         ctx.fillRect(map.sidebarX + 8, rowY, map.sidebarW - 16, rowH);
       }
       drawWorldMapPlaceIcon(ctx, map.sidebarX + 23, rowY + rowH / 2, place.kind, 7);
-      ctx.fillStyle = '#E7EDF3';
-      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillStyle = '#f1eadc';
+      ctx.font = '600 11px "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(place.name, map.sidebarX + 39, rowY + rowH / 2, map.sidebarW - 76);
-      ctx.fillStyle = 'rgba(210,220,230,0.52)';
-      ctx.font = '9px system-ui, sans-serif';
+      ctx.fillStyle = '#b9ae99';
+      ctx.font = '9.5px "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(`${place.col},${place.row}`, map.sidebarX + map.sidebarW - 10, rowY + rowH / 2);
     }
     ctx.restore();
-    ctx.fillStyle = 'rgba(220,230,240,0.55)';
-    ctx.font = '9px system-ui, sans-serif';
+    ctx.fillStyle = '#b9ae99';
+    ctx.font = '9.5px "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('Clic en un sitio para trazar ruta · clic derecho borra destino', map.sidebarX + map.sidebarW / 2, map.sidebarY + map.sidebarH - 8);
+    ctx.fillText('Clic en un sitio para trazar ruta', map.sidebarX + map.sidebarW / 2, map.sidebarY + map.sidebarH - 8);
     ctx.restore();
   } catch (e) {
     console.warn('drawWorldMapDashboard err', e);
@@ -21192,7 +21487,7 @@ function vigilanteTerreno() {
     if (ahora - _terrainWatchdogAt < 5000) return;
     _terrainWatchdogAt = ahora;
     const _mc = (viewMode === 'iso') ? mapCacheIso : mapCacheOrtho;
-    const overviewLista = zoom < 0.82 && !!_terrainOverviewCanvas &&
+    const overviewLista = zoom < 0.40 && !!_terrainOverviewCanvas &&
       !_terrainOverviewDirty &&
       _terrainOverviewCanvas.width === COLS * terrainOverviewCellSize() &&
       _terrainOverviewCanvas.height === ROWS * terrainOverviewCellSize();
@@ -21712,8 +22007,11 @@ function render(frame = null) {
     zoom = lerp(fitTransition.startZoom, fitTransition.targetZoom, ease);
     if (t >= 1) {
       zoom = fitTransition.targetZoom;
+      const onDone = fitTransition.onDone;
       fitTransition = null;
-      if (loadingRevealZoomActive) {
+      if (typeof onDone === 'function') {
+        try { onDone(); } catch (e) {}
+      } else if (loadingRevealZoomActive) {
         targetZoom = zoom;
         loadingRevealZoomActive = false;
       }
@@ -22130,7 +22428,8 @@ function render(frame = null) {
   }
   let _shakeOffX = 0, _shakeOffY = 0;
   if (player._shakeUntil && now < player._shakeUntil) {
-    const mag = (player._shakeMag || 4) * Math.max(0, (player._shakeUntil - now) / 250);
+    const shakeDur = Math.max(1, player._shakeDur || 250);
+    const mag = (player._shakeMag || 4) * Math.max(0, Math.min(1, (player._shakeUntil - now) / shakeDur));
     _shakeOffX = (Math.random() - 0.5) * mag * 2;
     _shakeOffY = (Math.random() - 0.5) * mag * 2;
     camX += _shakeOffX;
@@ -22355,6 +22654,51 @@ function render(frame = null) {
 
   function drawSurvivalHud(ctx, W, H) {
   try {
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) {
+      const visible = !cinematicActive && !!window._hudVisible && !worldMapOverlayVisible && !window._observatorioAbierto;
+      const hh2 = Math.floor(dayHour);
+      const mm2 = Math.floor((dayHour - hh2) * 60);
+      const timeStr = `${String(hh2).padStart(2, '0')}:${String(mm2).padStart(2, '0')}`;
+      const _inf = (() => { try { return estadoInfeccion(); } catch (e) { return { infectado: false }; } })();
+      const hito = typeof hitoDeColonia === 'function' ? hitoDeColonia() : { nombre: 'ALDEA', pop: 0 };
+      const siguiente = typeof COLONIA_HITOS !== 'undefined' ? (COLONIA_HITOS[_coloniaHito + 1] || null) : null;
+      const act = typeof objetivoActualDeColonia === 'function' ? objetivoActualDeColonia() : null;
+      const colonyPct = siguiente
+        ? Math.max(0, Math.min(100, Math.round(((res.pop - hito.pop) / Math.max(1, siguiente.pop - hito.pop)) * 100)))
+        : 100;
+      const nextName = siguiente ? `Siguiente: ${siguiente.nombre}` : 'Nivel máximo alcanzado';
+      const nextCount = siguiente ? `${res.pop}/${siguiente.pop}` : '100%';
+      const chopBtn = document.getElementById('tree-chop-button');
+      window.MESO_PIXI_HUD.sync({
+        visible,
+        alpha: typeof _hudAlpha === 'number' ? _hudAlpha : 1,
+        hp: char.hp || 0,
+        hpPct: ((char.hp || 0) / Math.max(1, char.maxHp || 100)) * 100,
+        hungerPct: ((char.hunger || 0) / Math.max(1, char.maxHunger || 100)) * 100,
+        thirstPct: ((char.thirst || 0) / Math.max(1, char.maxThirst || 100)) * 100,
+        infected: !!_inf.infectado,
+        infectPct: _inf.infectado ? ((_inf.restanteMs || 0) / INFECCION_CFG.duracionMs) * 100 : 0,
+        infectSec: _inf.restanteS || 0,
+        timeStr,
+        dayPct: (dayHour / 24) * 100,
+        weather: weather.state().label,
+        hito: hito.nombre,
+        dayLabel: 'Día ' + dayCount + (crecidaActiva() ? ' · CRECIDA' : '') + (nivelSequiaActual() > 0.05 ? ' · SEQUÍA' : ''),
+        bricks: res ? res.brick : 0,
+        wheat: res ? res.wheat : 0,
+        popLabel: res ? `${res.pop}/${_coloniaCapacidad}` : '0/0',
+        nextName,
+        nextCount,
+        colonyPct,
+        objectiveTitle: act ? ('▸ ' + act.titulo) : 'Colonia terminada: sigue creciendo',
+        objectiveSub: typeof OBJETIVOS_COLONIA !== 'undefined'
+          ? ('Objetivo ' + Math.min(_objetivoColonia + 1, OBJETIVOS_COLONIA.length) + ' de ' + OBJETIVOS_COLONIA.length + (act ? '' : ' (completados)'))
+          : '',
+        equippedLabel: (player && player.equipped && (player.equipped.name || player.equipped.label)) || 'Mano',
+        canChopTree: !!(chopBtn && !chopBtn.hidden)
+      });
+      return;
+    }
     if (!cinematicActive && window._hudVisible) {
       const ahoraHud = Date.now();
       const _st = _survHudEstado();
@@ -22905,12 +23249,12 @@ function render(frame = null) {
   const cacheCompleta = _terrainChunked || (_mcAlDia &&
     !window._terrainCachePartial &&
     !_rebuildMapAsyncRunning);
-  const _overviewTerrain = (viewMode === 'ortho' && _pixiTerrainFrame)
+  let _overviewTerrain = (viewMode === 'ortho' && _pixiTerrainFrame)
     ? stageTerrainOverviewInPixi()
     : drawTerrainOverview(ctx, W, H);
-  if (fullSpriteDetail && window._holdReadyForStart && !window.currentInterior &&
+  if (fullSpriteDetail && window._holdReadyForStart && !window.currentInterior && zoom < 0.40 &&
       (!_overviewTerrain || _terrainOverviewDirty || _terrainOverviewBuilding)) return;
-  let _terrainCached = zoom >= 0.82 && !_overviewTerrain &&
+  let _terrainCached = zoom >= 0.40 && !_overviewTerrain &&
     (cacheCompleta || (_mcAlDia && _terrainPartialUsable)) &&
     !window._noTerrainCacheBlit;
   // DENTRO DE UNA CASA no se vuelca el terreno del mundo. La habitación ya se ha
@@ -22920,7 +23264,10 @@ function render(frame = null) {
   if (_terrainCached && !window.currentInterior && _terrainChunked) {
     const prevSmoothing = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    drawVisibleTerrainChunks(ctx);
+    const chunksReady = drawVisibleTerrainChunks(ctx);
+    if (!chunksReady && viewMode === 'ortho' && _pixiTerrainFrame) {
+      stageTerrainOverviewInPixi(true);
+    }
     ctx.imageSmoothingEnabled = prevSmoothing;
     try { window._terrainCachedFrames = (window._terrainCachedFrames || 0) + 1; } catch (e) {}
     try { window._terrainCacheShownOnce = true; } catch (e) {}
@@ -23019,7 +23366,7 @@ function render(frame = null) {
     try { window._terrainCacheShownOnce = true; } catch (e) {}
   }
 
-  if (zoom >= 0.82 && !_overviewTerrain) for (let r = minR; r <= maxR; r++) {
+  if (!_overviewTerrain) for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
       // Con la caché puesta, del terreno sólo queda animar el agua.
       const cacheCoversCell = _terrainCached &&
@@ -23075,9 +23422,7 @@ function render(frame = null) {
             } else if (biome === 'concrete_road') {
               drawPathCell(c, r, x, y, w, h, { kind: 'concrete', iso: true });
             } else if (biome === 'canal_road') {
-              // Corredor logístico: tierra apisonada transitable, no calzada
-              // (pintarlo con textura de camino parecía una carretera en el río).
-              drawDiamond(x, y, w, h, getBiomeFillColor('canal_road'), null, null);
+              drawPathCell(c, r, x, y, w, h, { kind: (window._currentEpoch || 'mesopotamia') === 'urss' ? 'concrete' : 'dirt', iso: true });
             } else {
               drawDiamond(x, y, w, h, getGroundBaseColor(biome), null, null);
             }
@@ -23122,12 +23467,10 @@ function render(frame = null) {
                 const ny = y + sy * sw;
                 if (biome === 'road' || biome === 'concrete_road') {
                   // Una sola textura de camino por celda (se dibuja en el primer subcuadro).
-                  if (sx === 0 && sy === 0) drawPathCell(c, r, x, y, tileSize, tileSize, { kind: pathKindAt(c, r) });
+                  if (sx === 0 && sy === 0) drawPathCell(c, r, x, y, tileSize, tileSize, { kind: biome === 'concrete_road' ? 'concrete' : pathKindAt(c, r) });
                   continue;
                 } else if (biome === 'canal_road') {
-                  // Corredor logístico: es tierra apisonada transitable, NO calzada
-                  // (pintarlo con textura de camino parecía una carretera en el río).
-                  if (sx === 0 && sy === 0) { ctx.fillStyle = getBiomeFillColor('canal_road'); ctx.fillRect(x, y, tileSize, tileSize); }
+                  if (sx === 0 && sy === 0) drawPathCell(c, r, x, y, tileSize, tileSize, { kind: (window._currentEpoch || 'mesopotamia') === 'urss' ? 'concrete' : 'dirt' });
                   continue;
                 } else if (!smoothPainted) {
                   ctx.fillStyle = getGroundBaseColor(biome);
@@ -23138,11 +23481,9 @@ function render(frame = null) {
           } else if (!smoothPainted) {
             if (biome === 'road' || biome === 'concrete_road') {
               // Sendero orgánico fuera de plazas; el empedrado se reserva a estas.
-              drawPathCell(c, r, x, y, tileSize, tileSize, { kind: pathKindAt(c, r) });
+              drawPathCell(c, r, x, y, tileSize, tileSize, { kind: biome === 'concrete_road' ? 'concrete' : pathKindAt(c, r) });
             } else if (biome === 'canal_road') {
-              // Corredor logístico: tierra apisonada, no calzada.
-              ctx.fillStyle = getBiomeFillColor('canal_road');
-              ctx.fillRect(x, y, tileSize, tileSize);
+              drawPathCell(c, r, x, y, tileSize, tileSize, { kind: (window._currentEpoch || 'mesopotamia') === 'urss' ? 'concrete' : 'dirt' });
             } else {
               ctx.fillStyle = getGroundBaseColor(biome);
               ctx.fillRect(x, y, tileSize, tileSize);
@@ -23175,8 +23516,8 @@ function render(frame = null) {
   }
   // El atlas estático no sustituye el mundo: omitía actores y variantes reales.
   // Se conserva el renderer normal; sólo las texturas usan LOD automáticos.
-  try { syncStaticOverviewResources(now); } catch (e) {}
   const _staticOverviewActive = false;
+  if (_staticOverviewActive) { try { syncStaticOverviewResources(now); } catch (e) {} }
   if (_pixiTerrainFrame) {
     ctx = pixiTerrainRenderer.beginSprites(ctx, W, H, {
       zoom,
@@ -23359,15 +23700,25 @@ function render(frame = null) {
     if (_staticOverviewActive && ['tree', 'ambient'].includes(ent.kind) &&
         !ent._flyLoop && ent.subtype !== 'soviet_fighter_jet') return;
     const tileSize = getTileSize();
-    // compute a conservative center-based visibility test to avoid drawing
-    // entities whose visual bounds do not intersect the canvas.
-    const center = worldToScreen((ent.x || 0) + 0.5, (ent.y || 0) + 0.5);
-    // estimate visual radius (px) for the entity — scale with entity.size when present
+    const exPos = ent.x || 0;
+    const eyPos = ent.y || 0;
+    let x, y, cxScreen, cyScreen;
+    if (viewMode === 'ortho') {
+      x = camX + exPos * tileSize;
+      y = camY + eyPos * tileSize;
+      cxScreen = x + 0.5 * tileSize;
+      cyScreen = y + 0.5 * tileSize;
+    } else {
+      const center = worldToScreen(exPos + 0.5, eyPos + 0.5);
+      cxScreen = center.x;
+      cyScreen = center.y;
+      const sp = entityScreenPos(ent);
+      x = sp.x;
+      y = sp.y;
+    }
     const estRadius = Math.max(24, Math.round(tileSize * (ent.size || 1) * 1.4));
-    const isOffscreen = (center.x + estRadius < -24 || center.x - estRadius > W + 24 || center.y + estRadius < -24 || center.y - estRadius > H + 24);
-    // provide a fallback top-left coords for existing drawing code that expects x,y
-    const { x, y } = entityScreenPos(ent);
-    const nowEnt = Date.now();
+    const isOffscreen = (cxScreen + estRadius < -24 || cxScreen - estRadius > W + 24 || cyScreen + estRadius < -24 || cyScreen - estRadius > H + 24);
+    const nowEnt = now;
     // ── MODO DEBUG: entidades de previsualización ──
     // Dibujan cualquier sprite registrado (útil para inspeccionar/ajustar sprites sueltos).
     if (ent.kind === 'preview') {
@@ -23430,16 +23781,17 @@ function render(frame = null) {
       // add a subtle pulsing to resources so they look special
       // slower, gentler pulse
       const pulse = 1 + 0.06 * Math.sin(now / 800 + (ent.col * 7 + ent.row * 13));
-      const itemSheetKey = subtype + '_iso';
-      const legacyResourceArt = subtype === 'wheat' || subtype === 'wood' || subtype === 'stone';
-      if (!legacyResourceArt && hasRegisteredSprite(itemSheetKey)) {
+      const itemSheetKey = subtype + (viewMode === 'iso' ? '_iso' : '_sup');
+      const legacyResourceArt = subtype === 'wood' || subtype === 'stone';
+      const resolvedResourceKey = hasRegisteredSprite(itemSheetKey) ? itemSheetKey : (hasRegisteredSprite(subtype + '_iso') ? subtype + '_iso' : null);
+      if (!legacyResourceArt && resolvedResourceKey) {
         const itemTile = viewMode === 'iso' ? getIsoTileSize().w : tileSize;
         const itemH = itemTile * 0.92 * pulse;
-        const aspect = Math.max(0.55, Math.min(1.25, getRegisteredSpriteAspect(itemSheetKey)));
+        const aspect = Math.max(0.55, Math.min(1.25, getRegisteredSpriteAspect(resolvedResourceKey)));
         const itemW = itemH * aspect;
         const anchorX = viewMode === 'iso' ? x : (x + tileSize * 0.5);
         const anchorY = viewMode === 'iso' ? (y + getIsoTileSize().h * 0.72) : (y + tileSize * 0.86);
-        drawEntitySpriteAt(itemSheetKey, anchorX, anchorY, itemW, itemH, { ent, ignoreEntityScale: true });
+        drawEntitySpriteAt(resolvedResourceKey, anchorX, anchorY, itemW, itemH, { ent, ignoreEntityScale: true });
         if (canAnimatePickup) ctx.restore();
         return;
       }
@@ -23688,7 +24040,7 @@ function render(frame = null) {
         const downedEnt = isDownedEntity(ent, now);
         const palette = ent.palette || DEFAULT_PALETTE; // Use default palette if none specified
         // choose a small scale so the sprite fits inside the tile
-        const scale = Math.max(0.04, tileSize / 20);
+        const scale = Math.max(0.005, tileSize / 20);
         const spriteGrid = getHumanoidSpriteGridSize();
         const spriteW = spriteGrid * scale;
         const spriteH = spriteGrid * scale;
@@ -24089,7 +24441,7 @@ function render(frame = null) {
           const h = Math.max(tileSize * 0.95, tileSize * 1.0 * scale);
           const key = claveDeArteDeArbol(subtype) || subtype;
           drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
-        } else if (subtype === 'crate_stack') {
+        } else if (subtype === 'crate_stack' || subtype === 'amphora' || subtype === 'barrel') {
           const w = Math.max(tileSize * 0.85, tileSize * 0.9 * scale);
           const h = Math.max(tileSize * 0.72, tileSize * 0.76 * scale);
           const key = claveDeArteDeArbol(subtype) || subtype;
@@ -25591,8 +25943,9 @@ function render(frame = null) {
             // Herida de arma a distancia (reparto de NPC: torso, brazos, cabeza).
             if (Math.random() < 0.55) applyPlayerWound(rollWoundPart('npc'), damage >= 5 ? 2 : 1);
             char._flashUntil = nowNpc + 380;
-            player._shakeUntil = nowNpc + 200;
-            player._shakeMag = 4;
+            player._shakeUntil = Math.max(player._shakeUntil || 0, nowNpc + 200);
+            player._shakeDur = Math.max(player._shakeDur || 0, 200);
+            player._shakeMag = Math.max(player._shakeMag || 0, 4);
             try { const ps = worldToScreen(player.x + 0.5, player.y - 0.5); spawnDamageText(ps.x, ps.y, '-' + damage, '#FF6655'); } catch (e2) {}
             addLog(`${en.name || 'Armado'} dispara desde lejos por ${damage} daño.`);
             maybeSubtleProtagonistComment('shot');
@@ -25611,8 +25964,9 @@ function render(frame = null) {
           // Cuerpo a cuerpo: casi siempre deja marca.
           if (Math.random() < 0.7) applyPlayerWound(rollWoundPart('npc'), npcDmg >= 6 ? 2 : 1);
           char._flashUntil = nowNpc + 380;
-          player._shakeUntil = nowNpc + 260;
-          player._shakeMag = 5;
+          player._shakeUntil = Math.max(player._shakeUntil || 0, nowNpc + 260);
+          player._shakeDur = Math.max(player._shakeDur || 0, 260);
+          player._shakeMag = Math.max(player._shakeMag || 0, 5);
           en._flashUntil = nowNpc + 180;
           try {
             const ps = worldToScreen(player.x + 0.5, player.y - 0.5);
@@ -25717,6 +26071,7 @@ function render(frame = null) {
 
   _mark('sim');
   if (worldMapOverlayVisible) {
+    try { if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) window.MESO_PIXI_HUD.sync({ visible: false }); } catch (e) {}
     try { drawWorldMapDashboard(W, H); } catch (e) {}
   }
   // Niebla de guerra: tapa lo no explorado (terreno, edificios y entidades)
@@ -25725,6 +26080,7 @@ function render(frame = null) {
   try { drawFocusPing(); } catch (e) {}
   try { drawCloudOverlay(ctx, W, H, now); } catch (e) {}
   try { if (!window.currentInterior && !worldMapOverlayVisible) weather.drawOverlay(ctx, W, H, realDt); } catch (e) {}
+  try { if (!window.currentInterior && !worldMapOverlayVisible) drawLightningBolts(ctx); } catch (e) {}
   camX -= _shakeOffX;
   camY -= _shakeOffY;
   // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
@@ -27186,6 +27542,7 @@ function performAction(actionId) {
     let picked = false;
     for (let i = entities.length - 1; i >= 0; i--) {
       const ent = entities[i];
+      if (!ent || ent.kind !== 'resource') continue;
       if (Math.abs(ent.col - player.col) <= 1 && Math.abs(ent.row - player.row) <= 1) {
         addToInventory(ent.subtype, 1);
         if (ent.subtype === 'weed' || ent.subtype === 'stubble') addToInventory('seed', 1);
@@ -27206,8 +27563,8 @@ function performAction(actionId) {
         if ((window._currentEpoch || 'mesopotamia') === 'urss') addLog('Recuperas material industrial y obtienes suministros.');
         else addLog('Recolectas arcilla y obtienes ladrillos.');
       }
+      gainXP(3);
     }
-    gainXP(3);
   } else if (actionId === 'build') {
     setEditMode(true);
     addLog('Modo edicion activado para construir.');
@@ -28258,23 +28615,29 @@ function createOverlayUI() {
     p.style.minWidth = 'min(560px, 92vw)';
     p.style.maxHeight = '84vh';
     p.innerHTML = `
-      <div id="inventory-panel-body" class="inventory-layout">
-        <section class="inventory-main">
-          <div class="inventory-hero">
-            <div>
-              <span class="inventory-eyebrow">Mochila de campaña</span>
-              <h2>Inventario</h2>
-              <p>Organiza, equipa y prepara tus objetos para la siguiente salida.</p>
-            </div>
-            <div class="inventory-summary">
-              <div><strong id="inventory-stack-count">0</strong><span>tipos</span></div>
-              <div><strong id="inventory-total-count">0</strong><span>objetos</span></div>
-            </div>
+      <div id="inventory-panel-body" class="inventory-layout inventory-layout--strategy">
+        <aside class="inventory-side">
+          <div id="inventory-equip-slot" class="inventory-equip-card">
+            <div class="inventory-equip-kicker">Equipo activo</div>
+            <div id="inventory-equip-icon" class="inventory-equip-icon"></div>
+            <strong id="inventory-equip-label">Manos libres</strong>
+            <span id="inventory-equip-hint">Arrastra un arma o herramienta</span>
+            <div class="inventory-equip-drop">Soltar para equipar</div>
           </div>
+          <div class="inventory-summary">
+            <div><strong id="inventory-stack-count">0</strong><span>tipos</span></div>
+            <div><strong id="inventory-total-count">0</strong><span>total</span></div>
+          </div>
+          <div class="inventory-actions">
+            <button id="inventory-open-crafting" class="inventory-action inventory-action--primary"><span>⚒</span><span><b>Crafteo</b><small>Banco de recetas</small></span></button>
+            <button id="inventory-unequip-btn" class="inventory-action"><span>↩</span><span><b>Desequipar</b><small>Manos libres</small></span></button>
+          </div>
+        </aside>
+        <section class="inventory-main">
           <div class="inventory-tools">
             <label class="inventory-search">
               <span aria-hidden="true">⌕</span>
-              <input id="inventory-search-input" type="search" placeholder="Buscar un objeto…" autocomplete="off">
+              <input id="inventory-search-input" type="search" placeholder="Buscar objeto…" autocomplete="off">
             </label>
             <div class="inventory-filters" aria-label="Categorías de inventario">
               ${INVENTORY_CATEGORIES.map(c => `<button type="button" data-inventory-filter="${c.id}" class="${c.id === 'all' ? 'is-active' : ''}">${c.label}</button>`).join('')}
@@ -28282,24 +28645,10 @@ function createOverlayUI() {
           </div>
           <div class="inventory-list-header">
             <span id="inventory-item-count">0 objetos</span>
-            <span>Arrastra para equipar o filtrar recetas</span>
+            <span>Arrastra para equipar o filtrar</span>
           </div>
           <div id="inventory-panel-list" class="inventory-panel-list"></div>
         </section>
-        <aside class="inventory-side">
-          <div id="inventory-equip-slot" class="inventory-equip-card">
-            <div class="inventory-equip-kicker">Objeto equipado</div>
-            <div id="inventory-equip-icon" class="inventory-equip-icon"></div>
-            <strong id="inventory-equip-label">Manos libres</strong>
-            <span id="inventory-equip-hint">Arrastra aquí un arma u objeto equipable</span>
-            <div class="inventory-equip-drop">Soltar para equipar</div>
-          </div>
-          <div class="inventory-actions">
-            <button id="inventory-open-crafting" class="inventory-action inventory-action--primary"><span>⚒</span><span><b>Crafteo</b><small>Abrir banco de recetas</small></span></button>
-            <button id="inventory-unequip-btn" class="inventory-action"><span>↩</span><span><b>Desequipar</b><small>Volver a manos libres</small></span></button>
-          </div>
-          <div class="inventory-tip"><span>i</span><p>Arrastra un material sobre el panel de crafteo para ver únicamente las recetas que lo utilizan.</p></div>
-        </aside>
       </div>`;
     document.body.appendChild(p);
     const search = document.getElementById('inventory-search-input');
@@ -29185,6 +29534,15 @@ function createMenuBar() {
     }
   });
   devWeatherPanel.appendChild(weatherStateButton);
+  const devLightningButton = document.createElement('button');
+  devLightningButton.id = 'btn-dev-lightning-strike';
+  devLightningButton.textContent = '⚡ Invocar rayo al jugador';
+  devLightningButton.className = 'tool-btn';
+  devLightningButton.style.cssText = 'display:block;width:100%;margin-top:6px;';
+  devLightningButton.addEventListener('click', () => {
+    triggerPlayerLightningStrike({ force: true });
+  });
+  devWeatherPanel.appendChild(devLightningButton);
   devWeatherButton.addEventListener('click', (event) => {
     event.stopPropagation();
     devWeatherPanel.hidden = !devWeatherPanel.hidden;
@@ -30555,6 +30913,81 @@ function _ocultarPanelDeFoco() {
 // El gesto: al pulsar el botón derecho sobre algo se arma una espera. Si se suelta
 // o se arrastra antes de que venza, todo sigue como siempre (zoom con el botón
 // derecho y, al soltar, la ficha de un clic).
+function opcionesRuedaEntidad(ent) {
+  const opts = [];
+  const ex = Number.isFinite(ent.x) ? ent.x : (Number.isFinite(ent.col) ? ent.col + 0.5 : player.x);
+  const ey = Number.isFinite(ent.y) ? ent.y : (Number.isFinite(ent.row) ? ent.row + 0.5 : player.y);
+
+  if (ent.kind === 'player' && typeof isDownedEntity === 'function' && !isDownedEntity(ent)) {
+    opts.push({
+      id: 'talk',
+      label: 'Hablar',
+      icon: 'talk',
+      run: () => { try { openNpcDialogue(ent); } catch (e) {} }
+    });
+  } else if (ent.kind === 'pet' && ent.petType === 'dog') {
+    opts.push({
+      id: 'dog-call',
+      label: 'Llamar',
+      icon: 'dog',
+      run: () => { try { if (typeof useAbility === 'function') useAbility(1); } catch (e) {} }
+    });
+    opts.push({
+      id: 'dog-wheel',
+      label: 'Órdenes',
+      icon: 'actions',
+      run: () => { try { if (typeof openPetRadialMenu === 'function') openPetRadialMenu(); } catch (e) {} }
+    });
+  } else if (ent.kind === 'horse' || ent.kind === 'mount') {
+    opts.push({
+      id: 'mount',
+      label: 'Montar',
+      icon: 'horse',
+      run: () => {
+        try {
+          if (typeof toggleMountHorse === 'function') toggleMountHorse(ent);
+          else notify('Acércate y pulsa E para montar.');
+        } catch (e) {}
+      }
+    });
+  } else if (ent.kind === 'tree') {
+    opts.push({
+      id: 'chop',
+      label: 'Talar',
+      icon: 'chop',
+      run: () => { try { if (typeof beginTreeChop === 'function') beginTreeChop(ent); } catch (e) {} }
+    });
+  }
+
+  opts.push({
+    id: 'inspect',
+    label: 'Ficha',
+    icon: 'eye',
+    run: () => { try { if (typeof showEntityInfo === 'function') showEntityInfo(ent); } catch (e) {} }
+  });
+
+  opts.push({
+    id: 'focus',
+    label: 'Centrar',
+    icon: 'focus',
+    run: () => {
+      try {
+        if (typeof centerCameraOnWorld === 'function') centerCameraOnWorld(ex, ey);
+        else { targetCam = null; followPlayer = false; }
+      } catch (e) {}
+    }
+  });
+
+  opts.push({
+    id: 'cancel',
+    label: 'Cerrar',
+    icon: 'close',
+    run: () => {}
+  });
+
+  return opts;
+}
+
 function iniciarEsperaDeFoco(ev) {
   cancelarEsperaDeFoco();
   if (!_puedeEnfocarEntidades()) return;
@@ -30565,12 +30998,41 @@ function iniciarEsperaDeFoco(ev) {
     ent = findEntityAtWorld(w.x, w.y);
   } catch (e) { ent = null; }
   if (!ent) return;
+  const holdMs = (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) ? 210 : FOCO_ESPERA_MS;
   _focoTimer = setTimeout(() => {
     _focoTimer = null;
     if (!rightDown || rightMoved) return;   // ya se soltó o se está arrastrando
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) {
+      isZooming = false;
+      zoomAnchor = null;
+      rightDown = false;
+      rightMoved = false;
+      try { canvas.style.cursor = ''; } catch (e) {}
+      _focoConsumirClic = performance.now() + 900;
+      const ex = Number.isFinite(ent.x) ? ent.x : (Number.isFinite(ent.col) ? ent.col + 0.5 : player.x);
+      const ey = Number.isFinite(ent.y) ? ent.y : (Number.isFinite(ent.row) ? ent.row + 0.5 : player.y);
+      const s0 = worldToScreen(ex, ey);
+      const offX = ev.clientX - s0.x;
+      const offY = ev.clientY - s0.y;
+      const title = ent.name || ent.label || ent.type || (ent.kind === 'pet' ? 'Perro' : (ent.kind === 'tree' ? 'Árbol' : 'Entidad'));
+      window.MESO_PIXI_HUD.openEntityWheel({
+        title: String(title),
+        subtitle: 'Suelta sobre opción',
+        getScreenCenter: () => {
+          try {
+            const tx = Number.isFinite(ent.x) ? ent.x : ex;
+            const ty = Number.isFinite(ent.y) ? ent.y : ey;
+            const sc = worldToScreen(tx, ty);
+            return { x: sc.x + offX, y: sc.y + offY };
+          } catch (e) { return { x: ev.clientX, y: ev.clientY }; }
+        },
+        options: opcionesRuedaEntidad(ent)
+      });
+      return;
+    }
     const esNpc = ent && ent.kind === 'player' && !isDownedEntity(ent);
     try { iniciarFocoEntidad(ent, esNpc); } catch (e) {}
-  }, FOCO_ESPERA_MS);
+  }, holdMs);
 }
 
 function cancelarEsperaDeFoco() {
@@ -30597,7 +31059,15 @@ function iniciarFocoEntidad(ent, abrirDialogo = false) {
   targetCam = null;
   // Zoom progresivo (lo aplica `_actualizarFoco`): la cámara se centra con el
   // zoom de cada fotograma, así que la entidad no se mueve de sitio.
-  _focoAnim = { t0: Date.now(), dur: 950, zoom0: zoom, zoom1: FOCO_ZOOM };
+  const startCenter = screenToWorldFloat(anchoVista() / 2, altoVista() / 2);
+  _focoAnim = {
+    t0: Date.now(),
+    dur: 680,
+    zoom0: Math.max(0.05, zoom),
+    zoom1: FOCO_ZOOM,
+    wx0: Number.isFinite(startCenter.x) ? startCenter.x : _posDeEntidad(ent).x,
+    wy0: Number.isFinite(startCenter.y) ? startCenter.y : _posDeEntidad(ent).y
+  };
   targetZoom = FOCO_ZOOM;
   markCameraInput();
   _desvanecerHudParaFoco();
@@ -30773,10 +31243,15 @@ function _actualizarFoco(now) {
   } catch (e) {}
   try {
     let z = FOCO_ZOOM;
+    const pEnt = _posDeEntidad(ent);
+    let focusWX = pEnt.x, focusWY = pEnt.y;
     if (_focoAnim) {
       const t = Math.max(0, Math.min(1, (now - _focoAnim.t0) / _focoAnim.dur));
-      const suave = t * t * (3 - 2 * t);
-      z = _focoAnim.zoom0 + (_focoAnim.zoom1 - _focoAnim.zoom0) * suave;
+      // easeInOutCubic + zoom logarítmico: movimiento recto, continuo y sin tirones laterales.
+      const suave = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      z = _focoAnim.zoom0 * Math.pow(_focoAnim.zoom1 / Math.max(0.05, _focoAnim.zoom0), suave);
+      focusWX = _focoAnim.wx0 + (pEnt.x - _focoAnim.wx0) * suave;
+      focusWY = _focoAnim.wy0 + (pEnt.y - _focoAnim.wy0) * suave;
       if (t >= 1) _focoAnim = null;
     }
     zoom = z;
@@ -30784,7 +31259,15 @@ function _actualizarFoco(now) {
     zoomAnimating = false;
     camVX = 0; camVY = 0;
     targetCam = null;
-    _centrarCamaraEnEntidad(ent);
+    if (viewMode === 'iso') {
+      const pr = projectIso(focusWX, focusWY);
+      camX = anchoVista() / 2 - pr.x;
+      camY = altoVista() / 2 - pr.y;
+    } else {
+      const ts = getTileSize();
+      camX = anchoVista() / 2 - focusWX * ts;
+      camY = altoVista() / 2 - focusWY * ts;
+    }
     markCameraInput();
     try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(z); } catch (e) {}
   } catch (e) {}
@@ -31212,9 +31695,7 @@ function _buildForestChunkOrtho(cc, cr, entityTreeCells, TREE_TEMPLATES, forestL
         const tpl = TREE_TEMPLATES[tplIndex];
         const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
         const jitterNoise = worldTileNoise(c, r, 5, 6) - 0.5;
-        const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
-          ? arteDeArbolPara('tree' + idxForest, c, r)
-          : null;
+        const claveArteBosque = arteDeArbolPara('tree' + ((idxForest >= 0 && idxForest <= 4) ? idxForest : 0), c, r);
         const aspecto = claveArteBosque
           ? Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)))
           : 1;
@@ -31405,9 +31886,7 @@ function drawTreesVisible() {
         const tpl = TREE_TEMPLATES[tplIndex];
         const sizeJitter = 0.88 + worldTileNoise(c, r, 31, 32) * 0.3;
         const jitterNoise = worldTileNoise(c, r, 5, 6) - 0.5;
-        const claveArteBosque = (idxForest >= 0 && idxForest <= 4)
-          ? arteDeArbolPara('tree' + idxForest, c, r)
-          : null;
+        const claveArteBosque = arteDeArbolPara('tree' + ((idxForest >= 0 && idxForest <= 4) ? idxForest : 0), c, r);
         const aspecto = claveArteBosque
           ? Math.max(0.45, Math.min(1.9, getRegisteredSpriteAspect(claveArteBosque)))
           : 1;
@@ -31435,6 +31914,9 @@ function drawTreesVisible() {
         const alto = alturaArteArbol(tpl, _baseW, lodFactor, sizeJitter);
         const ancho = Math.max(_baseH * 0.46, Math.round(alto * aspecto));
         const def = _forestLib && _forestLib[claveArteBosque];
+        if (def && def.lazyCrop && !def.sourceImage) {
+          try { ensureLazyViewCrop(def); } catch (e) {}
+        }
         const materializado = !!(def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)));
         if (materializado) {
           if (!veryLowDetail && r >= _treePlayerRow && zoom >= 0.48) {
@@ -33167,18 +33649,32 @@ function syncDialoguePresentation() {
     }
     player._movingNow = false;
     followPlayer = false;
+    zoomAnchor = null;
+    targetCam = null;
     targetZoom = DIALOGUE_CAMERA_ZOOM;
     const focus = dialogueWorldTarget(dlg);
-    centerCameraOnWorld(focus.x, focus.y);
-    if (targetCam) targetCam.y += Math.max(24, altoVista() * 0.16);
+    const pFocus = worldToScreen(focus.x, focus.y);
+    if (Number.isFinite(pFocus.x) && Number.isFinite(pFocus.y)) {
+      const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
+      camX += (anchoVista() * 0.5 - pFocus.x) * 0.22;
+      camY += (goalY - pFocus.y) * 0.22;
+      clampCamera();
+    }
     window._hudVisible = false;
     document.body.classList.add('dialogue-active', 'meso-dialogue-camera');
   } else if (dlg && _dialoguePresentation) {
     followPlayer = false;
+    zoomAnchor = null;
+    targetCam = null;
     targetZoom = DIALOGUE_CAMERA_ZOOM;
     const focus = dialogueWorldTarget(dlg);
-    centerCameraOnWorld(focus.x, focus.y);
-    if (targetCam) targetCam.y += Math.max(24, altoVista() * 0.16);
+    const pFocus = worldToScreen(focus.x, focus.y);
+    if (Number.isFinite(pFocus.x) && Number.isFinite(pFocus.y)) {
+      const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
+      camX += (anchoVista() * 0.5 - pFocus.x) * 0.22;
+      camY += (goalY - pFocus.y) * 0.22;
+      clampCamera();
+    }
     window._hudVisible = false;
   } else if (!dlg && _dialoguePresentation) {
     const prev = _dialoguePresentation;
@@ -33187,6 +33683,7 @@ function syncDialoguePresentation() {
     if (!window._activeDialogue) document.body.classList.remove('dialogue-active');
     window._hudVisible = prev.hudVisible;
     followPlayer = prev.followPlayer;
+    zoomAnchor = null;
     targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, prev.zoom));
     targetCam = followPlayer ? null : { x: prev.camX, y: prev.camY };
     markCameraInput();
@@ -33329,28 +33826,41 @@ function mesoUiCssExtra() {
     const st = document.createElement('style');
     st.id = 'meso-ui-extra';
     st.textContent = `
-#res-float{position:fixed;top:64px;right:12px;z-index:19000;display:flex;flex-direction:column;gap:3px;
-  padding:7px 12px 9px;background:rgba(12,8,3,.84);border:1px solid rgba(200,160,60,.5);border-radius:12px;
-  box-shadow:0 6px 18px rgba(0,0,0,.45);backdrop-filter:blur(3px);user-select:none}
-#res-float .res-float-handle{font:600 10px/1.2 sans-serif;color:#FFD27A;opacity:.7;cursor:grab;letter-spacing:.5px}
+#res-float{position:fixed;top:64px;right:12px;z-index:19000;display:flex;flex-direction:column;gap:4px;
+  padding:8px 12px 9px;background:linear-gradient(180deg,rgba(28,24,19,.88),rgba(16,14,11,.86));
+  border:1px solid rgba(168,145,102,.72);border-radius:2px;
+  box-shadow:0 12px 30px rgba(0,0,0,.52),inset 0 0 0 1px rgba(107,90,62,.45);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);user-select:none}
+#res-float .res-float-handle{font:700 10px/1.2 'Palatino Linotype',Georgia,serif;color:#d9be86;cursor:grab;letter-spacing:.1em;text-transform:uppercase}
 #res-float .res-float-handle:active{cursor:grabbing}
 #res-float .res-group{display:flex;gap:12px;margin:0;padding:0;background:none;border:0}
-#res-float .res-item{display:flex;align-items:center;gap:4px;font-size:13px}
+#res-float .res-item{display:flex;align-items:center;gap:4px;font-size:12.5px}
 #pause-menu{position:fixed;inset:0;z-index:24000;display:none;align-items:center;justify-content:center;
-  background:rgba(4,3,1,.72);backdrop-filter:blur(3px)}
+  background:rgba(8,7,5,.72);backdrop-filter:blur(4px)}
 #pause-menu.visible{display:flex}
-#pause-menu .pm-box{min-width:300px;max-width:92vw;padding:18px 20px;border-radius:16px;
-  background:rgba(18,12,4,.96);border:1px solid rgba(200,160,60,.55);box-shadow:0 18px 50px rgba(0,0,0,.6)}
-#pause-menu h2{margin:0 0 4px;font:700 20px Georgia,serif;color:#FFD27A;text-align:center}
-#pause-menu .pm-sub{font:12px sans-serif;color:#c9b58a;text-align:center;margin-bottom:12px}
-#pause-menu button{display:block;width:100%;margin:6px 0;padding:10px 12px;border:0;border-radius:10px;
-  background:#2A2114;color:#F7EEDC;font:600 14px sans-serif;cursor:pointer;text-align:left}
-#pause-menu button:hover{background:#3A2C18}
-#pause-menu .pm-row{display:flex;gap:8px}
+#pause-menu .pm-box{width:min(448px,92vw);padding:0 18px 18px;border-radius:2px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(31,23,16,.94),rgba(17,13,9,.96));
+  border:1px solid rgba(179,151,102,.80);font-family:'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;font-variant-numeric:tabular-nums;
+  box-shadow:0 24px 64px rgba(0,0,0,.72),inset 0 1px 0 rgba(247,230,190,.24),inset 0 -1px 0 rgba(0,0,0,.75),inset 0 0 0 1px rgba(115,93,59,.50)}
+#pause-menu h2{margin:0 -18px 8px;padding:10px 18px;
+  background:repeating-linear-gradient(180deg,rgba(0,0,0,.14) 0,rgba(0,0,0,.14) 1px,transparent 1px,transparent 4px),linear-gradient(180deg,rgba(48,37,25,.97),rgba(31,23,16,.95));
+  border-bottom:1px solid rgba(179,151,102,.56);box-shadow:inset 0 1px 0 rgba(247,230,190,.24);
+  font:700 18px 'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;letter-spacing:.08em;color:#f5eddc;text-align:center}
+#pause-menu .pm-sub{font:11.5px 'Palatino Linotype',Georgia,serif;color:#c9bca4;text-align:center;margin:6px 0 10px}
+#pause-menu .pm-sec{display:flex;align-items:center;gap:8px;margin:10px 0 6px;font:700 11.5px 'Palatino Linotype',Georgia,serif;color:#dfc286;letter-spacing:.08em}
+#pause-menu .pm-sec::before,#pause-menu .pm-sec::after{content:'';flex:1;height:1px;background:rgba(179,151,102,.42)}
+#pause-menu .pm-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#pause-menu button{display:flex;align-items:center;gap:8px;width:100%;margin:4px 0;padding:8px 11px;border:1px solid rgba(115,93,59,.78);border-radius:2px;
+  background:rgba(36,27,18,.90);box-shadow:inset 0 1px 0 rgba(247,230,190,.16),inset 0 -1px 0 rgba(0,0,0,.55);
+  color:#f5eddc;font:600 12.5px 'Palatino Linotype',Georgia,serif;cursor:pointer;text-align:left;transition:background .14s,border-color .14s}
+#pause-menu button:hover{background:rgba(35,59,82,.92);border-color:rgba(223,194,134,.88)}
+#pause-menu button.pm-primary{justify-content:center;background:rgba(35,59,82,.92);border-color:rgba(179,151,102,.86);font-size:14px}
+#pause-menu button.pm-primary:hover{background:rgba(49,82,112,.98);border-color:#f7e6be}
+#pause-menu .pm-row{display:flex;gap:6px}
 #pause-menu .pm-row button{text-align:center;justify-content:center}
-#pause-menu .pm-list{margin:8px 0 4px;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.35);
-  font:12px sans-serif;color:#E8DCC0;max-height:150px;overflow:auto}
-#pause-menu .pm-list b{color:#FFD27A}
+#pause-menu .pm-list{margin:6px 0 4px;padding:8px 10px;border-radius:2px;background:rgba(14,10,7,.62);
+  border:1px solid rgba(115,93,59,.54);font:12px 'Palatino Linotype',Georgia,serif;color:#efe6d4;max-height:110px;overflow:auto}
+#pause-menu .pm-list b{color:#dfc286}
 `;
     document.head.appendChild(st);
   } catch (e) {}
@@ -33439,6 +33949,68 @@ try { window.mostrarPanelRecursos = mostrarPanelRecursos; } catch (e) {}
 let _pausaAntes = null;
 function togglePauseMenu(mostrar) {
   try {
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) {
+      const abierto = window.MESO_PIXI_HUD.isPauseOpen();
+      const v = (mostrar === undefined) ? !abierto : !!mostrar;
+      if (v) {
+        _pausaAntes = (window._timeScale === undefined) ? 1 : window._timeScale;
+        window._timeScale = 0;
+        const activo = window._activeObjective ? window._activeObjective.title : '—';
+        const hora = window._lastSaveAt ? new Date(window._lastSaveAt).toLocaleTimeString() : '—';
+        const cfg = (typeof SoundManager !== 'undefined' && SoundManager.getConfig) ? SoundManager.getConfig() : { volume: 0.8, muted: false };
+        window.MESO_PIXI_HUD.openPauseModal({
+          info: `Objetivo: ${activo}\nDía ${dayCount} · Último guardado: ${hora}`,
+          volumePct: Math.round((cfg.volume || 0) * 100),
+          muted: !!cfg.muted,
+          timePaused: _pausaAntes === 0
+        }, {
+          onResume: () => togglePauseMenu(false),
+          onSave: () => {
+            try { saveAppState(); } catch (e) {}
+            try { notify(window._lastSaveAt ? 'Partida guardada.' : 'No se pudo guardar.'); } catch (e) {}
+          },
+          onNextObj: () => { try { cycleObjective(); } catch (e) {} togglePauseMenu(false); },
+          onGuide: () => {
+            togglePauseMenu(false);
+            try { if (window.showInstruction) showInstruction('Cómo jugar', 'WASD para moverte · E interactuar · I inventario · C crafteo · M mapa · Tab estado · Escape pausa.', 12000); } catch (e) {}
+          },
+          onController: () => {
+            if (typeof window.openMesoSettings === 'function') { togglePauseMenu(false); window.openMesoSettings('controller'); }
+          },
+          onVolume: (val01) => {
+            try {
+              SoundManager.setVolume(Math.max(0, Math.min(1, val01)));
+              SoundManager.setMuted(false);
+              localStorage.setItem('meso.audio.master', String(Math.round(val01 * 100)));
+            } catch (e) {}
+          },
+          onMute: () => {
+            try {
+              const c = SoundManager.getConfig();
+              SoundManager.setMuted(!c.muted);
+              notify(SoundManager.getConfig().muted ? 'Sonido silenciado' : 'Sonido activado');
+            } catch (e) {}
+          },
+          onToggleTime: () => {
+            _pausaAntes = (_pausaAntes === 0) ? 1 : 0;
+            notify(_pausaAntes === 0 ? 'Tiempo detenido al reanudar' : 'Tiempo en marcha al reanudar');
+          },
+          onExitMenu: () => {
+            try { saveAppState(); } catch (e) {}
+            try { localStorage.setItem('meso.doNotAutoRestore', String(Date.now())); } catch (e) {}
+            try { window.location.reload(); } catch (e) {}
+          }
+        });
+        try { sfx('open'); } catch (e) {}
+      } else {
+        window._timeScale = (_pausaAntes === null || _pausaAntes === undefined) ? 1 : _pausaAntes;
+        _pausaAntes = null;
+        window.MESO_PIXI_HUD.closePauseModal();
+        try { sfx('close'); } catch (e) {}
+        try { if (window._refreshTimeWidget) window._refreshTimeWidget(); } catch (e) {}
+      }
+      return v;
+    }
     mesoUiCssExtra();
     const m = document.getElementById('pause-menu');
     if (!m) return false;
@@ -33489,20 +34061,26 @@ function ensurePauseMenu() {
     m.innerHTML = `
       <div class="pm-box">
         <h2>Pausa</h2>
-        <div class="pm-sub">Esc o <span class="controller-key controller-key--xbox">B</span> / <span class="controller-key controller-key--ps">○</span> volver · Cruceta/stick navegar · <span class="controller-key controller-key--xbox">A</span> / <span class="controller-key controller-key--ps">×</span> seleccionar</div>
+        <div class="pm-sub">Esc o <span class="controller-key controller-key--xbox">B</span> volver · Cruceta navegar · <span class="controller-key controller-key--xbox">A</span> seleccionar</div>
         <div class="pm-list" id="pm-info"></div>
-        <button id="pm-continuar">${ic('jugar')} Continuar</button>
-        <button id="pm-guardar">${ic('disco')} Guardar ahora</button>
-        <button id="pm-siguiente">${ic('diana')} Siguiente objetivo (O)</button>
-        <button id="pm-guia">${ic('libro')} Cómo jugar</button>
-        <button id="pm-controles">Configurar mando (Xbox / PS5)</button>
+        <div class="pm-sec">Partida</div>
+        <button id="pm-continuar" class="pm-primary">${ic('jugar')} Continuar</button>
+        <div class="pm-grid">
+          <button id="pm-guardar">${ic('disco')} Guardar</button>
+          <button id="pm-siguiente">${ic('diana')} Objetivo (O)</button>
+          <button id="pm-guia">${ic('libro')} Cómo jugar</button>
+          <button id="pm-controles">Mando</button>
+        </div>
+        <div class="pm-sec">Sistema</div>
         <div class="pm-row">
-          <button id="pm-vol-menos">${ic('altavozBajo')} Volumen −</button>
-          <button id="pm-vol-mas">${ic('altavoz')} Volumen +</button>
+          <button id="pm-vol-menos">${ic('altavozBajo')} Vol −</button>
+          <button id="pm-vol-mas">${ic('altavoz')} Vol +</button>
           <button id="pm-mudo">${ic('altavozMudo')} Silencio</button>
         </div>
-        <button id="pm-tiempo">${ic('pausa')} Velocidad del tiempo (Espacio)</button>
-        <button id="pm-menu">${ic('puerta')} Salir al menú</button>
+        <div class="pm-grid">
+          <button id="pm-tiempo">${ic('pausa')} Tiempo (Espacio)</button>
+          <button id="pm-menu">${ic('puerta')} Salir al menú</button>
+        </div>
       </div>`;
     document.body.appendChild(m);
     const on = (id, fn) => { const el = m.querySelector('#' + id); if (el) el.addEventListener('click', fn); };
@@ -35609,72 +36187,56 @@ function drawDialoguePanel(ctx, W, H) {
   // Enable high-quality text rendering
   ctx.imageSmoothingEnabled = true;
   try { ctx.imageSmoothingQuality = 'high'; } catch(e){}
-  // Rounded panel background
-  ctx.fillStyle = theme.panel;
-  ctx.strokeStyle = theme.border;
-  ctx.lineWidth = 1.8;
-  const r = 16;
+  // Marco de ventana de estrategia mesopotámica (pizarra cálida + doble filete bronce)
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.46)';
+  ctx.shadowColor = 'rgba(0,0,0,0.52)';
   ctx.shadowBlur = 24;
   ctx.shadowOffsetY = 8;
-  ctx.beginPath();
-  ctx.moveTo(px + r, py); ctx.lineTo(px + panW - r, py);
-  ctx.arcTo(px + panW, py, px + panW, py + r, r);
-  ctx.lineTo(px + panW, py + panH - r);
-  ctx.arcTo(px + panW, py + panH, px + panW - r, py + panH, r);
-  ctx.lineTo(px + r, py + panH);
-  ctx.arcTo(px, py + panH, px, py + panH - r, r);
-  ctx.lineTo(px, py + r);
-  ctx.arcTo(px, py, px + r, py, r);
-  ctx.closePath();
   const panelGradient = ctx.createLinearGradient(px, py, px, py + panH);
-  panelGradient.addColorStop(0, 'rgba(20,24,29,0.97)');
-  panelGradient.addColorStop(1, theme.panel);
+  panelGradient.addColorStop(0, 'rgba(31,23,16,0.94)');
+  panelGradient.addColorStop(1, 'rgba(17,13,9,0.92)');
   ctx.fillStyle = panelGradient;
-  ctx.fill();
-  ctx.shadowColor = 'transparent';
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
-  ctx.stroke();
+  ctx.fillRect(px, py, panW, panH);
   ctx.restore();
-  ctx.save();
-  ctx.fillStyle = theme.header;
-  ctx.globalAlpha = 0.9;
-  ctx.beginPath();
-  ctx.roundRect(px + 12, py + 12, 4, 19, 2);
-  ctx.fill();
-  ctx.restore();
-  // NPC name header
-  ctx.fillStyle = theme.header;
-  ctx.font = '700 15px ' + FUENTE_ETIQUETA;
+
+  // Cabecera metálica cálida con biselado y remaches
+  ctx.fillStyle = 'rgba(44,34,23,0.95)';
+  ctx.fillRect(px + 1, py + 1, panW - 2, 33);
+  ctx.strokeStyle = 'rgba(179,151,102,0.82)';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(px + 0.7, py + 0.7, panW - 1.4, panH - 1.4);
+  ctx.strokeStyle = 'rgba(115,93,59,0.50)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(px + 2.5, py + 2.5, panW - 5, panH - 5);
+
+  // Nombre del hablante en serif
+  ctx.fillStyle = '#f5eddc';
+  ctx.font = '700 15.5px "Palatino Linotype", "Book Antiqua", Georgia, serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(dlg.npcName, px + 25, py + 24);
+  ctx.fillText(dlg.npcName, px + 14, py + 23);
   try {
-    ctx.fillStyle = theme.footer;
-    ctx.font = '10px monospace';
+    ctx.fillStyle = '#c9bca4';
+    ctx.font = '600 11px "Palatino Linotype", Georgia, serif';
     ctx.textAlign = 'right';
     const relation = dlg.npcRef && dlg.npcType !== 'player'
       ? descripcionRelacionNpc(dlg.npcRef)
       : `${reputacionTitulo()} · ${window._npcReputation >= 0 ? '+' : ''}${window._npcReputation}`;
-    ctx.fillText(relation, px + panW - 14, py + 24);
+    ctx.fillText(relation, px + panW - 14, py + 22);
   } catch (e) {}
-  // Thin gold divider
-  ctx.strokeStyle = theme.divider;
+  // Divisor inferior de cabecera
+  ctx.strokeStyle = 'rgba(168,145,102,0.48)';
   ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(px + 14, py + 32); ctx.lineTo(px + panW - 14, py + 32); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px + 3, py + 34); ctx.lineTo(px + panW - 3, py + 34); ctx.stroke();
   if (speakerRef) {
     const portraitSize = Math.max(58, portraitW - 18);
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.strokeStyle = theme.divider;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(px + 12, py + 42, portraitW, portraitW, 10);
-    ctx.fill();
-    ctx.stroke();
-    try { _dibujarRetratoDeEntidad(ctx, speakerRef, px + 12 + portraitW * 0.5, py + 42 + portraitW * 0.53, portraitSize); } catch (e) {}
+    ctx.fillStyle = 'rgba(12,10,8,0.58)';
+    ctx.strokeStyle = 'rgba(168,145,102,0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(px + 12, py + 44, portraitW, portraitW);
+    ctx.strokeRect(px + 12, py + 44, portraitW, portraitW);
+    try { _dibujarRetratoDeEntidad(ctx, speakerRef, px + 12 + portraitW * 0.5, py + 44 + portraitW * 0.53, portraitSize); } catch (e) {}
     ctx.restore();
   }
   // Texto del NPC: se dibujan TODAS las líneas medidas arriba (antes se
@@ -35692,62 +36254,28 @@ function drawDialoguePanel(ctx, W, H) {
     ctx.fillText('▌', px + portraitW + 26 + ctx.measureText(lastRow).width + 2, ty - lineH);
   }
   
-  // Render options if available
+  // Respuestas ancladas como botones de ventana estratégica (sin abanico suelto)
   if (hasOptions) {
-    // ── ABANICO DE RESPUESTAS ───────────────────────────────────────────────
-    // Las opciones se despliegan desde la línea de voz como decisiones físicas,
-    // no como un submenú pegado al cuadro. Cada tarjeta conserva número y clic.
     _opcionesDialogoRects = [];
     const ratonX = Number(window._mouseCanvasX);
     const ratonY = Number(window._mouseCanvasY);
     const count = optWrap.length;
-    const gap = 10;
-    const sideMargin = Math.max(14, Math.min(42, W * 0.04));
-    let cardW = Math.min(224, Math.max(72, (W - sideMargin * 2 - gap * (count - 1)) / Math.max(1, count)));
-    if (count > 4) cardW = Math.min(cardW, 184);
-    const textMaxW = cardW - 48;
-    const rowsByOption = optWrap.map(o => {
-      ctx.font = optFont;
-      return envolverTexto(ctx, o.text, textMaxW, { partirPalabras: true }).slice(0, 3);
-    });
-    const cardH = Math.max(58, ...rowsByOption.map(rows => rows.length * 16 + 22));
-    const totalW = count * cardW + Math.max(0, count - 1) * gap;
-    const fanLeft = (W - Math.min(totalW, W - sideMargin * 2)) * 0.5;
-    const belowRoom = H - (py + panH);
-    const useBelow = belowRoom >= cardH + 34 || py < 90;
-    const fanOriginY = useBelow ? py + panH + 10 : py - 8;
-    const topForCard = useBelow ? fanOriginY + 18 : fanOriginY - cardH - 18;
-    const arc = Math.min(16, 7 + count * 2);
-    const centerIndex = (count - 1) * 0.5;
-
-    ctx.save();
-    ctx.strokeStyle = theme.divider;
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([3, 5]);
-    const originX = W * 0.5;
-    const originY = useBelow ? py + panH : py;
-    for (let i = 0; i < count; i++) {
-      const normalized = count > 1 ? (i - centerIndex) / centerIndex : 0;
-      const cx = fanLeft + i * (cardW + gap) + cardW * 0.5;
-      const cy = topForCard + cardH * 0.5 + (useBelow ? 1 : -1) * (Math.abs(normalized) * -arc);
-      ctx.beginPath();
-      ctx.moveTo(originX, originY);
-      ctx.quadraticCurveTo((originX + cx) * 0.5, originY + (useBelow ? 22 : -22), cx, cy);
-      ctx.stroke();
-    }
-    ctx.restore();
-    ctx.setLineDash([]);
+    const optW = Math.min(panW, 640);
+    const optX = Math.round((W - optW) / 2);
+    const optGap = 6;
+    const optH = 34;
+    const totalOptH = count * optH + Math.max(0, count - 1) * optGap;
+    const placeBelow = (H - (py + panH)) >= totalOptH + 22;
+    const startY = placeBelow ? (py + panH + 8) : Math.max(10, py - totalOptH - 8);
 
     for (let i = 0; i < count; i++) {
       const o = optWrap[i];
-      const normalized = count > 1 ? (i - centerIndex) / centerIndex : 0;
-      const curveY = (useBelow ? -1 : 1) * Math.abs(normalized) * arc;
       const rect = {
         num: o.num,
-        x: Math.round(fanLeft + i * (cardW + gap)),
-        y: Math.round(topForCard + curveY),
-        w: Math.round(cardW),
-        h: Math.round(cardH)
+        x: optX,
+        y: Math.round(startY + i * (optH + optGap)),
+        w: optW,
+        h: optH
       };
       _opcionesDialogoRects.push(rect);
       const underPointer = Number.isFinite(ratonX) && Number.isFinite(ratonY) &&
@@ -35756,50 +36284,32 @@ function drawDialoguePanel(ctx, W, H) {
       const hover = underPointer || (!!_opcionDialogoMantenida && _opcionDialogoHover === o.num);
       if (underPointer) _opcionDialogoHover = o.num;
       ctx.save();
-      ctx.shadowColor = hover ? 'rgba(240,205,130,0.28)' : 'rgba(0,0,0,0.35)';
-      ctx.shadowBlur = hover ? 22 : 12;
-      ctx.shadowOffsetY = hover ? 1 : 5;
-      const gradient = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
-      gradient.addColorStop(0, hover ? 'rgba(52,49,39,0.99)' : 'rgba(25,27,29,0.97)');
-      gradient.addColorStop(1, hover ? theme.panel : 'rgba(10,11,12,0.97)');
-      ctx.fillStyle = gradient;
-      ctx.strokeStyle = hover ? theme.option : theme.divider;
-      ctx.lineWidth = hover ? 1.7 : 1;
-      ctx.beginPath();
-      ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 13);
-      ctx.fill();
-      ctx.stroke();
-      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = hover ? 'rgba(34,56,78,0.94)' : 'rgba(26,22,17,0.90)';
+      ctx.strokeStyle = hover ? '#f4e2b8' : 'rgba(168,145,102,0.72)';
+      ctx.lineWidth = hover ? 1.4 : 1;
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1);
 
-      const badgeR = 13;
-      const badgeX = rect.x + 20, badgeY = rect.y + 22;
-      ctx.fillStyle = hover ? theme.option : theme.border;
-      ctx.beginPath(); ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#15130F';
-      ctx.font = '800 11px monospace';
+      ctx.fillStyle = hover ? '#f4e2b8' : 'rgba(107,90,62,0.85)';
+      ctx.fillRect(rect.x + 8, rect.y + 7, 20, 20);
+      ctx.fillStyle = '#12100d';
+      ctx.font = '700 11px "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(o.num), badgeX, badgeY + 0.5);
+      ctx.fillText(String(o.num), rect.x + 18, rect.y + 17.5);
 
-      ctx.fillStyle = hover ? '#FFF5DD' : theme.text;
+      ctx.fillStyle = hover ? '#f8e7bf' : '#f1eadc';
       ctx.font = optFont;
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      rowsByOption[i].forEach((fila, fi) => {
-        ctx.fillText(fila, rect.x + 42, rect.y + 19 + fi * 16);
-      });
-      ctx.fillStyle = theme.footer;
-      ctx.font = '9px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText('SUELTA ' + o.num, rect.x + rect.w - 10, rect.y + rect.h - 9);
+      ctx.fillText(o.text, rect.x + 38, rect.y + 17.5, rect.w - 52);
       ctx.restore();
     }
   }
   
   // Footer prompt
   const isLast = dlg.idx >= dlg.lines.length - 1;
-  ctx.font = '11px monospace';
-  ctx.fillStyle = isLast && !hasOptions ? theme.footerEnd : theme.footer;
+  ctx.font = '600 10.5px "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = isLast && !hasOptions ? '#e09a88' : '#b9ae99';
   ctx.textAlign = 'right';
   const footerText = hasOptions
     ? 'Mantén y mueve el ratón · suelta para elegir'
@@ -36061,51 +36571,40 @@ try {
 } catch (e) {}
 
 function drawMiniMap(ctx, W, H) {
-  const mapW = Math.min(200, Math.max(120, W - 24));
+  const mapW = Math.min(206, Math.max(126, W - 28));
   const mapH = Math.round(mapW * ROWS / COLS);
-  const padL = 12, padB = 12;
-  const ox = padL;
+  const padR = 14, padB = 14;
+  const ox = W - mapW - padR;
   const oy = H - mapH - padB;
   const scaleX = mapW / COLS;
   const scaleY = mapH / ROWS;
 
   const framePath = (x, y, w, h) => {
     ctx.beginPath();
-    ctx.moveTo(x + 10, y);
-    ctx.lineTo(x + w, y);
-    ctx.lineTo(x + w, y + h);
-    ctx.lineTo(x, y + h);
-    ctx.lineTo(x, y + 10);
-    ctx.quadraticCurveTo(x, y, x + 10, y);
+    ctx.rect(x, y, w, h);
     ctx.closePath();
   };
 
-  // GTA-style map dock: inset terrain, open lower/right edges and a clipped
-  // top-left corner, kept compact so it doesn't cover the play area.
+  // Marco de estrategia mesopotámica (piedra/bronce con doble filete)
   ctx.save();
-  ctx.globalAlpha = 0.92;
-  ctx.shadowColor = 'rgba(0,0,0,0.38)';
-  ctx.shadowBlur = 14;
+  ctx.globalAlpha = 0.90;
+  ctx.shadowColor = 'rgba(0,0,0,0.48)';
+  ctx.shadowBlur = 16;
   ctx.shadowOffsetY = 4;
-  ctx.fillStyle = 'rgba(5,7,9,0.70)';
+  ctx.fillStyle = 'rgba(18,16,13,0.78)';
   framePath(ox, oy, mapW, mapH);
   ctx.fill();
   ctx.restore();
 
   ctx.save();
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = 'rgba(255,255,255,0.24)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(ox + 10, oy + 1);
-  ctx.lineTo(ox + mapW, oy + 1);
-  ctx.moveTo(ox + 1, oy + 10);
-  ctx.lineTo(ox + 1, oy + mapH);
-  ctx.quadraticCurveTo(ox + 1, oy + 1, ox + 10, oy + 1);
+  ctx.strokeStyle = 'rgba(168,145,102,0.78)';
+  ctx.lineWidth = 1.5;
+  framePath(ox + 0.75, oy + 0.75, mapW - 1.5, mapH - 1.5);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.strokeStyle = 'rgba(107,90,62,0.48)';
   ctx.lineWidth = 1;
-  framePath(ox + 0.5, oy + 0.5, mapW - 1, mapH - 1);
+  framePath(ox + 2.5, oy + 2.5, mapW - 5, mapH - 5);
   ctx.stroke();
 
   ctx.save();
@@ -36217,19 +36716,40 @@ function drawMiniMap(ctx, W, H) {
   ctx.restore();
   ctx.restore();
 
-  // Compact labels over the map, like an in-game navigation widget.
+  // Etiquetas cartográficas RPG sobre el minimapa
   try {
     const hh = Math.floor(dayHour);
     const mm = Math.floor((dayHour - hh) * 60);
     const timeStr = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
-    ctx.font = '700 9px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.textAlign = 'left';
-    ctx.fillText(timeStr, ox + 10, oy + 13);
-    ctx.font = '600 9px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.70)';
-    ctx.textAlign = 'right';
-    ctx.fillText(_worldWaypoint ? 'DESTINO · M' : 'M · MARCAR DESTINO', ox + mapW - 8, oy + mapH - 8);
+    const drawBadge = (bx, by, bw, bh) => {
+      ctx.fillStyle = 'rgba(13,10,7,0.68)';
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(bx, by, bw, bh, 4);
+      else ctx.rect(bx, by, bw, bh);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(230,201,142,0.28)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    };
+    ctx.textBaseline = 'middle';
+    drawBadge(ox + 8, oy + 7, 36, 15);
+    ctx.font = '700 9.5px "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#f8e7bf';
+    ctx.textAlign = 'center';
+    ctx.fillText(timeStr, ox + 26, oy + 15);
+
+    drawBadge(ox + mapW - 24, oy + 7, 16, 15);
+    ctx.font = '700 8.5px "Palatino Linotype", Georgia, serif';
+    ctx.fillStyle = '#e6c98e';
+    ctx.fillText('N', ox + mapW - 16, oy + 15);
+
+    const hintTxt = _worldWaypoint ? 'DESTINO · M' : 'M · DESTINO';
+    ctx.font = '600 8.5px "Segoe UI", Roboto, sans-serif';
+    const hintW = Math.ceil(ctx.measureText(hintTxt).width) + 12;
+    drawBadge(ox + mapW - hintW - 8, oy + mapH - 21, hintW, 14);
+    ctx.fillStyle = _worldWaypoint ? '#f8e7bf' : 'rgba(247,241,229,0.88)';
+    ctx.textAlign = 'center';
+    ctx.fillText(hintTxt, ox + mapW - hintW / 2 - 8, oy + mapH - 14);
   } catch(e){}
 
   ctx.restore();
@@ -36343,7 +36863,7 @@ function drawCloudOverlay(drawCtx, W, H, now) {
   const climate = weather.state();
   if (climate.cloud < 0.08 && climate.fog < 0.05) return;
   ensureCloudSheets();
-  const zoomDistance = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
+  const zoomDistance = Math.max(0, Math.min(1, (0.95 - zoom) / 0.65));
   const closeView = 0.12 + zoomDistance * 0.88;
   const strength = Math.max(0, Math.min(1, climate.cloud * closeView));
   if (strength <= 0) return;
@@ -36397,50 +36917,115 @@ function drawPetRadialMenu(ctx, W, H) {
     ctx.fillStyle = veil;
     ctx.fillRect(0, 0, W, H);
 
+    // Animación de apertura igual a la ruleta del clic derecho (easeOutBack + fade + arco suave)
+    const wheelFont = "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif";
+    const step = n > 0 ? (Math.PI * 2) / n : 0;
+    const startOffset = -Math.PI / 2 - step / 2;
+    const _openP = Math.max(0.01, Math.min(1, (performance.now() - (_petRadialOpenedAt || 0)) / 190));
+    const _c1 = 1.70158, _c3 = _c1 + 1;
+    const _openEase = 1 + _c3 * Math.pow(_openP - 1, 3) + _c1 * Math.pow(_openP - 1, 2);
+    const _ringScale = 0.65 + 0.35 * _openEase;
+    if (hoverIdx >= 0 && hoverIdx < n) {
+      const targetAng = -Math.PI / 2 + hoverIdx * step;
+      let diff = targetAng - _petRadialSmoothAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      _petRadialSmoothAngle += diff * 0.24;
+    }
+    ctx.save();
+    ctx.globalAlpha = _openP;
+    ctx.translate(cx, cy);
+    ctx.scale(_ringScale, _ringScale);
+    ctx.translate(-cx, -cy);
+
+    // Anillo translúcido oscuro con bordes finos en bronce
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2, true);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(11, 8, 6, 0.78)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(179, 151, 102, 0.78)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(115, 93, 59, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
     for (let i = 0; i < n; i++) {
-      const start = -Math.PI / 2 + (i / n) * Math.PI * 2 + 0.018;
-      const end = -Math.PI / 2 + ((i + 1) / n) * Math.PI * 2 - 0.018;
-      ctx.beginPath();
-      ctx.arc(cx, cy, outerR, start, end);
-      ctx.arc(cx, cy, innerR, end, start, true);
-      ctx.closePath();
+      const a0 = startOffset + i * step;
+      const a1 = a0 + step;
       const active = i === hoverIdx;
-      ctx.fillStyle = active ? 'rgba(216,174,91,0.94)' : 'rgba(18,23,29,0.88)';
-      ctx.shadowColor = active ? 'rgba(255,210,122,0.46)' : 'transparent';
-      ctx.shadowBlur = active ? 18 : 0;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = active ? 'rgba(255,235,182,0.92)' : 'rgba(232,225,207,0.18)';
-      ctx.lineWidth = active ? 1.5 : 1;
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerR - 1, a0, a1);
+        ctx.arc(cx, cy, innerR, a1, a0, true);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(35, 59, 82, 0.82)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(247, 230, 190, 0.92)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      // Divisores radiales sutiles
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a0) * (innerR + 2), cy + Math.sin(a0) * (innerR + 2));
+      ctx.lineTo(cx + Math.cos(a0) * (outerR - 2), cy + Math.sin(a0) * (outerR - 2));
+      ctx.strokeStyle = 'rgba(115, 93, 59, 0.55)';
+      ctx.lineWidth = 0.9;
       ctx.stroke();
 
-      const mid = (start + end) * 0.5;
+      const mid = (a0 + a1) * 0.5;
       const tx = cx + Math.cos(mid) * ((innerR + outerR) * 0.5);
       const ty = cy + Math.sin(mid) * ((innerR + outerR) * 0.5);
-      ctx.fillStyle = active ? '#17120A' : '#F2ECDF';
-      ctx.font = `${active ? '700' : '600'} 12px system-ui, sans-serif`;
+      ctx.fillStyle = active ? '#f7e6be' : '#f5eddc';
+      ctx.font = `${active ? '700' : '600'} 12px ${wheelFont}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(options[i].label, tx, ty);
     }
 
+    // Arco indicador dorado sobre el borde interior (interpolado suavemente)
+    if (hoverIdx >= 0 && hoverIdx < n) {
+      const midSel = _petRadialSmoothAngle;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerR - 2, midSel - 0.32, midSel + 0.32);
+      ctx.strokeStyle = 'rgba(247, 230, 190, 0.92)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
     ctx.beginPath();
     ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(12,16,21,0.96)';
+    ctx.fillStyle = 'rgba(9, 7, 5, 0.94)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(227,201,140,0.72)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(115, 93, 59, 0.72)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.fillStyle = '#FFD27A';
-    ctx.font = '700 13px system-ui, sans-serif';
     const menuTitle = petRadialMenuMode === 'play' ? 'JUGAR'
-      : (petRadialContext === 'horse' ? 'CABALLO' : (petRadialContext === 'dog' ? 'KIDU' : 'ACCIONES'));
-    ctx.fillText(menuTitle, cx, cy);
+      : (petRadialContext === 'horse' ? 'Caballo' : (petRadialContext === 'dog' ? 'Kidu' : 'Acciones'));
+    ctx.fillStyle = '#f7e6be';
+    ctx.font = `700 11px ${wheelFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const centerLabel = (hoverIdx >= 0 && options[hoverIdx]) ? options[hoverIdx].label : menuTitle;
+    const centerSub = (hoverIdx >= 0 && options[hoverIdx])
+      ? (petRadialMenuMode === 'play' ? 'Clic para usar' : 'Suelta K')
+      : 'Elige opción';
+    ctx.fillText(centerLabel, cx, cy - 6);
+    ctx.fillStyle = '#c9bca4';
+    ctx.font = `400 9.5px ${wheelFont}`;
+    ctx.fillText(centerSub, cx, cy + 9);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.font = '500 12px system-ui, sans-serif';
-
+    ctx.fillStyle = 'rgba(201, 188, 164, 0.9)';
+    ctx.font = `500 11px ${wheelFont}`;
     ctx.fillText(petRadialMenuMode === 'play' ? 'Clic para elegir juego' : 'Suelta K para confirmar', cx, cy + outerR + 20);
+    ctx.restore();
 
     if (!pet || petRadialContext !== 'dog') {
       ctx.restore();
@@ -36468,11 +37053,11 @@ function drawPetRadialMenu(ctx, W, H) {
       ctx.fillText(`${Math.round(clamp01(value) * 100)}%`, x + w - 6, y + 10);
     };
 
-    ctx.fillStyle = 'rgba(12,16,21,0.92)';
-    ctx.strokeStyle = 'rgba(227,201,140,0.34)';
+    ctx.fillStyle = 'rgba(11, 8, 6, 0.94)';
+    ctx.strokeStyle = 'rgba(179, 151, 102, 0.55)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(panelX, panelY, panelW, panelH, 14);
+    ctx.roundRect(panelX, panelY, panelW, panelH, 3);
     ctx.fill();
     ctx.stroke();
 
@@ -36532,28 +37117,72 @@ function drawPlayerRadialMenu(ctx, W, H) {
     ctx.fillStyle = veil;
     ctx.fillRect(0, 0, W, H);
 
-    for (let i = 0; i < options.length; i++) {
-      const start = -Math.PI / 2 + (i / options.length) * Math.PI * 2 + 0.018;
-      const end = -Math.PI / 2 + ((i + 1) / options.length) * Math.PI * 2 - 0.018;
+    // Animación de apertura igual a la ruleta del clic derecho (easeOutBack + fade + arco suave)
+    const wheelFont = "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif";
+    const n = options.length;
+    const step = (Math.PI * 2) / n;
+    const startOffset = -Math.PI / 2 - step / 2;
+    const _openPv = Math.max(0.01, Math.min(1, (performance.now() - (_playerRadialOpenedAt || 0)) / 190));
+    const _c1v = 1.70158, _c3v = _c1v + 1;
+    const _openEaseV = 1 + _c3v * Math.pow(_openPv - 1, 3) + _c1v * Math.pow(_openPv - 1, 2);
+    const _ringScaleV = 0.65 + 0.35 * _openEaseV;
+    if (hoverIdx >= 0 && hoverIdx < n) {
+      const targetAng = -Math.PI / 2 + hoverIdx * step;
+      let diff = targetAng - _playerRadialSmoothAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      _playerRadialSmoothAngle += diff * 0.24;
+    }
+    ctx.globalAlpha = _openPv;
+    ctx.translate(cx, cy);
+    ctx.scale(_ringScaleV, _ringScaleV);
+    ctx.translate(-cx, -cy);
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2, true);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(11, 8, 6, 0.78)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(179, 151, 102, 0.78)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(115, 93, 59, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    for (let i = 0; i < n; i++) {
+      const a0 = startOffset + i * step;
+      const a1 = a0 + step;
       const active = i === hoverIdx;
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerR - 1, a0, a1);
+        ctx.arc(cx, cy, innerR, a1, a0, true);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(35, 59, 82, 0.82)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(247, 230, 190, 0.92)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       ctx.beginPath();
-      ctx.arc(cx, cy, outerR, start, end);
-      ctx.arc(cx, cy, innerR, end, start, true);
-      ctx.closePath();
-      ctx.fillStyle = active ? 'rgba(216,174,91,0.94)' : 'rgba(17,22,28,0.89)';
-      ctx.shadowColor = active ? 'rgba(255,210,122,0.48)' : 'transparent';
-      ctx.shadowBlur = active ? 18 : 0;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = active ? 'rgba(255,235,182,0.92)' : 'rgba(232,225,207,0.18)';
-      ctx.lineWidth = active ? 1.5 : 1;
+      ctx.moveTo(cx + Math.cos(a0) * (innerR + 2), cy + Math.sin(a0) * (innerR + 2));
+      ctx.lineTo(cx + Math.cos(a0) * (outerR - 2), cy + Math.sin(a0) * (outerR - 2));
+      ctx.strokeStyle = 'rgba(115, 93, 59, 0.55)';
+      ctx.lineWidth = 0.9;
       ctx.stroke();
-      const mid = (start + end) * 0.5;
+
+      const mid = (a0 + a1) * 0.5;
       const textRadius = (innerR + outerR) * 0.5;
       const tx = cx + Math.cos(mid) * textRadius;
       const ty = cy + Math.sin(mid) * textRadius;
-      ctx.fillStyle = active ? '#17120A' : '#F2ECDF';
-      ctx.font = `${active ? '700' : '600'} ${playerRadialMode === 'more' ? 11 : 12}px system-ui, sans-serif`;
+      ctx.fillStyle = active ? '#f7e6be' : '#f5eddc';
+      ctx.font = `${active ? '700' : '600'} ${playerRadialMode === 'more' ? 11 : 12}px ${wheelFont}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (options[i].id === 'horizon') {
@@ -36564,18 +37193,36 @@ function drawPlayerRadialMenu(ctx, W, H) {
       }
     }
 
+    if (hoverIdx >= 0 && hoverIdx < n) {
+      const midSel = _playerRadialSmoothAngle;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerR - 2, midSel - 0.32, midSel + 0.32);
+      ctx.strokeStyle = 'rgba(247, 230, 190, 0.92)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
     ctx.beginPath();
     ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(10,14,19,0.97)';
+    ctx.fillStyle = 'rgba(9, 7, 5, 0.94)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(227,201,140,0.72)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(115, 93, 59, 0.72)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.fillStyle = '#FFD27A';
-    ctx.font = '700 12px system-ui, sans-serif';
-    ctx.fillText(playerRadialMode === 'turn' ? 'ACCIONES' : (playerRadialMode === 'horse' ? 'CABALLO' : 'PERSONAJE'), cx, cy);
-    ctx.fillStyle = 'rgba(242,236,223,0.84)';
-    ctx.font = '500 11px system-ui, sans-serif';
+    const baseTitle = playerRadialMode === 'turn' ? 'Acciones' : (playerRadialMode === 'horse' ? 'Caballo' : 'Personaje');
+    const centerLabel = (hoverIdx >= 0 && options[hoverIdx]) ? (options[hoverIdx].id === 'horizon' ? 'Horizonte' : options[hoverIdx].label) : baseTitle;
+    const centerSub = (hoverIdx >= 0 && options[hoverIdx]) ? 'Suelta V' : 'Elige opción';
+    ctx.fillStyle = '#f7e6be';
+    ctx.font = `700 11px ${wheelFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(centerLabel, cx, cy - 6);
+    ctx.fillStyle = '#c9bca4';
+    ctx.font = `400 9.5px ${wheelFont}`;
+    ctx.fillText(centerSub, cx, cy + 9);
+    ctx.fillStyle = 'rgba(201, 188, 164, 0.9)';
+    ctx.font = `500 11px ${wheelFont}`;
     ctx.fillText('Apunta y suelta V · clic para elegir', cx, cy + outerR + 19);
     ctx.restore();
   } catch (e) {}
@@ -36832,7 +37479,9 @@ function confirmarTrazo() {
   _trazo = null;
   try { canvas.style.cursor = ''; } catch (e) {}
   if (longitudTrazo(t) < 1.1) {
-    notify('Trazo demasiado corto: dibuja la trayectoria sin soltar el botón.');
+    if (Date.now() - (t.inicioAt || 0) >= 220) {
+      notify('Trazo demasiado corto: dibuja la trayectoria sin soltar el botón.');
+    }
     return false;
   }
   return (t.modo === 'lanzar') ? lanzarObjetoPorTrazo(t) : mandarPerroPorTrazo(t);
@@ -36865,7 +37514,7 @@ function lanzarObjetoPorTrazo(t) {
     });
     if (lista.length > 6) lista.splice(0, lista.length - 6);
     player._throwUntil = Date.now() + 320;
-    try { sfx('wind', { volume: 0.5 }); } catch (e) {}
+    try { sfx('throw', { volume: 0.65 }); } catch (e) {}
     return true;
   } catch (e) { console.error('lanzarObjetoPorTrazo:', e); return false; }
 }
@@ -37208,7 +37857,7 @@ canvas.addEventListener('mousemove', e => {
   if (isZooming) {
     markCameraInput();
     const delta = zoomStartY - e.clientY;
-    zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomStart * (1 + delta * 0.005)));
+    zoom = Math.max(getEffectiveMinZoom(), Math.min(ZOOM_MAX, zoomStart * (1 + delta * 0.005)));
     // El bucle de render suaviza `targetZoom`; si no se sincroniza aquí, cada
     // movimiento del botón derecho era peleado por un objetivo anterior de la
     // rueda y el zoom alternaba entre dos valores.
@@ -37262,6 +37911,11 @@ canvas.addEventListener('mousemove', e => {
     camVY = dy / dt * 16;
     lastMouseX = e.clientX; lastMouseY = e.clientY; lastMouseTime = now;
     clampCamera();
+    return;
+  }
+
+  if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isEntityWheelOpen()) {
+    window.MESO_PIXI_HUD.updateEntityWheelPointer(e.clientX, e.clientY);
     return;
   }
 
@@ -37567,6 +38221,14 @@ document.addEventListener('mouseup', (e) => {
   try { observatory.manejarPunteroArriba(); } catch (err) {}
   // Soltar el botón derecho antes de tiempo cancela la espera del foco de entidad.
   cancelarEsperaDeFoco();
+  if (e.button === 2 && window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isEntityWheelOpen()) {
+    _focoConsumirClic = performance.now() + 450;
+    window.MESO_PIXI_HUD.confirmEntityWheel();
+    isZooming = false;
+    rightDown = false; rightMoved = false;
+    try { canvas.style.cursor = panMode ? 'grab' : 'crosshair'; } catch (err) {}
+    return;
+  }
   // Al soltar se cierra el trazo: es cuando se lanza el objeto o se da la orden
   // al perro. Va lo primero para que el resto de manejadores no hagan nada raro.
   if (_trazo) {
@@ -37748,13 +38410,8 @@ canvas.addEventListener('click', e => {
     const world = screenToWorldFloat(ptr.x, ptr.y);
     const clicked = findEntityAtWorld(world.x, world.y);
     if (clicked && clicked.kind === 'player' && clicked.id && String(clicked.id).startsWith('npc-') && !isDownedEntity(clicked)) {
-      _focoEntidad = clicked;
-      _focoPrevCam = { zoom: zoom, camX, camY, followPlayer: !!followPlayer };
-      followPlayer = false;
-      targetZoom = FOCO_ZOOM;
-      _focoAnim = { t0: Date.now(), dur: 950, zoom0: zoom, zoom1: FOCO_ZOOM };
-      try { _mostrarPanelDeFoco(clicked); } catch (err) {}
-      try { iniciarConversacionDesdeFoco(clicked); } catch (err) { openNpcDialogue(clicked); }
+      openNpcDialogue(clicked);
+      _dialogoTragarClicHasta = performance.now() + 500;
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -37866,7 +38523,7 @@ canvas.addEventListener('wheel', (ev) => {
   // adjust target zoom factor (do not apply instantly)
   const delta = ev.deltaY;
   const factor = delta > 0 ? 0.92 : 1.08;
-  const newTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom * factor));
+  const newTarget = Math.max(getEffectiveMinZoom(), Math.min(ZOOM_MAX, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
   // El zoom se ancla EXACTAMENTE al punto del mundo que hay bajo el cursor: aquí
   // sólo se guarda ese punto, y `render()` recoloca la cámara cada fotograma con
@@ -38164,7 +38821,7 @@ function irAlJugadorConZoom() {
     if (targetCam) { camX = targetCam.x; camY = targetCam.y; }
     camVX = 0; camVY = 0;
     const destino = Math.max(zoom, targetZoom, ZOOM_IR_A_JUGADOR);
-    targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, destino));
+    targetZoom = Math.max(getEffectiveMinZoom(), Math.min(ZOOM_MAX, destino));
     try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
     markCameraInput();
     try { notify('Cámara: al jugador (T)'); } catch (e) {}
@@ -38211,6 +38868,54 @@ function centerCameraOnPlayer() {
   }
   clampCamera();
 }
+
+// Hace 3 ciclos automáticos de zoom in/out ocultos tras la pantalla de carga
+// para materializar y cachear sprites, recortes lazy y chunks en todas las distancias.
+window._playSpriteWarmupZooms = function(onComplete) {
+  const done = () => {
+    loadingRevealZoomActive = false;
+    fitTransition = null;
+    targetZoom = zoom;
+    if (typeof onComplete === 'function') {
+      try { onComplete(); } catch (e) {}
+    }
+  };
+  try {
+    const minZ = Math.max(0.40, getEffectiveMinZoom());
+    const maxZ = Math.min(1.65, ZOOM_MAX);
+    const focusX = (player.x || 0) + 0.5;
+    const focusY = (player.y || 0) + 0.5;
+    const steps = [
+      maxZ, minZ,
+      maxZ, minZ,
+      maxZ, minZ
+    ];
+    let idx = 0;
+    zoomAnchor = { sx: anchoVista() / 2, sy: altoVista() / 2, wx: focusX, wy: focusY };
+    loadingRevealZoomActive = true;
+    zoom = minZ;
+    targetZoom = minZ;
+    centerCameraOnPlayer();
+
+    const runNext = () => {
+      if (idx >= steps.length) {
+        done();
+        return;
+      }
+      const nextZoom = steps[idx++];
+      fitTransition = {
+        startZoom: zoom,
+        targetZoom: nextZoom,
+        startTime: Date.now(),
+        duration: 380,
+        onDone: runNext
+      };
+    };
+    runNext();
+  } catch (e) {
+    done();
+  }
+};
 
 window._playLoadingRevealZoom = function() {
   prepareLoadingReveal();
@@ -38447,6 +39152,14 @@ document.addEventListener('keydown', e => {
   }
   if (!editMode && e.key === 'Escape') {
     e.preventDefault();
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isCharOpen && window.MESO_PIXI_HUD.isCharOpen()) {
+      togglePlayerInfoPanel(false);
+      return;
+    }
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isPauseOpen && window.MESO_PIXI_HUD.isPauseOpen()) {
+      togglePauseMenu(false);
+      return;
+    }
     const pm = document.getElementById('pause-menu');
     if (pm && pm.classList.contains('visible')) { togglePauseMenu(false); return; }
     try { _setSelectedEntities([], false); } catch (_) {}
@@ -38554,6 +39267,7 @@ document.addEventListener('keydown', e => {
         const inDeepWater = isWaterCell(pCol, pRow);
         if (!isPlayerDowned(now2) && !inDeepWater && !(player._jumpUntil && player._jumpUntil > now2)) {
           player._jumpUntil = now2 + 380;
+          try { sfx('jump', { volume: 0.55 }); } catch (_js) {}
         }
       } catch (_je) {}
       e.preventDefault();
@@ -38776,6 +39490,7 @@ function controllerFrame() {
         const col = Math.floor(player.x), row = Math.floor(player.y);
         if (!isWaterCell(col, row) && !(player._jumpUntil && player._jumpUntil > Date.now())) {
           player._jumpUntil = Date.now() + 380;
+          try { sfx('jump', { volume: 0.55 }); } catch (_js) {}
         }
       }
       return;
@@ -40464,6 +41179,7 @@ try {
     terminarFestival,
     nivel: () => nivelSequiaActual(),
     tiempo: (tipo, segundos) => weather.force(tipo, segundos),
+    rayo: (forzar = true) => triggerPlayerLightningStrike({ force: !!forzar }),
     humedad: valor => { weather.setWetness(valor); return weather.wetness(); },
     estados: () => weather.states,
     estado: () => ({ ...SEQUIA, tinte: _tinteSequiaPaso, atmosfera: weather.state(), crecidaLluvia: _lluviaFloodDepth }),

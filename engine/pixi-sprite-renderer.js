@@ -16,7 +16,7 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
   const ellipses = new Map();
   const immutable = new WeakSet();
   const watched = new WeakSet();
-  const megaAtlas = new MegaAtlas(PIXI, 2048);
+  const megaAtlas = new MegaAtlas(PIXI, 4096);
   const soaBuffer = new RenderSoABuffer(8192);
   const instancedPasses = [];
   const supportsInstancing = !!(PIXI.Mesh && PIXI.GlProgram && PIXI.Buffer && PIXI.Geometry && PIXI.Shader);
@@ -28,6 +28,10 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
   let matrix = null;
   let dash = [];
   const states = [];
+  const statePool = [];
+  const EMPTY_ARRAY = Object.freeze([]);
+  const scratchMatrix = new PIXI.Matrix();
+  const ELLIPSE_TEX_SIZE = 64;
   const styleCache = new Map();
   let active = false;
   let frame = 0;
@@ -70,6 +74,20 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     const m = native.getTransform();
     matrix = { a: m.a, b: m.b, c: m.c, d: m.d, e: m.e, f: m.f };
     dash = native.getLineDash();
+  }
+
+  function copyState(dst, src) {
+    for (let i = 0; i < styles.length; i++) {
+      const k = styles[i];
+      dst[k] = src[k];
+    }
+    return dst;
+  }
+
+  function copyMatrix(dst, src) {
+    dst.a = src.a; dst.b = src.b; dst.c = src.c;
+    dst.d = src.d; dst.e = src.e; dst.f = src.f;
+    return dst;
   }
 
   function syncState() {
@@ -287,6 +305,25 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
   }
 
   function enqueue(image, sx, sy, sw, sh, dx, dy, dw, dh, matrix, alpha, smooth) {
+    const isMutableCanvas = typeof image.getContext === 'function' && !immutable.has(image);
+    if (supportsInstancing && !isMutableCanvas && smooth && matrix.b === 0 && matrix.c === 0) {
+      const packed = megaAtlas.getOrPack(image, sx, sy, sw, sh);
+      if (packed) {
+        if (activeInstancedTexture && activeInstancedTexture !== packed.texture) {
+          flushInstancedBatch();
+        }
+        activeInstancedTexture = packed.texture;
+        let x = matrix.a * dx + matrix.e;
+        let y = matrix.d * dy + matrix.f;
+        let w = matrix.a * dw;
+        let h = matrix.d * dh;
+        let u0 = packed.u0, v0 = packed.v0, u1 = packed.u1, v1 = packed.v1;
+        if (w < 0) { x += w; w = -w; const t = u0; u0 = u1; u1 = t; }
+        if (h < 0) { y += h; h = -h; const t = v0; v0 = v1; v1 = t; }
+        soaBuffer.push(x, y, w, h, u0, v0, u1, v1, alpha, 0, 0, packed.pageIndex, 0);
+        return;
+      }
+    }
     const resolution = app.renderer.resolution;
     const lod = textureLods.get(image, sx, sy, sw, sh,
       Math.abs(dw) * Math.hypot(matrix.a * container.scale.x, matrix.b * container.scale.y) * resolution,
@@ -300,22 +337,6 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     if (getTextureLodInfo(image)) {
       immutable.add(image);
       lodCount++;
-    }
-    const isMutableCanvas = typeof image.getContext === 'function' && !immutable.has(image);
-    if (supportsInstancing && !isMutableCanvas && smooth && matrix.b === 0 && matrix.c === 0) {
-      const packed = megaAtlas.getOrPack(image, sx, sy, sw, sh);
-      if (packed) {
-        if (activeInstancedTexture && activeInstancedTexture !== packed.texture) {
-          flushInstancedBatch();
-        }
-        activeInstancedTexture = packed.texture;
-        const x = matrix.a * dx + matrix.e;
-        const y = matrix.d * dy + matrix.f;
-        const w = matrix.a * dw;
-        const h = matrix.d * dh;
-        soaBuffer.push(x, y, w, h, packed.u0, packed.v0, packed.u1, packed.v1, alpha, 0, 0, packed.pageIndex, 0);
-        return;
-      }
     }
     if (soaBuffer.count > 0) flushInstancedBatch();
     const texture = textureFor(image, sx, sy, sw, sh, smooth);
@@ -339,9 +360,10 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
       sprite.rotation = 0;
       sprite.skew.set(0, 0);
     } else {
-      sprite.setFromMatrix(new PIXI.Matrix(
+      scratchMatrix.set(
         matrix.a * kx, matrix.b * kx, matrix.c * ky, matrix.d * ky, x, y
-      ));
+      );
+      sprite.setFromMatrix(scratchMatrix);
     }
   }
 
@@ -557,7 +579,9 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     if (args.length === 2) [dx, dy] = args;
     else if (args.length === 4) [dx, dy, dw, dh] = args;
     else [sx, sy, sw, sh, dx, dy, dw, dh] = args;
-    if (![sx, sy, sw, sh, dx, dy, dw, dh].every(Number.isFinite) || !sw || !sh || !dw || !dh) {
+    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sw) || !Number.isFinite(sh) ||
+        !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dw) || !Number.isFinite(dh) ||
+        !sw || !sh || !dw || !dh) {
       flatten();
       return native.drawImage(image, ...args);
     }
@@ -582,24 +606,24 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     if (!ellipse || clipped || typeof state.fillStyle !== 'string' || state.shadowBlur ||
         state.shadowColor !== 'rgba(0, 0, 0, 0)' || state.filter !== 'none') return false;
     const [x, y, rx, ry, m] = ellipse;
-    const w = Math.max(1, Math.ceil(rx * 2 * Math.hypot(m.a, m.b)));
-    const h = Math.max(1, Math.ceil(ry * 2 * Math.hypot(m.c, m.d)));
-    const key = [w, h, state.fillStyle].join('|');
+    const key = state.fillStyle;
     let image = ellipses.get(key);
     if (!image) {
       image = document.createElement('canvas');
-      image.width = w + 2;
-      image.height = h + 2;
+      image.width = ELLIPSE_TEX_SIZE + 2;
+      image.height = ELLIPSE_TEX_SIZE + 2;
       const g = image.getContext('2d');
-      g.fillStyle = state.fillStyle;
+      g.fillStyle = key;
       g.beginPath();
-      g.ellipse(1 + w / 2, 1 + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      const half = ELLIPSE_TEX_SIZE * 0.5;
+      g.ellipse(1 + half, 1 + half, half, half, 0, 0, Math.PI * 2);
       g.fill();
       immutable.add(image);
       ellipses.set(key, image);
     }
     flush();
-    const kx = rx * 2 / w, ky = ry * 2 / h;
+    const kx = (rx * 2) / ELLIPSE_TEX_SIZE;
+    const ky = (ry * 2) / ELLIPSE_TEX_SIZE;
     enqueue(image, 0, 0, image.width, image.height,
       x - rx - kx, y - ry - ky, image.width * kx, image.height * ky,
       m, state.globalAlpha, true);
@@ -630,14 +654,27 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
             if (key === 'restore') commandDepth--;
           }
           if (key === 'save') {
-            clips.push(clipPaths.slice());
-            states.push({ state: { ...state }, matrix: { ...matrix }, dash: dash.slice() });
+            clips.push(clipPaths.length ? clipPaths.slice() : EMPTY_ARRAY);
+            let slot = statePool.pop();
+            if (!slot) {
+              slot = { state: {}, matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, dash: EMPTY_ARRAY };
+            }
+            copyState(slot.state, state);
+            copyMatrix(slot.matrix, matrix);
+            slot.dash = dash.length ? dash.slice() : EMPTY_ARRAY;
+            states.push(slot);
           } else if (key === 'restore') {
-            if (clips.length) clipPaths = clips.pop();
+            if (clips.length) {
+              const savedClips = clips.pop();
+              clipPaths = savedClips === EMPTY_ARRAY ? [] : savedClips;
+            }
             clipped = clipPaths.length > 0;
             if (states.length) {
               const saved = states.pop();
-              state = saved.state; matrix = saved.matrix; dash = saved.dash;
+              copyState(state, saved.state);
+              copyMatrix(matrix, saved.matrix);
+              dash = saved.dash === EMPTY_ARRAY ? [] : saved.dash;
+              statePool.push(saved);
             } else {
               target.restore();
               readState();

@@ -19,13 +19,13 @@ function ensureSheet() {
 }
 
 const ORTHO = {
-  h: [14, 91, 114, 52],
-  hShort: [128, 91, 72, 52],
-  v: [202, 91, 30, 50],
-  gateClosed: [1040, 82, 90, 59],
-  gateOpen: [958, 84, 88, 62],
-  corner: [486, 72, 54, 62],
-  t: [635, 72, 62, 62]
+  h: [70, 93, 78, 39],
+  hShort: [174, 93, 55, 39],
+  v: [272, 87, 27, 50],
+  gateClosed: [979, 90, 64, 47],
+  gateOpen: [1082, 85, 46, 55],
+  corner: [496, 89, 41, 47],
+  t: [648, 88, 52, 48]
 };
 
 const ISO = {
@@ -80,25 +80,26 @@ export function drawSheepfoldFence(ctx, x, y, width, height, open, mode) {
     // región equivocada: cada segmento usa el recorte medido de la hoja.
     for (let i = 0; i < 7; i++) {
       const piece = i === 0 || i === 6 ? ORTHO.h : ORTHO.hShort;
-      drawCrop(ctx, piece, x + i * segment, top, segment + 1, railH);
+      drawCrop(ctx, piece, x + i * segment, top, segment + 2, railH);
     }
     for (let i = 0; i < 7; i++) {
       if (i === 3) {
-        drawCrop(ctx, open ? ORTHO.gateOpen : ORTHO.gateClosed, x + i * segment, bottom, segment + 1, railH);
+        drawCrop(ctx, open ? ORTHO.gateOpen : ORTHO.gateClosed, x + i * segment, bottom, segment + 2, railH);
       } else {
         const piece = i === 0 || i === 6 ? ORTHO.h : ORTHO.hShort;
-        drawCrop(ctx, piece, x + i * segment, bottom, segment + 1, railH);
+        drawCrop(ctx, piece, x + i * segment, bottom, segment + 2, railH);
       }
     }
 
     // Laterales verticales reales, sin rotar tramos horizontales.
     const sideRuns = Math.max(3, Math.round((height - railH) / (railH * 0.78)));
     const sideStep = (height - railH) / sideRuns;
+    const sideW = railH * 0.44;
     for (let side = 0; side < 2; side++) {
-      const sx = side === 0 ? x - railH * 0.04 : x + width - railH * 0.24;
+      const sx = side === 0 ? x : x + width - sideW;
       for (let i = 0; i < sideRuns; i++) {
-        const sy = top + railH * 0.12 + i * sideStep;
-        drawCrop(ctx, ORTHO.v, sx, sy, railH * 0.42, sideStep + railH * 0.18);
+        const sy = top + railH * 0.45 + i * sideStep;
+        drawCrop(ctx, ORTHO.v, sx, sy, sideW, sideStep + railH * 0.28);
       }
     }
 

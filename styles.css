@@ -1501,7 +1501,10 @@ body.pixi-all-renders-active #gameCanvas {
   width: min(1040px, calc(100vw - 32px)) !important;
   max-height: calc(100vh - 62px) !important;
   padding: 0 !important;
-  overflow: hidden !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  display: flex;
+  flex-direction: column;
   border: 1px solid rgba(232, 213, 163, 0.24) !important;
   border-radius: 16px !important;
   background:
@@ -1568,9 +1571,11 @@ body.pixi-all-renders-active #gameCanvas {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 310px;
   gap: 14px;
-  max-height: calc(100vh - 210px);
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 14px 16px 16px;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .dev-panel-main, .dev-panel-side {
   min-width: 0;
@@ -3670,17 +3675,6 @@ body.meso-world-loading #main > *:not(canvas) {
   animation: loading-landscape-drift 24s ease-in-out infinite alternate;
 }
 
-.game-loading-scene img:last-child {
-  z-index: 1;
-  left: 50%;
-  bottom: 16%;
-  width: min(58vw, 820px);
-  max-height: 63vh;
-  object-fit: contain;
-  transform: translateX(-50%);
-  animation: loading-characters-drift 9s ease-in-out infinite alternate;
-}
-
 .game-loading-shade {
   z-index: 2;
   background:
@@ -3767,14 +3761,6 @@ body.meso-world-loading #main > *:not(canvas) {
 @keyframes loading-prompt-pulse {
   0%, 100% { opacity: 0.68; }
   50% { opacity: 1; }
-}
-
-@media (max-width: 700px) {
-  .game-loading-scene img:last-child {
-    width: 90vw;
-    max-height: 50vh;
-    bottom: 20%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3974,4 +3960,216 @@ button svg, .action-bar-icon svg, .pm-box button svg { vertical-align: -2px; fle
 #notif.notif-clickable:hover {
   background: rgba(46, 34, 8, 0.98);
   box-shadow: 0 0 0 1px rgba(255, 210, 122, 0.35);
+}
+
+/* ── PIXI UI HUD (@pixi/ui) ────────────────────────────────────────────────── */
+body.pixi-hud-active #colonia-hud,
+body.pixi-hud-active #menubar-handle,
+body.pixi-hud-active #bottom-hud-dock {
+  display: none !important;
+}
+body.hud-lejos #pixi-hud-canvas,
+body.observatorio-abierto #pixi-hud-canvas,
+body.meso-world-loading #pixi-hud-canvas,
+body.dialogue-active #pixi-hud-canvas {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 220ms ease;
+}
+
+/* ── VENTANAS INTERNAS DE ESTRATEGIA (estilo Nebuchadnezzar artesanal) ──────── */
+#player-info-panel,
+#action-list-panel,
+#inventory-panel,
+#inventory-panel.inventory-panel,
+#crafting-panel,
+#entity-info,
+#notif,
+#meso-notif-stack .meso-notif-card,
+#zoom-control,
+#panel,
+#quest-hud,
+#instruction-box,
+#story-objective-overlay,
+#top-menubar .meso-menu {
+  font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif !important;
+  font-variant-numeric: tabular-nums;
+  border-radius: 2px !important;
+  background: linear-gradient(180deg, rgba(16, 12, 9, 0.94) 0%, rgba(9, 7, 6, 0.93) 100%) !important;
+  border: 1px solid rgba(179, 151, 102, 0.78) !important;
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(247, 230, 190, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    inset 0 0 0 1px rgba(115, 93, 59, 0.48) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(115%) !important;
+  backdrop-filter: blur(10px) saturate(115%) !important;
+  color: #f5eddc !important;
+}
+#player-info-panel *,
+#action-list-panel *,
+#inventory-panel *,
+#crafting-panel *,
+#entity-info *,
+#panel * {
+  font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif;
+  font-variant-numeric: tabular-nums;
+}
+#inventory-panel > .floating-header,
+#crafting-panel > .floating-header,
+.floating-panel > .floating-header {
+  background:
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0px, rgba(0, 0, 0, 0.14) 1px, transparent 1px, transparent 4px),
+    linear-gradient(180deg, rgba(24, 18, 13, 0.96), rgba(13, 10, 8, 0.95)) !important;
+  border-bottom: 1px solid rgba(179, 151, 102, 0.56) !important;
+  box-shadow: inset 0 1px 0 rgba(247, 230, 190, 0.24) !important;
+  font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif !important;
+  color: #f5eddc !important;
+  letter-spacing: 0.08em !important;
+}
+#inventory-panel .inventory-hero {
+  background: rgba(13, 10, 8, 0.78) !important;
+  border-bottom: 1px solid rgba(168, 145, 102, 0.35) !important;
+  border-radius: 2px !important;
+}
+#inventory-panel .inventory-hero h2 {
+  font-family: 'Palatino Linotype', Georgia, serif !important;
+  color: #f4e2b8 !important;
+}
+#inventory-panel .inventory-summary > div,
+#inventory-panel .inventory-search,
+#inventory-panel .inventory-slot {
+  border-radius: 2px !important;
+  background: rgba(16, 12, 10, 0.88) !important;
+  border: 1px solid rgba(107, 90, 62, 0.72) !important;
+}
+#inventory-panel .inventory-slot:hover {
+  background: rgba(34, 56, 78, 0.88) !important;
+  border-color: rgba(217, 190, 134, 0.86) !important;
+}
+#inventory-panel .inventory-filters button,
+#crafting-panel button {
+  border-radius: 2px !important;
+  background: rgba(16, 12, 10, 0.90) !important;
+  border: 1px solid rgba(107, 90, 62, 0.72) !important;
+  color: #f1eadc !important;
+}
+#inventory-panel .inventory-filters button.is-active,
+#inventory-panel .inventory-filters button:hover,
+#crafting-panel button:hover {
+  background: rgba(34, 56, 78, 0.90) !important;
+  border-color: rgba(217, 190, 134, 0.85) !important;
+  color: #f8e7bf !important;
+}
+#inventory-panel .inventory-layout--strategy {
+  grid-template-columns: 236px minmax(0, 1fr) !important;
+  gap: 14px !important;
+}
+#inventory-panel .inventory-layout--strategy .inventory-summary {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 6px !important;
+}
+#inventory-panel .inventory-layout--strategy .inventory-equip-card {
+  border-radius: 2px !important;
+  background: rgba(12, 9, 7, 0.90) !important;
+  border: 1px solid rgba(168, 145, 102, 0.56) !important;
+}
+#inventory-panel .inventory-layout--strategy .inventory-action {
+  border-radius: 2px !important;
+  background: rgba(16, 12, 10, 0.90) !important;
+  border: 1px solid rgba(107, 90, 62, 0.72) !important;
+}
+#inventory-panel .inventory-layout--strategy .inventory-action--primary {
+  background: rgba(34, 56, 78, 0.90) !important;
+  border-color: rgba(168, 145, 102, 0.80) !important;
+}
+#inventory-panel .inventory-layout--strategy .inventory-action:hover {
+  background: rgba(47, 77, 107, 0.94) !important;
+  border-color: #f4e2b8 !important;
+}
+/* Evita el doble botón rojo de cierre en ventanas con floating-header */
+#inventory-panel > .ui-close-btn {
+  display: none !important;
+}
+@keyframes mesoWindowIn {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+#inventory-panel.inventory-panel {
+  animation: mesoWindowIn 200ms cubic-bezier(.16, 1, .3, 1) both;
+}
+#inventory-panel .inventory-slot {
+  transition: transform 140ms cubic-bezier(.2, .8, .2, 1), background 140ms ease, border-color 140ms ease, box-shadow 140ms ease !important;
+}
+#inventory-panel .inventory-slot:hover {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 12px rgba(223, 194, 134, 0.20) !important;
+}
+#inventory-panel .inventory-filters button {
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease !important;
+}
+#inventory-panel .inventory-filters button:hover {
+  transform: translateY(-1px);
+}
+#inventory-panel .inventory-equip-icon {
+  border-radius: 50% !important;
+  border: 1px solid rgba(179, 151, 102, 0.55) !important;
+  background: radial-gradient(circle at 35% 30%, rgba(24, 18, 13, 0.92), rgba(9, 7, 6, 0.96)) !important;
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55), 0 0 14px rgba(223, 194, 134, 0.14) !important;
+}
+#player-info-panel .pi-head,
+#action-list-panel .pa-head {
+  background: linear-gradient(180deg, rgba(22, 17, 13, 0.96), rgba(12, 9, 7, 0.95));
+  margin: -13px -15px 10px -15px;
+  padding: 7px 14px !important;
+  border-bottom: 1px solid rgba(168, 145, 102, 0.52) !important;
+  justify-content: center;
+}
+#action-list-panel .pa-head {
+  margin: -9px -9px 8px -9px;
+}
+#player-info-panel .pi-head b,
+#action-list-panel .pa-head {
+  font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif !important;
+  color: #f1eadc !important;
+  letter-spacing: 0.08em !important;
+  text-transform: none !important;
+}
+#action-list-panel .pa-sec,
+#panel .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-family: 'Palatino Linotype', Georgia, serif !important;
+  font-size: 11px !important;
+  letter-spacing: 0.06em !important;
+  text-transform: none !important;
+  color: #d9be86 !important;
+}
+#action-list-panel .pa-sec::before,
+#action-list-panel .pa-sec::after,
+#panel .panel-title::before,
+#panel .panel-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(168, 145, 102, 0.38);
+}
+#action-list-panel .pa-btn,
+#panel .build-btn {
+  border-radius: 2px !important;
+  background: rgba(16, 12, 10, 0.88) !important;
+  border: 1px solid rgba(107, 90, 62, 0.72) !important;
+  transition: background 120ms ease, border-color 120ms ease !important;
+}
+#action-list-panel .pa-btn:hover,
+#panel .build-btn:hover {
+  background: rgba(34, 56, 78, 0.88) !important;
+  border-color: rgba(217, 190, 134, 0.82) !important;
+}
+#top-menubar {
+  background: linear-gradient(180deg, rgba(16, 12, 10, 0.96), rgba(9, 7, 6, 0.95)) !important;
+  border-bottom: 1px solid rgba(168, 145, 102, 0.72) !important;
 }

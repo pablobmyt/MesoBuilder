@@ -111,44 +111,45 @@ export function drawAnimatedUSSRFlagSequence(ctx, W, H, t, isLastPhase) {
 export function introWorldBriefing(epoch) {
   if (epoch === 'urss') {
     return {
-      titulo: 'NOVOZARYA Y ALREDEDORES',
+      titulo: 'NOVOZARYA · URSS (1926)',
       contexto: [
-        'Nieve, acero y una red frágil de trenes y hornos: el distrito depende',
-        'de que los suministros sigan llegando antes de la ventisca.'
+        'Nieve, acero y una anomalía geomagnética tras la prueba en la presa hidroeléctrica.',
+        'La comisaria Markova exige el control del "núcleo" mientras el río amenaza el distrito.'
       ],
       lugares: [
-        { n: 'Novozarya', d: 'tu pueblo: la central, el koljós y las casas de los obreros.' },
-        { n: 'El río Don', d: 'la vía de agua que trae la crecida anunciada.' },
-        { n: 'La estación', d: 'único enlace con el distrito; si se corta, queda aislado.' },
-        { n: 'La comisaría', d: 'Markova manda aquí: sin su permiso no hay víveres.' }
+        { n: 'Apeadero de Novozarya', d: 'donde Gavril Denisov vigila los trenes y el nivel del agua.' },
+        { n: 'El Archivo Técnico', d: 'Arkady Volkov custodia allí una tablilla de arcilla de cuatro mil años.' },
+        { n: 'El Callejón Obrero', d: 'el ex-oficial Kozlov comercia en el mercado negro.' },
+        { n: 'La Comisaría', d: 'Irina Markova dirige la milicia y busca el Oráculo para el Estado.' }
       ]
     };
   }
   if (epoch === 'medieval') {
     return {
-      titulo: 'EL REINO DEL NORTE',
+      titulo: 'CORONA DE ARAGÓN · SIGLO XIII',
       contexto: [
-        'Caminos, ríos y aldeas que viven del clima y del comercio.',
-        'Las murallas protegen, pero la tormenta que viene no entiende de muros.'
+        'Lluvias negras, plagas y ceniza caen sobre una villa fortificada.',
+        'La Inquisición atribuye la fractura del cielo a la brujería y persigue el Speculum Diluvii.'
       ],
       lugares: [
-        { n: 'Tu casa', d: 'el hogar que debes asegurar antes de partir.' },
-        { n: 'El priorato', d: 'donde el anciano leyó las señales en el cielo.' },
-        { n: 'Las villas del norte', d: 'adonde debe llegar el aviso a tiempo.' }
+        { n: 'El Bosque del Umbral', d: 'donde Kidu te reconoce entre la niebla y la lluvia.' },
+        { n: 'El Scriptorium', d: 'Fray Anselmo traduce los pergaminos que mencionan el Melammu.' },
+        { n: 'La Cripta de la Abadía', d: 'el Inquisidor Rodolfo Díaz custodia el segundo fragmento.' },
+        { n: 'La Torre Astronómica', d: 'el observatorio donde fijar la constelación hacia 1926.' }
       ]
     };
   }
   return {
-    titulo: 'EL MUNDO DE MESOPOTAMIA',
+    titulo: 'MESOPOTAMIA · 2150 a.C.',
     contexto: [
-      'El Éufrates crece cada primavera: quien controla el agua, controla la cosecha.',
-      'Aldeas de barro y cebada viven a la sombra de las ciudades amuralladas.'
+      'El cielo parpadea con destellos eléctricos y el Éufrates anuncia el gran Diluvio.',
+      'Los fragmentos del Oráculo de Melammu están fracturando las épocas.'
     ],
     lugares: [
-      { n: 'Kidu-Lam', d: 'tu aldea: la casa de tu familia, los graneros y el pozo.' },
-      { n: 'El Éufrates', d: 'el río que da de comer y que ahora anuncia la gran crecida.' },
-      { n: 'Nínagara', d: 'la ciudad del rey Ur-Nammu, al norte: adonde debes llevar el aviso.' },
-      { n: 'El templo de Enlil', d: 'la sacerdotisa Enlil-Ama guarda allí los presagios.' }
+      { n: 'Kidu-Lam', d: 'tu hogar original y las ruinas donde espera Kishdu el Anciano.' },
+      { n: 'Nínagara', d: 'la ciudad del rey Ur-Nammu, amenazada por saqueadores de Gutium.' },
+      { n: 'El Archivo del Templo', d: 'el Escriba Imitti ayuda a descifrar las tablillas cuneiformes.' },
+      { n: 'El Zigurat de Enlil-Ama', d: 'donde la sacerdotisa custodia la primera referencia estelar.' }
     ]
   };
 }
@@ -287,16 +288,16 @@ export function buildStoryQuestsForEpoch(epochId) {
   if (epochId === 'urss') {
     return [
       null,
-      { id: 'story_ch1', title: 'Orden de Emergencia',
-        desc: 'Reúnete en Novozarya con la comisaria del distrito y activa el protocolo de invierno.',
+      { id: 'story_ch1', title: 'La Anomalía de Novozarya',
+        desc: 'Habla con Gavril Denisov, busca a Arkady Volkov en el archivo y entrega el aviso a la comisaria Irina Markova.',
         target: 1, progress: 0, reward: { food: 2, stone: 1 },
         watch: null, isStory: true },
-      { id: 'story_ch2', title: 'El Trato en la Oscuridad',
-        desc: 'Busca al oficial Kozlov en el mercado negro de Novozarya. A cambio de 3 comida y 2 piedra, te entregar\u00e1 una Makarov PM con 8 balas. Protege el convoy de suministros.',
-        target: 5, progress: 0, reward: { food: 3, stone: 2, makarov_pm: 1, makarov_ammo: 8 },
+      { id: 'story_ch2', title: 'El Núcleo del Melammu',
+        desc: 'Reúne 5 comida y 3 piedra (o negocia con Kozlov un Nagant M1895 por 3 comida y 2 piedra) y vuelve con Markova.',
+        target: 8, progress: 0, reward: { food: 3, stone: 2 },
         watch: null, isStory: true },
-      { id: 'story_ch3', title: '¡Novozarya aguanta el frente!',
-        desc: 'El pueblo ha resistido la tormenta: la red de suministro sigue en pie.',
+      { id: 'story_ch3', title: 'Convergencia en el Observatorio',
+        desc: 'Dirígete al Observatorio de Novozarya para decidir el destino del Oráculo de Melammu.',
         target: 1, progress: 1, reward: {},
         watch: null, isStory: true, done: true }
     ];
@@ -304,33 +305,124 @@ export function buildStoryQuestsForEpoch(epochId) {
   if (epochId === 'medieval') {
     return [
       null,
-      { id: 'story_ch1', title: 'El aviso del anciano',
-        desc: 'Viaja a Norhaven y habla con el prior del templo.',
+      { id: 'story_ch1', title: 'La Reliquia de Hierro y Ceniza',
+        desc: 'Explora la villa fortificada, traduce los textos con Fray Anselmo y enfrenta al Inquisidor Rodolfo Díaz en la abadía.',
         target: 1, progress: 0, reward: { food: 2, stone: 1 },
         watch: null, isStory: true },
-      { id: 'story_ch2', title: 'Ritual de protección',
-        desc: 'Lleva al templo 5 comida y 3 piedra.',
+      { id: 'story_ch2', title: 'El Speculum Diluvii',
+        desc: 'Reúne 5 comida y 3 piedra y recupera el fragmento medieval y la carta astronómica.',
         target: 8, progress: 0, reward: { food: 5, stone: 2 },
         watch: null, isStory: true },
-      { id: 'story_ch3', title: '¡Norhaven ha sido salvada!',
-        desc: 'El ritual se ha completado y la villa está preparada.',
+      { id: 'story_ch3', title: 'El Segundo Salto',
+        desc: 'Sube a la torre astronómica del monasterio, alinea la constelación y cruza el portal hacia 1926.',
         target: 1, progress: 1, reward: {},
         watch: null, isStory: true, done: true }
     ];
   }
   return [
     null,
-    { id: 'story_ch1', title: 'El aviso del Anciano',
-      desc: 'Viaja a Nínagara y habla con la Sacerdotisa del Templo.',
+    { id: 'story_ch1', title: 'El Resplandor de Nínagara',
+      desc: 'Viaja a Nínagara, habla con el Escriba Imitti y entrega a la Sacerdotisa Enlil-Ama el aviso de Kishdu.',
       target: 1, progress: 0, reward: { food: 2, stone: 1 },
       watch: null, isStory: true },
-    { id: 'story_ch2', title: 'El Ritual de Protección',
-      desc: 'Lleva al templo 5 comida y 3 piedra. Habla con la Sacerdotisa.',
+    { id: 'story_ch2', title: 'La Tablilla de Enlil',
+      desc: 'Lleva al templo 5 cebada/comida y 3 piedra para resistir el asalto y obtener la primera referencia estelar.',
       target: 8, progress: 0, reward: { food: 5, stone: 2 },
       watch: null, isStory: true },
-    { id: 'story_ch3', title: '¡Nínagara ha sido salvada!',
-      desc: 'El ritual de Enlil se ha completado. El diluvio ha sido contenido.',
+    { id: 'story_ch3', title: 'El Primer Umbral',
+      desc: 'Sube al Observatorio, sintetiza el Cristal del Tiempo y cruza el portal hacia la siguiente época.',
       target: 1, progress: 1, reward: {},
       watch: null, isStory: true, done: true }
   ];
+}
+
+// ── BARRERA DEL IDIOMA DIEGÉTICA (§8.2) ───────────────────────────────────────
+// Sustituye un porcentaje determinista de letras por glifos de la época cuando
+// la comprensión aún no ha alcanzado el 100 % (tras hablar con el traductor).
+const GLYPHS_BY_EPOCH = {
+  mesopotamia: ['𒀭', '𒆠', '𒌓', '𒀀', '𒈗', '𒂗', '𒅎', '𒋾'],
+  medieval:    ['Æ', 'Þ', 'Ð', 'Œ', '†', '‡', 'ſ', 'ꝺ'],
+  urss:        ['Д', 'Ж', 'Ф', 'Я', 'Б', 'Г', 'Й', 'Щ']
+};
+
+export function applyDiegeticLanguage(text, epochId, comprehension) {
+  const str = String(text || '');
+  const comp = Math.max(0, Math.min(100, Number(comprehension) || 0));
+  if (comp >= 100 || !str) return str;
+  const glyphs = GLYPHS_BY_EPOCH[epochId] || GLYPHS_BY_EPOCH.mesopotamia;
+  const ratio = (100 - comp) / 100;
+  // Preserve speaker prefix (e.g. "Madre: ...") and bracketed mission hints
+  if (str.startsWith('[') && str.endsWith(']')) return str;
+  const colonIdx = str.indexOf(':');
+  const prefix = (colonIdx > 0 && colonIdx < 28) ? str.slice(0, colonIdx + 1) : '';
+  const body = prefix ? str.slice(colonIdx + 1) : str;
+  let out = '';
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/.test(ch)) {
+      const h = ((i * 37 + ch.charCodeAt(0) * 13) % 100) / 100;
+      if (h < ratio * 0.72) {
+        out += glyphs[(i + ch.charCodeAt(0)) % glyphs.length];
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return prefix + out;
+}
+
+// ── CONFUSIÓN DE MEMORIA (§8.3) ───────────────────────────────────────────────
+// Al <=25 % de memoria, Adapa confunde nombres de personajes entre épocas.
+export function applyMemoryConfusion(text, memory) {
+  const mem = Number(memory);
+  if (!Number.isFinite(mem) || mem > 25) return String(text || '');
+  return String(text || '')
+    .replace(/\bMarkova\b/g, 'Enlil-Ama')
+    .replace(/\bSargón\b/g, 'Rodolfo');
+}
+
+// ── ACTO IV · CONFRONTACIÓN Y EPÍLOGOS (§7 Escenas 13 y 14) ───────────────────
+export function getAct4ClimaxDialogue() {
+  return [
+    'Irina Markova: ¡Entrega el núcleo ahora mismo! Con esa energía controlaremos la naturaleza y el futuro de la Unión.',
+    'Eco de Enlil-Ama: ¡Es sangre de los dioses, Adapa! Devuélvelo al templo y salvarás nuestra era.',
+    'Eco de Rodolfo Díaz: ¡Destrúyelo en nombre del Altísimo antes de que nos consuma a todos!',
+    'Adapa: Ninguno de vosotros entiende el precio de sostenerlo...'
+  ];
+}
+
+export function getAct4Epilogue(choice, memory) {
+  const mem = Number.isFinite(Number(memory)) ? Number(memory) : 100;
+  if (choice === 'seal' && mem > 0) {
+    return {
+      title: 'FINAL A · EL SELLO DEL SILENCIO',
+      lines: [
+        'Adapa une los tres fragmentos del Oráculo de Melammu para sobrecargar el portal y cerrarlo desde dentro.',
+        'Las tormentas cesan en Mesopotamia, la Corona de Aragón y Novozarya; los portales desaparecen para siempre.',
+        'En una estación tranquila de 1926, Adapa ya no recuerda su nombre, pero Kidu se sienta en silencio a su lado.'
+      ]
+    };
+  }
+  if (choice === 'guardian' && mem > 0) {
+    return {
+      title: 'FINAL B · EL GUARDIÁN DEL UMBRAL',
+      lines: [
+        'Adapa mantiene las piezas separadas bajo su custodia en la dimensión intermedia.',
+        'Las tres civilizaciones conservan un equilibrio frágil sin que ninguna obtenga el control absoluto del tiempo.',
+        'En un archivo futuro, un investigador lee su cuaderno: «La puerta sigue cerrada, pero alguien vigila desde el otro lado.»'
+      ]
+    };
+  }
+  return {
+    title: 'FINAL C · EL DOMINIO DE UNA ERA',
+    lines: mem <= 0
+      ? [
+          'La memoria de Adapa ha llegado al 0 %. Incapaz de leer su propia advertencia en la tablilla, entrega el Oráculo en silencio.',
+          'La facción elegida absorbe el resplandor del Melammu mientras las otras dos épocas desaparecen bajo el agua y la estática.'
+        ]
+      : [
+          'La facción elegida absorbe el resplandor del Melammu mientras las otras dos épocas desaparecen bajo el agua y la estática.',
+          'El Diluvio se convierte en un arma, pero Kidu no aparta la mirada de lo que Adapa acaba de ceder.'
+        ]
+  };
 }

@@ -317,20 +317,22 @@ export function createTextures(deps = {}) {
     const tex = patterns(kind, Math.max(w, h));
     if (!tex) return false;
     const img = tex[((variant | 0) % tex.length + tex.length) % tex.length];
-    const px = Math.round(x), py = Math.round(y);
-    const pw = Math.round(w), ph = Math.round(h);
+    const px = Math.floor(x), py = Math.floor(y);
+    const pw = Math.max(1, Math.ceil(x + w) - px);
+    const ph = Math.max(1, Math.ceil(y + h) - py);
     const smooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
     if (opts.iso) {
+      const hw = pw * 0.5;
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(px + pw, py + ph * 0.5);
+      ctx.lineTo(px + hw, py + ph * 0.5);
       ctx.lineTo(px, py + ph);
-      ctx.lineTo(px - pw, py + ph * 0.5);
+      ctx.lineTo(px - hw, py + ph * 0.5);
       ctx.closePath();
       ctx.clip();
-      ctx.drawImage(img, Math.round(px - pw), py, pw * 2, ph);
+      ctx.drawImage(img, Math.floor(px - hw), py, pw, ph);
       ctx.restore();
     } else {
       ctx.drawImage(img, px, py, pw, ph);
@@ -355,9 +357,10 @@ export function createTextures(deps = {}) {
       //   norte = arriba-izquierda · este = arriba-derecha
       //   sur   = abajo-derecha    · oeste = abajo-izquierda
       const midY = py + ph * 0.5;
+      const hw = pw * 0.5;
       const P = {
-        top: { x: px, y: py }, right: { x: px + pw, y: midY },
-        bottom: { x: px, y: py + ph }, left: { x: px - pw, y: midY }
+        top: { x: px, y: py }, right: { x: px + hw, y: midY },
+        bottom: { x: px, y: py + ph }, left: { x: px - hw, y: midY }
       };
       const inwards = (p, f) => ({ x: p.x + (px - p.x) * f, y: p.y + (midY - p.y) * f });
       const line = (a, b, width, color, alpha) => {

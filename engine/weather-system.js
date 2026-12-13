@@ -303,6 +303,7 @@ export function createWeatherSystem(options = {}) {
     serialize: serialized,
     restore,
     force: (id, duration) => { setState(id, duration); return serialized(); },
+    triggerFlash: () => { lightningFlash = 1; lightningTimer = 10 + random() * 24; },
     setWetness: value => { state.wetness = clamp(Number(value) || 0, 0, 1); },
     wetness: () => state.wetness,
     state: () => ({ ...state, puddles: puddles.size }),

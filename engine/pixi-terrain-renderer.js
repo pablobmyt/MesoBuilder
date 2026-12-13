@@ -82,10 +82,14 @@ async function initialize() {
   if (failed || app || initializing) return;
   initializing = true;
   try {
-    await loadClassicScript(PIXI_MODULE_URL);
-    PIXI = window.PIXI;
-    if (!PIXI) throw new Error('PixiJS no publicó su API global');
-    await loadClassicScript(PIXI_UNSAFE_EVAL_URL);
+    if (!window.PIXI) {
+      await loadClassicScript(PIXI_MODULE_URL);
+      PIXI = window.PIXI;
+      if (!PIXI) throw new Error('PixiJS no publicó su API global');
+      await loadClassicScript(PIXI_UNSAFE_EVAL_URL);
+    } else {
+      PIXI = window.PIXI;
+    }
     app = new PIXI.Application();
     await app.init({
       width: 1,
@@ -128,12 +132,17 @@ async function initialize() {
   }
 }
 
+const PIXI_SPRITES_ENABLED = new URLSearchParams(window.location.search).get('pixiSprites') === '1';
+
 function beginSprites(context, width, height, options = {}) {
   let record = spriteContexts.get(context);
   const nativeContext = record ? record.native : context;
-  // Canvas 2D sigue ganando a zoom medio/cercano; a zoom lejano el mundo es un
-  // puñado de sprites (terreno + atlas + actores) y WebGL los compone de una vez.
-  const far = options.zoom < 0.48 && options.iso !== true;
+  // El wrapper experimental de sprites (pixi-sprite-renderer) provocaba
+  // duplicado del personaje al saltar y decenas de canvasLayers 2D/frame.
+  // Pixi sigue acelerando cielo y terreno en WebGL; los sprites van directos
+  // a Canvas 2D salvo que se active explícitamente con ?pixiSprites=1.
+  if (!PIXI_SPRITES_ENABLED) return nativeContext;
+  const far = options.zoom < 0.40 && options.iso !== true;
   let previousSprites = 0;
   if (spriteRenderer) {
     try { previousSprites = Number(spriteRenderer.status().sprites) || 0; } catch (e) {}
@@ -141,7 +150,9 @@ function beginSprites(context, width, height, options = {}) {
   if (!canUse(options) || options.pixelated ||
       (!far && (options.zoom >= 0.10 || previousSprites > 9000)) ||
       !spriteRenderer) return nativeContext;
-  if (app.screen.width !== width || app.screen.height !== height) app.renderer.resize(width, height);
+  const targetWidth = Math.max(1, nativeContext && nativeContext.canvas && nativeContext.canvas.clientWidth ? nativeContext.canvas.clientWidth : width);
+  const targetHeight = Math.max(1, nativeContext && nativeContext.canvas && nativeContext.canvas.clientHeight ? nativeContext.canvas.clientHeight : height);
+  if (app.screen.width !== targetWidth || app.screen.height !== targetHeight) app.renderer.resize(targetWidth, targetHeight);
   if (!record) {
     record = { native: nativeContext, wrapped: spriteRenderer.wrap(nativeContext) };
     spriteContexts.set(context, record);

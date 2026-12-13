@@ -1,465 +1,266 @@
-> **REACTIVADO (2026-12-07).** El menú vuelve a ofrecer dos partidas distintas:
-> **Modo libre**, que conserva la colonia en tiempo real, y **Modo historia**,
-> que usa este guion, fija a Adapa y guarda el progreso narrativo. El motor lee
-> `meso.gameMode` al arrancar y sólo una de las dos vías entra en `NARRATIVA`.
+# GUION NARRATIVO — ADAPA Y EL DILUVIO
 
-GUION NARRATIVO — ADAPA Y EL DILUVIO
-=====================================
-Operación Zigurat · canon único · revisión 2026-12-07
+**Operación Zigurat · Canon único · Revisión 2026-12-09**
 
-Este documento sustituye a los dos borradores que había sueltos (el de
-«Operación Zigurat» y la sinopsis del MANUAL). Los unifica con lo que el motor
-ya cuenta de verdad, y marca cada cosa con su estado:
+> **MODO HISTORIA (`meso.gameMode === 'story'`).** El menú ofrece dos modos de partida: **Modo libre**, que conserva el mundo abierto en tiempo real sin restricciones narrativas, y **Modo historia**, que ejecuta este guion, fija a Adapa como protagonista y guarda el progreso por capítulos.
 
-  ✅ implementado en el juego        🟡 escrito, pendiente de meter en el motor
-  ◇ propuesta (para decidir)         ❌ contradicción detectada y resuelta aquí
+Este documento sustituye a los borradores anteriores («Operación Zigurat» y la sinopsis hidráulica del manual). Unifica el lore, las tres épocas históricas y los sistemas jugables del motor en una sola línea narrativa.
 
-Documento hermano: **`docs/IDEAS-Y-BOCETOS.md`** (bocetos, dudas y propuestas
-abiertas: la aparición de Kidu, el puente entre capítulos, semillas y diálogos
-en borrador). Lo que allí no esté marcado como decidido, aquí no es canon.
+---
 
-QUÉ HABÍA Y QUÉ FALTABA (para revisar)
---------------------------------------
-- ✅ Existe una historia jugable con tres actos y tres épocas (Mesopotamia,
-  URSS, medieval), prólogo en casa, NPCs de historia y cinemáticas de misión.
-- ❌ Los dos borradores no coincidían: uno hablaba de un pulso geomagnético de
-  1926 en Novozarya y otro de un diluvio anunciado en Kidu-Lam. Se resuelven
-  aquí: **es la misma anomalía vista desde las dos épocas** (ver Premisa).
-- ❌ El borrador largo tenía sistemas (confianza, memoria de Adapa, tres rutas)
-  que no existen en el motor. Aquí quedan marcados 🟡 con lo que haría falta.
-- 🟡 Faltaba guion escrito para los Actos II y III: había esbozo, no escenas.
-- ✅ El prólogo en casa (el campo, la familia, el briefing militar) está
-  implementado, pero era muy mandón: sólo dejaba seguir «preparar cultivo». Ya
-  no: los objetivos se pueden cambiar (tecla O), apartar (Shift+O) o completar
-  en otro orden (objetivos libres). Ver §7.1.
+## 1. PREMISA Y NÚCLEO DEL CONFLICTO
 
-Premisa
--------
-Un pulso geomagnético en 1926, durante una prueba hidroeléctrica soviética en
-Novozarya, activa una anomalía temporal que abre portales entre épocas. La
-anomalía no se manifiesta en los ríos, esclusas, depósitos de arcilla ni en otros
-accidentes naturales: sus accesos son **portales físicos** que conducen a una
-dimensión intermedia. En la capa antigua aparece Mesopotamia tardía (Nínagara,
-el rey Ur-Nammu); en la moderna, la URSS de entreguerras (Novozarya).
+Una inestabilidad en el tejido temporal está desatando las grandes catástrofes bíblicas (el Diluvio, plagas, oscuridad y tormentas electromagnéticas) a través de distintas eras.
 
-Y hay una segunda lectura, que es la que sostiene el juego: **Adapa ya ha
-cruzado antes**. El prólogo en casa (el campo, la familia, las patrullas) es
-uno de esos cruces, y por eso el jugador repite gestos que no recuerda haber
-hecho. Cada uso del portal profundiza la pérdida de memoria de Adapa.
+El origen de la fractura es el **Oráculo de Melammu** (en sumerio, *melammu*: «resplandor terrible y divino»), una reliquia capaz de estabilizar o dominar las brechas entre épocas. Para evitar que cayera en manos de una sola civilización, **Adapa**, su portador original en la antigua Mesopotamia (2150 a.C.), fragmentó el artefacto y dispersó sus piezas a través del tiempo.
 
-Tono
-----
-Extraño pero realista: ingeniería hidráulica, comunicaciones, logística, clima
-extremo, decisiones políticas y supervivencia civil. Nada de magia explícita:
-lo raro se explica con instrumentos, o no se explica.
+Tras incontables saltos entre eras, cada cruce ha ido borrando los recuerdos de Adapa. Ahora, tres facciones históricas persiguen los fragmentos del Oráculo a través de las mismas grietas temporales, y Adapa debe recuperar la verdad antes de perder por completo su identidad.
 
-Reglas del fenómeno temporal
-----------------------------
-1) Las ventanas temporales son portales y no aparecen vinculadas a ríos,
-   esclusas ni depósitos de arcilla.
-2) Un portal sólo se puede activar con el cristal del tiempo correspondiente
-   a la época de origen.
-3) El cristal se obtiene al completar el conjunto de constelaciones asignadas
-   a las misiones principales de esa época.
-4) Cada cruce lleva primero a la dimensión del portal y después al punto de
-   entrada de otra época. El primer salto confirmado es Mesopotamia → URSS.
-5) Cada cruce deja ruido instrumental y «ecos» visuales de la otra época, y le
-   cuesta memoria a Adapa (§7.3).
+---
 
-───────────────────────────────────────────────────────────────
-PUENTE ENTRE ÉPOCAS · OBSERVATORIO, CRISTAL Y PORTAL 🟡
-───────────────────────────────────────────────────────────────
-Objetivo narrativo: convertir el progreso de las misiones en la llave que permite
-abandonar una época y entrar conscientemente en otra.
-Estado de implementación: primera pasada jugable completada el 2026-12-07. El
-flujo Mesopotamia → URSS funciona de extremo a extremo; permanecen abiertos el
-pulido visual, más referencias por época y la segunda transición histórica.
+## 2. TONO Y AMBIENTACIÓN
 
-1. **Completar una misión principal**
-   Al terminar una misión establecida, no se obtiene el cristal inmediatamente.
-   La recompensa narrativa desbloquea una referencia astronómica: fragmento de
-   tablilla, esquema, coordenadas o relación con otras estrellas.
+Místico, opresivo y realista:
 
-2. **Ir al observatorio**
-   El jugador debe acudir al observatorio. El cielo deja de presentar las
-   constelaciones como una fila: se distribuyen por un plano estelar.
+* **Choque entre lo sagrado y lo técnico:** Lo que los sumerios interpretan como ira divina, los inquisidores medievales ven como herejía apocalíptica y los soviéticos miden como una anomalía geomagnética tras una prueba hidroeléctrica.
+* **Mundo abierto 2D vivo:** Exploración libre entre capítulos, encuentros dinámicos, comercio, sigilo y combate adaptado a cada época (armas blancas y arrojadizas en Mesopotamia y la Edad Media; armas de fuego históricas en 1926).
+* **Barrera del idioma diegética:** Al llegar a una nueva época, los diálogos y textos aparecen parcialmente en su escritura original (cuneiforme en Mesopotamia, latín/romance medieval en España, cirílico en la URSS) y se van descifrando conforme Adapa interactúa con escribas, monjes, archivos o tablillas.
 
-3. **Encontrar la constelación asignada**
-   Usando la referencia obtenida en la misión, el jugador debe localizar,
-   reconocer y fijar la constelación correspondiente. La misión asignada y la
-   referencia astronómica forman una pareja guardada; apuntar a una figura
-   arbitraria no cuenta como progreso.
+---
 
-4. **Registrar todas las constelaciones**
-   Cada constelación localizada queda asociada a la misión que la desbloqueó.
-   Cuando todas las constelaciones del conjunto actual han sido encontradas, el
-   observatorio produce **un cristal del tiempo**. El cristal pertenece a ese
-   tránsito: no es un objeto decorativo ni un coleccionable sin uso.
+## 3. REGLAS DEL FENÓMENO TEMPORAL
 
-5. **Insertar el cristal en el portal**
-   El portal permanece inerte hasta recibir el cristal. El jugador debe llevarlo
-   hasta el acceso de la dimensión y colocarlo en su soporte.
+1. **Portales físicos:** Las ventanas temporales no son accidentes naturales; son estructuras activables vinculadas a observatorios astronómicos.
+2. **Cristales del tiempo:** Un portal permanece inerte hasta recibir el cristal correspondiente a esa época.
+3. **Constelaciones:** El cristal se sintetiza en el Observatorio al localizar y fijar las constelaciones asignadas tras completar los objetivos del capítulo.
+4. **Dimensión intermedia:** Cada cruce eleva a Adapa hacia un plano etéreo de plataformas flotantes antes de proyectarlo al punto de entrada de la siguiente época.
+5. **Costo de memoria:** Cada salto temporal posterior al Acto I reduce la memoria de Adapa y reactiva ecos de su hogar original en Kidu-Lam.
 
-6. **Ascensión a la dimensión del portal**
-   Al usar el acceso, Adapa se eleva y asciende desde el mapa. La cámara se
-   separa del mundo sólido y entra en una dimensión cuyo suelo no es totalmente
-   real: plataformas, partículas y trazas translúcidas flotan y se desplazan bajo
-   el personaje. El desplazamiento por esta dimensión puede ser de salto,
-   levitación o impulso suave; el suelo debe transmitir inestabilidad, pero el
-   trayecto tiene que ser legible.
+---
 
-7. **Activación**
-   Al alcanzar el portal, introducir el cristal y cerrar el ritual del acceso:
-   - el personaje se mantiene en primer plano;
-   - el mundo etéreo se oscurece;
-   - el portal empieza a reproducir su animación isométrica;
-   - una luz azul se expande como aura alrededor del marco;
-   - al terminar la activación se cruza caminando o flotando hacia el centro.
+## 4. LAS TRES ÉPOCAS Y SUS FACCIONES
 
-   Referencia visual de arte y animación: `data/sheets/Portal Isometrico.gif`.
+| Época | Año / Lugar | Autoridad / Antagonista | Visión del Diluvio y del Oráculo |
+|---|---|---|---|
+| **Acto I · Mesopotamia** | 2150 a.C. · Kidu-Lam y Nínagara (reinado de Ur-Nammu) | **Sacerdotisa Enlil-Ama** | Castigo de los dioses. Busca el Oráculo para someter el mundo al templo. |
+| **Acto II · España Medieval** | Siglo XIII · Monasterio y villa fortificada (Corona de Aragón) | **Inquisidor Rodolfo Díaz** | Señal del Juicio Final y brujería. Busca el Oráculo para purgar la anomalía. |
+| **Acto III · URSS** | 1926 · Novozarya (distrito industrial) | **Comisaria Irina Markova** | Anomalía física tras una prueba hidroeléctrica. Busca el Oráculo como arma energética estatal. |
 
-8. **Cambio de época**
-   La primera transición completa lleva a **Novozarya, URSS**, usando el mapa,
-   el contenido y los sistemas soviéticos ya construidos. Antes del control se
-   presenta una breve transición que muestre que el cristal se ha consumido o
-   sincronizado; el guardado conserva la nueva época y el avance del portal.
+---
 
-Reglas jugables de este puente
--------------------------------
-- Una misión completada desbloquea una referencia, no una constelación ya
-  resuelta ni el cristal.
-- Sólo se puede reclamar la constelación de una misión cuya referencia esté
-  activa o localizada.
-- El mapa estelar es bidimensional: las figuras quedan dispersas por un plano,
-  no en una secuencia lineal.
-- La referencia debe permitir deducir la figura sin convertir la tarea en pulsar
-  una lista. Puede incluir forma, vecindad, orientación, brillo y distancia.
-- El cristal no aparece antes de completar todo el conjunto del ciclo.
-- La ascensión es una escena jugable o cinemática interactiva; no un teletransporte
-  instantáneo desde el observatorio.
-- La animación del portal sólo comienza tras insertar el cristal.
-- Al entrar, cambia la época del mundo. Mesopotamia → URSS es el primer destino.
+## 5. PERSONAJES DEL CANON
 
-Personajes del canon ✅
------------------------
 | Personaje | Época | Papel | Estado |
 |---|---|---|---|
-| Adapa | — | El jugador. Cazador superviviente de Kidu-Lam. Enlace entre capas | ✅ |
-| Kishdu el Anciano | Mesopotamia | Encarga el aviso: «Los ríos hablan. El tiempo llega.» | ✅ |
-| Sacerdotisa Enlil-Ama | Mesopotamia | Autoridad de Nínagara; pide el ritual (5 cebada + 3 piedra) | ✅ |
-| Escriba Imitti | Mesopotamia | Lore y pistas; tablillas con los presagios | ✅ |
-| Gavril Denisov | URSS | El anciano soviético; misma escena, otro idioma | ✅ |
-| Comisaria Irina Markova | URSS | Autoridad del distrito; pragmática, pide víveres | ✅ |
-| Arkady Volkov | URSS | Archivo técnico; documenta las crecidas | ✅ |
-| Oficial Kozlov | URSS | Mercado negro; vende la Makarov PM (Acto II) | 🟡 |
-| Teniente Sargón / Cabo Naram | Prólogo | Patrulla que interroga a Adapa en casa | ✅ |
-| Familia de Adapa (madre, hermana, padre) | Prólogo | El único vínculo que aún lo ancla | ✅ |
-| **Kidu** (el perro) | — | Compañero de Adapa. **No aparece hasta el capítulo 2** (ver `docs/IDEAS-Y-BOCETOS.md`). Es lo que sobrevivió de Kidu-Lam, igual que Adapa | 🟡 |
+| **Adapa** | 2150 a.C. (Origen) | Portador original del Oráculo de Melammu. Sufre amnesia progresiva tras cada cruce. | ✅ |
+| **Familia de Adapa** | Prólogo / Ecos | Madre, hermana y padre en Kidu-Lam. Su recuerdo real actúa como bucle mental cada vez que pierde memoria. | ✅ |
+| **Kishdu el Anciano** | Mesopotamia | Sabio de las ruinas de Kidu-Lam. Envía a Adapa hacia Nínagara con el aviso del Diluvio. | ✅ |
+| **Escriba Imitti** | Mesopotamia | Traductor y archivista de Nínagara. Ayuda a descifrar las primeras tablillas cuneiformes. | ✅ |
+| **Sacerdotisa Enlil-Ama** | Mesopotamia | Líder religiosa del Zigurat de Nínagara. Custodia la primera referencia estelar. | ✅ |
+| **Teniente Sargón / Cabo Naram** | Mesopotamia | Patrulla fronteriza que investiga los restos anacrónicos en Kidu-Lam. | ✅ |
+| **Kidu** | Todas (desde Acto II) | Perro compañero. Comodín táctico en combate y único ser que no pierde la memoria entre saltos; reconoce quién es Adapa. | ✅ |
+| **Fray Anselmo** | España Medieval | Monje copista del scriptorium. Traduce los textos latinos y revela que el artefacto pasó por la orden. | ✅ |
+| **Inquisidor Rodolfo Díaz** | España Medieval | Enviado eclesiástico que persigue a Adapa como hereje y busca el fragmento medieval del Melammu. | ✅ |
+| **Gavril Denisov** | URSS (1926) | Anciano ferroviario de Novozarya. Equivalente espiritual de Kishdu en la era soviética. | ✅ |
+| **Arkady Volkov** | URSS (1926) | Archivero técnico que documenta las crecidas y custodia la tablilla escrita por el propio Adapa. | ✅ |
+| **Comisaria Irina Markova** | URSS (1926) | Autoridad del distrito de Novozarya. Exige el Oráculo para el Estado. | ✅ |
+| **Oficial Kozlov** | URSS (1926) | Contrabandista del mercado negro. Vende un revólver **Nagant M1895** (o **Mauser C96**) y munición. | ✅ |
 
-> Ojo con los nombres, que se parecen a propósito: **Kidu-Lam** es la aldea,
-> **Kishdu** es el anciano que encarga el aviso y **Kidu** es el perro. El perro
-> no se cruza en el camino hasta el capítulo 2; los capítulos 0 y 1 se juegan sin
-> compañero (la ausencia se puede oír, ver el boceto A del documento de ideas).
+---
 
-───────────────────────────────────────────────────────────────
-ACTO I — LA CASA Y EL AVISO ✅
-Objetivo narrativo: confirmar que la anomalía es real.
-Objetivo jugable: aprender el bucle básico (labor, casa, aviso, viaje).
-───────────────────────────────────────────────────────────────
+## 6. PUENTE ENTRE ÉPOCAS · OBSERVATORIO, CRISTAL Y PORTAL
 
-ESCENA 1 · El campo, al atardecer ✅ (prólogo, objetivos libres)
-Adapa trabaja la tierra junto a casa. No hay diálogo: el juego deja al jugador
-hacer CUALQUIERA de estas cosas antes de la noche, y puede cambiar de idea
-cuando quiera (tecla O):
+**Flujo técnico por capítulo:**
 
-  · Preparar cultivo — equipa la azada y labra una parcela junto a casa.
-  · Reconocer los alrededores — aléjate 24 celdas y mira el minimapa.
-  · Hacer acopio — reúne 5 de madera y 5 de piedra.
-  · Hablar con tu familia — acércate a la puerta de casa.
+1. **Completar misión del capítulo:** El jugador obtiene una referencia astronómica (tablilla, carta estelar medieval o coordenadas geomagnéticas).
+2. **Ir al Observatorio:** En el plano estelar bidimensional, las constelaciones están dispersas sin etiquetas.
+3. **Fijar la constelación:** El jugador deduce y conecta la figura usando la referencia obtenida.
+4. **Sintetizar el Cristal del Tiempo:** Al completar el conjunto, el observatorio genera el cristal correspondiente al salto.
+5. **Ascensión etérea:** Al insertar el cristal en el portal, Adapa se eleva hacia la dimensión intermedia (plataformas flotantes y ecos visuales de las otras épocas).
+6. **Activación (`Portal Isometrico.gif`):** Adapa cruza el marco iluminado en azul, pierde un porcentaje de memoria y despierta en la siguiente época.
 
-Intención: que el prólogo no sea un pasillo («no todo el rato plantar semillas»).
-Las cuatro tareas se completan solas al cumplirse su condición y el jugador
-avanza con la que prefiera.
+---
 
-ESCENA 2 · La familia, dentro de casa ✅
-Entrar en casa dispara el único diálogo doméstico del prólogo. Es la escena que
-más pesa en el Acto IV, porque aquí se decide qué recuerda Adapa:
+## 7. DESARROLLO ESCENA POR ESCENA Y DIÁLOGOS
 
-  MADRE: Por fin volviste... Estamos muy preocupados. Afuera hay patrullas extrañas.
-  HERMANA: Hoy notamos algo raro en el campo. Como si alguien lo hubiera tocado.
-  ADAPA: No os preocupéis. He labrado la tierra y sembrado lo que pude. Es un buen comienzo.
-  PADRE: Bien hecho, pero no es suficiente. Debes descansar esta noche en casa.
-  ADAPA: Tendré cuidado. Mañana seguiré trabajando el campo.
+### PRÓLOGO · EL ECO DE KIDU-LAM (Mesopotamia, 2150 a.C.)
 
-ESCENA 3 · La noche y el briefing militar ✅
-Al dormir, la casa se rodea de una patrulla. Teniente Sargón y Cabo Naram
-interrogan a Adapa: han visto «restos que no son de esta aldea» y hablan de un
-aviso que corre por el valle. Es la primera prueba de que algo no encaja, y el
-primer momento en que el juego menciona el diluvio.
+**Objetivo narrativo:** Sembrar la duda desde el primer minuto: Adapa vive un recuerdo en bucle de su hogar original antes de que todo se rompa.
 
-ESCENA 4 · Kishdu el Anciano ✅
-En las ruinas de Kidu-Lam (los graneros quemados por los raiders de Gutium):
+#### Escena 1 · El campo al atardecer (`prologue_01`)
+* **Tipo:** Evento *in-game* con control libre.
+* **Qué pasa en el juego:** El jugador aparece en el exterior de su casa al atardecer. Al caminar 10–12 *tiles* hacia el pozo o el lindero norte, se activa un *trigger* visual y sonoro: el cielo parpadea con un destello azul eléctrico durante 1,5 segundos, suena una estática de radio mezclada con campanas lejanas y aparece un objeto anacrónico semienterrado (una brújula metálica rota). Se desbloquea el objetivo en `MESO_OBJECTIVES`: *«Entra en casa y habla con tu familia»*.
+* **Diálogo / Monólogo:**
+  * **ADAPA (al inspeccionar el objeto):** «Metal frío... No lleva la marca de ningún herrero de Nínagara. Y ese zumbido en el aire... ¿por qué siento que ya he estado aquí?»
 
-  KISHDU: Adapa... menos mal que sigues vivo.
-  KISHDU: Los raiders de Gutium quemaron los graneros anoche. Casi no quedan provisiones.
-  KISHDU: Pero hay algo más urgente. He leído los presagios en las estrellas y en el cauce del río.
-  KISHDU: En cuarenta días, el río crecerá como no se recuerda. Vendrá una gran crecida.
-  KISHDU: Debes viajar al norte, a Nínagara, la ciudad del rey Ur-Nammu.
-  KISHDU: Busca a la sacerdotisa del templo. Entrégale este mensaje: «Los ríos hablan. El tiempo llega.»
-  KISHDU: No pierdas tiempo. El futuro de nuestra gente está en tus manos, Adapa.
-  [ Misión: Viaja a Nínagara y habla con la Sacerdotisa del Templo ]
+#### Escena 2 · La familia dentro de casa (`prologue_02`)
+* **Tipo:** Cinemática de diálogo en interior.
+* **Qué pasa en el juego:** Al cruzar la puerta de la cabaña, la cámara hace zoom sobre los cuatro personajes. Los textos arrancan con un 30 % de glifos cuneiformes mezclados con español y se van estabilizando durante la conversación.
+* **Diálogo:**
+  * **MADRE:** «Por fin entras... Llevo toda la tarde mirando hacia el camino. Han pasado soldados con lanzas mirando el cielo, como si esperaran que cayera algo.»
+  * **HERMANA:** «El agua del pozo subió sola hasta el borde hace un momento, Adapa. No hubo temblor ni lluvia, pero el cubo vibraba como un tambor.»
+  * **ADAPA:** «Tranquilas. Sea lo que sea, no pasará de esta noche. Cierro la puerta y me quedo dentro.»
+  * **PADRE:** «Hazlo. Descansa ahora; mañana al alba iremos juntos a revisar el lindero.»
 
-(Antes de la misión hay una intro cinemática de tres fases con el título
-«ADAPA Y EL DILUVIO», y se puede saltar con cualquier tecla.)
+#### Escena 3 · La patrulla nocturna (`prologue_03`)
+* **Tipo:** Transición de sueño + Evento de diálogo exterior.
+* **Qué pasa en el juego:** Al interactuar con la cama, la pantalla funde a negro 2 segundos con sonido de pasos pesados y antorchas. Al volver la imagen, es de noche y dos soldados (Teniente Sargón y Cabo Naram) rodean la puerta mientras Adapa sale desarmado.
+* **Diálogo:**
+  * **TENIENTE SARGÓN:** «¡Quieto ahí, campesino! Hemos encontrado restos de hierro fundido y cristal azul en el sendero de tu parcela. Nadie en el valle forja así.»
+  * **CABO NARAM:** «Teniente, el río en el vado sur está hirviendo sin fuego. Esto es cosa de los presagios de Nínagara.»
+  * **TENIENTE SARGÓN:** «Escúchame bien: quédate lejos del camino real. Si vuelvo a ver luces extrañas en tus tierras, responderás ante el rey Ur-Nammu.»
+  * *(La patrulla se marcha. Un estruendo sacude el horizonte hacia Kidu-Lam y se activa la misión: «Ve a las ruinas de Kidu-Lam»).*
 
-ESCENA 5 · El camino a Nínagara ✅
-Mundo abierto: asentamientos, ríos con puentes, caminantes del yermo que piden
-cosas raras («ve a ver qué hace mi hijo en la cueva»). El escriba Imitti, en el
-barrio administrativo de la capital, aporta el lore:
+---
 
-  IMITTI: Las tablillas de arcilla guardan la memoria de Nínagara desde hace trescientos años.
-  IMITTI: Se dice que cada gran diluvio es precedido por señales: peces muertos, estorninos volando al sur.
-  IMITTI: ¿Has visto tales señales en tu camino aquí desde el sur?
-  IMITTI: El conocimiento es el escudo más potente contra el caos. No lo olvides.
+### ACTO I · EL RESPLANDOR DE NÍNAGARA (Mesopotamia, 2150 a.C.)
 
-ESCENA 6 · La Sacerdotisa Enlil-Ama ✅
-En el templo (o en el zigurat del núcleo, si el urbanismo lo colocó ahí):
+**Objetivo narrativo:** Descubrir la existencia del Oráculo de Melammu y ejecutar el primer salto temporal.
 
-  ENLIL-AMA: Forastero, este es el templo sagrado de Enlil. Habla con respeto.
-  ENLIL-AMA: ¿Un mensaje de Kidanu? Dame un momento...
-  ENLIL-AMA: «Los ríos hablan. El tiempo llega.» Por los dioses...
-  ENLIL-AMA: Los presagios eran ciertos. El gran diluvio se aproxima.
-  ENLIL-AMA: El rey Ur-Nammu debe preparar los diques y los graneros elevados.
-  ENLIL-AMA: Pero primero necesitamos el ritual de protección. Las ofrendas al dios son esenciales.
-  ENLIL-AMA: Trae al templo cinco haces de cebada y tres piedras del río para el altar.
-  [ Misión: Reúne 5 cebada + 3 piedra para el ritual del templo ]
+**Combate y mundo abierto:** Lanzas, hondas/piedras y combate cuerpo a cuerpo. Caminantes del yermo, patrullas y saqueadores de Gutium.
 
-Cierre del Acto I ✅: al entregar las ofrendas se dispara la cinemática de
-capítulo («¡Nínagara ha sido salvada!») y arranca el Acto II.
+#### Escena 4 · Kishdu el Anciano en las ruinas (`act1_04`)
+* **Tipo:** Evento *in-game* + Intro cinemática.
+* **Qué pasa en el juego:** El jugador camina hasta la aldea vecina de Kidu-Lam, que aparece humeante tras un ataque nocturno. Kishdu está junto al altar caído. Al terminar su diálogo, salta la **intro cinemática de 3 fases** con el título **ADAPA Y EL DILUVIO** y se abre el mapa abierto hacia Nínagara.
+* **Diálogo:**
+  * **KISHDU:** «Adapa... sigues en pie. Los saqueadores de Gutium cayeron sobre nosotros antes del alba. No buscaban grano ni ganado: buscaban la piedra que arde sin consumirse.»
+  * **ADAPA:** «¿De qué piedra hablas, anciano? Mi padre dice que el río está cambiando.»
+  * **KISHDU:** «El cielo se está resquebrajando, muchacho. El Diluvio viene a borrar el valle. Corre al norte, a Nínagara. Busca a la sacerdotisa Enlil-Ama y dile estas palabras: *"Los ríos hablan. El tiempo llega."*»
 
-───────────────────────────────────────────────────────────────
-ACTO II — LOGÍSTICA CONTRA EL TIEMPO ✅ (esbozo jugable)
-Pregunta que responde: ¿qué necesita la gente para pasar la semana?
-───────────────────────────────────────────────────────────────
+#### Escena 5 · El camino a Nínagara y el Escriba Imitti (`act1_05`)
+* **Tipo:** Mundo abierto + Encuentro de traducción.
+* **Qué pasa en el juego:** Tramo libre en 2D. El jugador puede explorar campamentos, recoger lanzas/piedras para combatir contra patrullas de saqueadores de Gutium y entrar en el barrio administrativo de Nínagara. Allí habla con el escriba **Imitti**, que desbloquea la lectura del cuneiforme (comprensión al 100 % en Mesopotamia) y entrega una pista clave.
+* **Diálogo:**
+  * **IMITTI:** «Tus ojos miran las tablillas como si hubieras olvidado nuestra propia escritura, viajero. Ven, te ayudaré a leer los registros del templo.»
+  * **ADAPA:** «He visto símbolos así en mis sueños. ¿Qué dice esta inscripción sobre la piedra de luz?»
+  * **IMITTI:** «Habla del *Oráculo de Melammu*. Las crónicas dicen que hace siglos un hombre sin nombre dividió su núcleo para impedir que los reyes gobernaran el tiempo. Desde entonces, el cielo sangra cada vez que las piezas intentan reunirse.»
 
-ESCENA 7 · Nínagara: el ritual ✅ (capítulo 2 de Mesopotamia)
-La sacerdotisa no pide fe, pide logística: cinco haces de cebada y tres piedras
-del río. Al entregarlos se consume la ofrenda, se estabiliza el cauce y cae la
-cinemática de capítulo. La lección narrativa es deliberada: **en este juego se
-salva gente con suministros, no con milagros**.
+#### Escena 6 · Asalto al Templo de Enlil-Ama (`act1_06`)
+* **Tipo:** Combate/Escape + Puzle del Observatorio.
+* **Qué pasa en el juego:** Al entrar en el Zigurat de Nínagara y hablar con Enlil-Ama, empieza a llover con fuerza y suenan alarmas: los saqueadores de Gutium asaltan el templo junto a figuras encapuchadas con ropas anacrónicas. El jugador debe abrirse paso hacia la escalinata superior del **Observatorio**, resolver el puzle de la primera constelación en el plano estelar, fabricar el **Cristal del Tiempo** y cruzar el portal (`Portal Isometrico.gif`).
+* **Diálogo:**
+  * **ENLIL-AMA:** «¡Tú! Traes la marca del umbral en la mirada. Sabía que volverías cuando el agua empezara a subir.»
+  * **ADAPA:** «Kishdu me envía: *"Los ríos hablan. El tiempo llega."* ¿Qué está pasando fuera?»
+  * **ENLIL-AMA:** «Los profanadores han venido a robar el primer fragmento del Melammu. ¡Toma esta tablilla estelar y sube al Observatorio antes de que caiga el templo! Alinea las estrellas de Enlil antes de que derriben las puertas, o el Diluvio nos tragará a todos.»
 
-ESCENA 8 · Novozarya: el trato en la oscuridad 🟡 (capítulo 2 de URSS)
-Misma estructura, otra moral. Markova pide víveres para activar «el plan» y, en
-paralelo, el oficial Kozlov ofrece una Makarov PM a cambio de 3 de comida y 2 de
-piedra: llevar armas a la frontera es decisión del jugador, no del guion. El
-detalle de la pistola está en el apéndice del final.
+---
 
-ESCENA 9 ◇ · La crecida anunciada
-El sistema de avisos se rompe: el mismo mensaje llega por radio en 1926 y por
-señales del río en 2350 a.C. Es el momento de decir en voz alta lo que el
-jugador ya sospecha: las dos ciudades están en el mismo valle, separadas solo
-por un desfase de tiempo. **Sugerencia**: que lo descubra el jugador leyendo una
-tablilla escrita con la letra de Adapa, no un NPC explicándolo.
+### ACTO II · LA RELIQUIA DE HIERRO Y CENIZA (España Medieval, Siglo XIII)
 
-───────────────────────────────────────────────────────────────
-ACTO III — SINCRONÍA DE LA CRECIDA 🟡 (por escribir)
-Pregunta que responde: ¿qué infraestructura evita el colapso?
-───────────────────────────────────────────────────────────────
+**Objetivo narrativo:** Perseguir el segundo fragmento del Oráculo mientras la Inquisición atribuye las plagas y tormentas a la brujería de Adapa.
 
-Crisis de tres botones (estructura cerrada y fácil de implementar):
+**Combate y mundo abierto:** Espadas, escudos, ballestas/arcos y sigilo en villa medieval y monasterio.
 
-  · **Presa** (Novozarya): aguanta el caudal, pero ahoga los canales de Nínagara.
-  · **Zigurat** (Nínagara): derivación hidráulica que salva los dos valles, pero
-    deja la presa soviética sin margen.
-  · **Equilibrio**: puentes esclusa y obras mixtas; más lento, más caro y más
-    frágil, pero es la única ruta donde nadie sale perdiendo del todo.
+#### Escena 7 · Despertar en el bosque y encuentro con Kidu (`act2_07`)
+* **Tipo:** Cinemática de aterrizaje + Desbloqueo de compañero.
+* **Qué pasa en el juego:** Adapa cae de la dimensión etérea en un bosque húmedo de la Corona de Aragón bajo una lluvia oscura. Su barra de **Memoria baja al 75 %**. Los carteles y aldeanos hablan en latín/romance medieval ilegible. Un perro mestizo (**Kidu**) sale de entre los matorrales, le lame la mano y desbloquea la mecánica de compañero táctico (tecla de orden para distraer o rastrear).
+* **Diálogo:**
+  * **ADAPA:** «¿Dónde... dónde está el Zigurat? Este aire huele a hierro mojado y ceniza. Y tú... ¿por qué me miras como si me conocieras de toda la vida, perro?»
+  * *(Kidu ladra dos veces y camina hacia el sendero de la villa, marcando el rumbo en la brújula).*
 
-Jugable: defensa en varias zonas a la vez, priorización de infraestructuras y
-evacuación con reloj. Aquí el jugador ya no aprende el bucle: lo usa con prisa.
+#### Escena 8 · El Scriptorium de Fray Anselmo (`act2_08`)
+* **Tipo:** Exploración urbana + Traducción.
+* **Qué pasa en el juego:** El jugador entra en una villa medieval amurallada usando sigilo o evitando guardias. En el monasterio habla con **Fray Anselmo**, quien traduce los pergaminos (comprensión medieval al 100 %) y señala dónde está el segundo fragmento del Oráculo.
+* **Diálogo:**
+  * **FRAY ANSELMO:** «Por todos los santos... hablas una lengua muerta mezclada con nuestra habla, pero traes contigo el sello de los antiguos reyes de Oriente.»
+  * **ADAPA:** «Busco una piedra brillante que fractura el cielo. En mi tierra la llaman Melammu.»
+  * **FRAY ANSELMO:** «Aquí los monjes la llamamos *Speculum Diluvii*, el Espejo del Diluvio. La guardamos bajo la cripta para calmar estas lluvias negras, pero el Inquisidor Rodolfo Díaz ha tomado la abadía hoy mismo. Dice que es obra del demonio.»
 
-═══════════════════════════════════════════════════════════════════════════════
+#### Escena 9 · El Inquisidor Rodolfo Díaz (`act2_09`)
+* **Tipo:** Infiltración / Combate de jefe + Segundo salto.
+* **Qué pasa en el juego:** En la cripta de la abadía, Rodolfo Díaz custodia el relicario con el segundo fragmento y la carta astronómica. El jugador puede usar a Kidu para distraer a los alabarderos, enfrentarse a ellos con espada/ballesta o robar el fragmento en sigilo, huir hacia la torre astronómica del monasterio, alinear la segunda constelación y saltar al portal.
+* **Diálogo:**
+  * **RODOLFO DÍAZ:** «Detente, hereje. Las plagas caen sobre este reino desde que se abrió esa grieta en el bosque. Tú has traído la maldición contigo.»
+  * **ADAPA:** «Si abres ese relicario sin saber lo que es, destruirás esta ciudad igual que cayó la mía.»
+  * **RODOLFO DÍAZ:** «La Iglesia purgará el mal con fuego y hierro. ¡Guardias, prendedlo vivo!»
 
-ACTO IV — Ecos Persistentes (Final Abierto) 🟡
-Objetivo narrativo: la anomalía no desaparece; se convierte en infraestructura.
+---
 
-Cierre ideal
+### ACTO III · LA ANOMALÍA DE NOVOZARYA (URSS, 1926)
 
-No se «vence al tiempo»: se estabiliza una frontera frágil entre épocas. El
-final no es heroico-místico sino operativo: menos muertos, más rutas abiertas y
-una ciudad que sigue funcionando al amanecer.
+**Objetivo narrativo:** Descubrir la verdad sobre la identidad de Adapa y decidir el destino del Oráculo de Melammu.
 
-Y queda la pregunta, que es el verdadero cierre:
-«Si Adapa es un eco de una decisión, ¿qué decisión soy yo?»
+**Combate y mundo abierto:** Sigilo urbano, patrullas del distrito y armas de fuego de 1926 (revólver **Nagant M1895** o pistola **Mauser C96** obtenida en el mercado negro).
 
-Las tres rutas (se eligen en la crisis del Acto III):
+#### Escena 10 · Llegada a Novozarya y Gavril Denisov (`act3_10`)
+* **Tipo:** Exploración industrial + Idioma cirílico.
+* **Qué pasa en el juego:** Adapa y Kidu emergen junto a unas vías férreas en Novozarya, 1926. La memoria de Adapa baja al **50 %** (sufre un flash visual breve de su familia en Kidu-Lam). Todos los textos están en cirílico. En el apeadero habla con **Gavril Denisov**, un anciano ferroviario que le da abrigo y le indica cómo moverse sin ser detenido por la milicia.
+* **Diálogo:**
+  * **GAVRIL DENISOV:** «No te quedes bajo los focos, camarada. Desde la explosión en la presa hidroeléctrica, la comisaria Markova detiene a cualquiera que no tenga salvoconducto.»
+  * **ADAPA:** «El cielo aquí tiene el mismo color azul que en Nínagara... ¿Qué tenéis encerrado en esa central?»
+  * **GAVRIL DENISOV:** «Los ingenieros lo llaman "el núcleo". Dicen que puede iluminar toda la región, pero los viejos sabemos que está enfureciendo al río. Si quieres respuestas, busca a Arkady en el archivo.»
 
-RUTA A · Presa
-  → Novozarya consolida poder tecnológico. La URSS reclama el zigurat como
-    «patrimonio de Moscú».
-  → Enlil-Ama se retira a los templos interiores. El comercio entre épocas se
-    industrializa.
-  → Adapa aparece cada equinoccio en los dos lugares, aún sin saber qué es.
-  → Epílogo: el jugador recibe una transmisión de radio de hace 2150 años
-    pidiendo ayuda.
+#### Escena 11 · El callejón del mercado negro con Kozlov (`act3_11`)
+* **Tipo:** Decisión moral + Arma de 1926.
+* **Qué pasa en el juego:** En un callejón lateral del distrito obrero, el ex-oficial **Kozlov** ofrece un revólver **Nagant M1895** (8 balas) a cambio de suministros recolectados en el mapa. El jugador decide si comprarlo (facilita el combate pero sube el nivel de sospecha si lo desenfunda ante patrullas).
+* **Diálogo:**
+  * **KOZLOV:** «Un forastero sin papeles y un perro callejero... Mala combinación en Novozarya. Tengo un Nagant M1895 con el número limado. Tres raciones y dos bloques de material y es tuyo.»
+  * **ADAPA:** «¿Por qué iba a necesitar un arma así aquí?»
+  * **KOZLOV:** «Porque los hombres de Markova no hacen preguntas cuando suena la sirena de crecida.»
 
-RUTA B · Zigurat
-  → Nínagara asciende en importancia. Las técnicas de agua mesopotámicas salvan a
-    las dos ciudades.
-  → Markova es destituida. La URSS negocia con el Consejo Eufratiano como
-    iguales.
-  → Las visiones de Adapa se vuelven más frecuentes. A veces habla sumerio.
-  → Epílogo: encuentran máquinas soviéticas enterradas en arcilla de 2150 a.C.
+#### Escena 12 · El Archivo de Volkov y la tablilla de Adapa (`act3_12`)
+* **Tipo:** Giro argumental + Traducción final.
+* **Qué pasa en el juego:** En el archivo técnico, **Arkady Volkov** traduce los documentos soviéticos (comprensión cirílica al 100 %) y coloca sobre la mesa una tablilla de arcilla desenterrada bajo los cimientos de la central. Al interactuar con ella, aparece un primer plano del texto con la letra de Adapa.
+* **Diálogo:**
+  * **ARKADY VOLKOV:** «Llevo meses intentando descifrar esta pieza de arcilla hallada en el lecho del río. Tiene más de cuatro mil años, pero los símbolos coinciden letra por letra con los apuntes que llevas en el bolsillo.»
+  * **ADAPA (leyendo la tablilla):** *«"Si lees esto, ya has olvidado por qué cruzaste. El Diluvio no es un castigo: es el mundo intentando cicatrizar la herida que abrimos al dividir el Melammu. No se lo entregues ni al templo, ni a la cruz, ni al partido."»*
+  * **ADAPA:** «Fui yo... Yo rompí el Oráculo para esconderlo.»
+  * *(Suena la alarma general de Novozarya. Los altavoces anuncian el colapso de la brecha temporal).*
 
-RUTA C · Equilibrio
-  → Las dos ciudades negocian una frontera temporal. Los puentes esclusa se
-    estabilizan.
-  → Adapa acaba de guardia fronterizo, olvidando su verdadera naturaleza.
-  → Markova y Enlil-Ama se reúnen cada equinoccio sin hablar, mirando el río.
-  → Epílogo: en 1826 alguien encuentra el registro de Adapa en una cápsula del
-    tiempo: «Si estás leyendo esto, aún no hemos decidido.»
+---
 
-═══════════════════════════════════════════════════════════════════════════════
+### ACTO IV · EL DESTINO DEL MELAMMU (CLÍMAX Y DESENLACE)
 
-SISTEMAS NARRATIVOS
+#### Escena 13 · Convergencia en el Núcleo del Observatorio (`act4_13`)
+* **Tipo:** Clímax jugable con límite de tiempo.
+* **Qué pasa en el juego:** El Observatorio de Novozarya se fusiona visualmente con fragmentos del Zigurat mesopotámico y la abadía medieval. El jugador debe abrirse paso hasta el altar central mientras ecos de Enlil-Ama, Rodolfo Díaz y las tropas de Irina Markova intentan interceptarlo. Al llegar al núcleo con los tres fragmentos, se abre el selector de decisión final (condicionado por el nivel de Memoria).
+* **Diálogo de confrontación:**
+  * **IRINA MARKOVA:** «¡Entrega el núcleo ahora mismo! Con esa energía controlaremos la naturaleza y el futuro de la Unión.»
+  * **ECO DE ENLIL-AMA:** «¡Es sangre de los dioses, Adapa! Devuélvelo al templo y salvarás nuestra era.»
+  * **ECO DE RODOLFO DÍAZ:** «¡Destrúyelo en nombre del Altísimo antes de que nos consuma a todos!»
+  * **ADAPA:** «Ninguno de vosotros entiende el precio de sostenerlo...»
 
-7.1 Objetivos elegibles ✅ (implementado 2026-09-28)
-  El panel «Objetivo activo» ya no impone uno solo. Cada objetivo se registra en
-  una lista con su fuente (`mission` = historia, `free` = sugerencia del mundo) y
-  el jugador decide qué sigue:
-    · **O** cambia al siguiente objetivo; **Shift+O** lo aparta.
-    · El panel muestra «Objetivo 2 de 4» con los botones *Cambiar*, *Ocultar* y
-      *Mostrar* (recupera los apartados).
-    · Los objetivos libres **se completan solos** al cumplirse su condición
-      (alejarse N celdas, reunir materiales, acercarse a un sitio), así que hacer
-      otra cosa también avanza el juego.
-    · La misión de historia nunca se pierde: siempre está en la lista.
-  API: `MESO_OBJECTIVES` (`add`, `remove`, `track`, `cycle`, `hide`, `showAll`,
-  `list`). Ideas de objetivos libres para el resto del mapa: «visitar la cueva»,
-  «encontrar al hijo del pastor», «llegar a la orilla oeste»…
+#### Escena 14 · Epílogos según la elección (`act4_14`)
+* **Tipo:** Cinemática final ramificada.
+* **Final A · El Sello del Silencio (Destruir / Reunificar el Oráculo):** Adapa une los tres fragmentos para sobrecargar el portal y cerrarlo desde dentro. Las tormentas cesan en las tres épocas; los portales desaparecen para siempre. Pantalla final en una estación tranquila de 1926; Adapa no recuerda su nombre, pero Kidu se sienta a su lado.
+* **Final B · El Guardián del Umbral (Mantener el equilibrio):** Adapa mantiene las piezas separadas bajo su custodia en la dimensión intermedia. Las tres civilizaciones mantienen un equilibrio frágil sin que ninguna obtenga el control absoluto. Epílogo en un archivo futuro donde un investigador lee su cuaderno: *«La puerta sigue cerrada, pero alguien vigila desde el otro lado.»*
+* **Final C · El Dominio de una Era (Entregar el Oráculo a una facción / Ruta 0 % Memoria):** La facción elegida absorbe el resplandor del Melammu mientras las otras dos épocas desaparecen bajo el agua y la estática. Si la memoria de Adapa llegó al 0 %, entrega el artefacto en silencio, incapaz de leer su propia advertencia.
 
-7.2 Confianza con las autoridades 🟡
-  Cada diálogo con una autoridad suma o resta confianza (0-100). Adapa empieza en
-  50. Con menos de 30 la autoridad boicotea misiones; con más de 70 ofrece
-  encargos secretos. Requiere: contador por autoridad dentro del guardado y ramas
-  de diálogo condicionadas.
+---
 
-7.3 Memoria de Adapa 🟡
-  Es el reloj narrativo del juego y lo que justifica el prólogo.
-    · Cada cruce tras el Acto I cuesta un 5 % de memoria.
-    · Al 40 % Adapa confunde identidades (ve a Markova como Enlil-Ama).
-    · Al 20 % empieza a olvidar misiones: el jugador debe completarlas solo.
-    · Al 0 % Adapa es una herramienta inerte y el final cambia solo.
-  Requiere: barra en el HUD y enganchar los cruces (viajes entre capitales,
-  ventanas temporales, cinemáticas de capítulo).
+## 8. SISTEMAS NARRATIVOS INTEGRADOS
 
-7.4 Diálogos ramificados 🟡
-  Tres árboles por autoridad y acto (Markova, Enlil-Ama, Denisov/Imitti), con
-  líneas exclusivas si Adapa ha cruzado N veces. Buen sitio para la primera
-  decisión moral: creer a la sacerdotisa o a la comisaria sobre la causa.
+### 8.1. Objetivos elegibles (`MESO_OBJECTIVES`)
+* Implementado con ciclo de objetivos (`O` / `Shift+O`), misiones principales irrompibles y encargos libres del mundo abierto.
 
-7.5 Puente entre épocas: observatorio, cristal y portal ✅ primera pasada
-  Las misiones principales desbloquean referencias astronómicas. El jugador
-  lleva cada referencia al observatorio, recorre el plano estelar disperso y
-  registra la constelación asignada. Al completar todas las constelaciones del
-  ciclo se fabrica un cristal del tiempo. El cristal se inserta en un portal de
-  una dimensión etérea, lo activa y cambia de época. El arte canónico del portal
-  es `data/sheets/Portal Isometrico.gif`.
+### 8.2. Sistema de Idioma Diegético
+* Cada época tiene un nivel de comprensión (`0 %` a `100 %`).
+* Al inicio del capítulo, las letras del diálogo se renderizan con fuente cuneiforme, gótica/latina arcaica o cirílica.
+* Hablar con los traductores (**Imitti**, **Fray Anselmo**, **Arkady Volkov**) o leer documentos en el mapa sustituye progresivamente los caracteres extranjeros por texto legible.
 
-  Implementado:
-    · vincular misiones y constelaciones mediante ids estables;
-    · guardar referencias obtenidas, figuras registradas y cristal creado;
-    · sustituir la disposición lineal del observatorio por un plano navegable;
-    · crear la dimensión de ascensión con suelo flotante/etéreo;
-    · reproducir el GIF como sprite animado, añadir aura azul y bloqueos de estado;
-    · consumir o sincronizar el cristal y cargar la época URSS;
-    · incluir el estado completo del portal en el guardado.
+### 8.3. Memoria de Adapa (Reloj Narrativo)
+* Empieza al `100 %`.
+* Cada salto principal entre épocas resta un `25 %` (más un `10 %` extra si se usan portales secundarios o se cae en la dimensión etérea).
+* **Al 50 %:** Aparecen flashes visuales de Kidu-Lam y diálogos alterados.
+* **Al 25 %:** Adapa confunde nombres de personajes entre épocas (llama «Enlil-Ama» a Markova o «Rodolfo» a Sargón).
+* **Al 0 %:** Bloquea el final de equilibrio y fuerza la ruta de autómata.
 
-  Pendiente de ampliación: más pares misión–constelación, efectos sonoros propios
-  de la dimensión, rutas alternativas de plataformas y la siguiente transición.
+### 8.4. Kidu (Compañero Táctico y Narrativo)
+* Disponible desde el inicio del Acto II (`act2_07`).
+* **Combate:** Orden de ataque/distracción sobre guardias y detección de enemigos ocultos.
+* **Narrativa:** Cuando la memoria de Adapa baja del 50 %, Kidu es quien guía físicamente al jugador hacia los objetivos olvidados y aparece en todos los epílogos junto a él.
 
-Regla de escritura (aplicable a cada misión nueva)
-  · Responde a una pregunta concreta: qué sabemos del fenómeno, qué necesita la
-    gente esta semana, qué infraestructura evita el colapso.
-  · Señala un lugar y una persona reales del mapa.
-  · Su recompensa cambia algo de inmediato (acceso, seguridad, producción o
-    movilidad). Si al entregarla no cambia nada, no es una misión: es un peaje.
+---
 
-═══════════════════════════════════════════════════════════════════════════════
+## 9. APÉNDICE · MECÁNICA DE ARMAS POR ÉPOCA
 
-NOTAS DE IMPLEMENTACIÓN Y PENDIENTES
+### Mesopotamia (2150 a.C.) y España Medieval (Siglo XIII)
+* **Combate cuerpo a cuerpo:** Lanza sumeria, espada corta/larga y escudo.
+* **Combate a distancia:** Hondas/piedras arrojadizas en Mesopotamia; ballesta y arco en la época medieval.
 
-Lo que ya está en el motor (canon, no tocar sin querer)
-  1. Tres épocas con la misma estructura de capítulos: Mesopotamia (Kidu-Lam →
-     Nínagara), URSS (Kidu-Lam → Novozarya) y medieval (Norhaven). Los textos se
-     eligen por época en `buildStoryQuestsForEpoch()` (`engine/game-engine-story-utils.js`).
-  2. Prólogo en casa con máquina de estados propia (`window._homePrologue`):
-     campo → familia → dormir → briefing militar → Acto I. Los objetivos libres se
-     registran al empezar (ver §7.1).
-  3. Capítulos: `advanceStoryChapter(n)` inyecta la misión de historia en
-     `window._missions` y lanza la cinemática de capítulo; la entrega de recursos
-     se comprueba en `checkChapter2Completion()`.
-  4. NPCs de historia con `isStoryNPC` y sus líneas en `_storyLines`: anciano,
-     sacerdotisa/comisaria, escriba, y la patrulla del prólogo. Aparecen siempre,
-     aunque el planificador urbano mueva el templo (se acepta el zigurat).
-  5. Objetivos elegibles (§7.1), intro cinemática de tres fases y guía de
-     objetivo (brújula + marca en el suelo).
-
-Pendientes del guion, por orden de rentabilidad
-  1. **Puente entre épocas**: misiones → referencias → constelaciones dispersas
-     → cristal → dimensión etérea → portal animado → URSS.
-  2. **Escena 9 (la crecida anunciada)**: es la escena que une los dos borradores
-     y hoy no existe. Se puede montar con un objeto (tablilla) en la capital.
-  3. **Memoria de Adapa (§7.3)**: es el sistema que da sentido al prólogo.
-     Empezar por la barra del HUD y descontar en las cinemáticas de capítulo.
-  4. **Confianza (§7.2)**: alimenta las ramas de diálogo y los finales.
-  5. **Acto III**: crisis de tres botones + el reloj. El portal sustituye los
-     puentes esclusa como método de viaje entre épocas; la crisis decide qué
-     infraestructura queda preparada antes del cruce.
-  6. **Acto IV**: tres epílogos. Son textos, no sistemas: se pueden escribir ya y
-     dejarlos listos para cuando existan las banderas.
-  7. **Tutorial narrativo**: el primer acto ya es guiado, pero conviene escribir
-     una línea de intención por objetivo libre para que ninguna tarea se sienta
-     como relleno.
-
-════════════════════════════════════════════════════════════════
-APÉNDICE · ACTO II URSS — EL TRATO EN LA OSCURIDAD 🟡
-════════════════════════════════════════════════════════════════
-
-NUEVO ELEMENTO: Makarov PM (pistola soviética, 1926)
-
-Origen:
-  El oficial Kozlov opera en el mercado negro de Novozarya.
-  Ex-cuadro del Ejercito Rojo reconvertido en traficante de armas menores.
-  Aparece en Acto II cuando el jugador avanza al capitulo 2 de la historia URSS.
-
-Obtencion:
-  Al avanzar al Acto II, el juego otorga automaticamente 1 Makarov PM y 8 balas.
-  Narrativa: el oficial Kozlov realiza el intercambio en el callejon del mercado.
-  Precio: 3 comida + 2 piedra (representado en los recursos del quest).
-
-Mecanica de Disparo:
-  - Se equipa como cualquier arma (slot de equipo del jugador).
-  - Cuando esta equipada, el cursor del juego se transforma en diana roja.
-  - Click izquierdo = disparar hacia la posicion del cursor.
-  - Danho base: 10 puntos (2 base + 8 bonus Makarov).
-  - PRECISION POR DISTANCIA:
-      Probabilidad de fallo = max(5%, min(88%, distancia_tiles x 8%))
-      A 1 tile: ~8% fallo; A 5 tiles: ~40% fallo; A 10 tiles: ~80% fallo
-  - Con 0 balas: aviso 'Sin municion'.
-
-Consecuencias Narrativas:
-  - Poseer la Makarov aumenta sospecha con Markova (+15 si la ve).
-  - Disparar en zona controlada: -20 confianza con Markova.
-  - En Acto III: pistola sirve para proteger convoy o negociar con resistencia.
-  - Si no se usa al final del Acto II: Kozlov reaparece con opciones narrativas.
-
-NPC Kozlov - oficial_estraperlo:
-  Tipo: 'oficial_estraperlo' en npc-dialogues.json.
-  8 frases de ambiente disponibles (discrecion, mercado negro, supervivencia).
-  Sprite: merchant con contexto URSS.
-
-Integracion en Quest:
-  - Mision: El Trato en la Oscuridad (story_ch2, URSS)
-  - Target: 5 recursos (3 comida + 2 piedra)
-  - Reward: { food:3, stone:2, makarov_pm:1, makarov_ammo:8 }
-
+### URSS (1926) · Revólver Nagant M1895 (o Mauser C96)
+* **Obtención:** Mercado negro con Kozlov (`act3_11`) a cambio de 3 comida y 2 piedra/material. Incluye 8 balas.
+* **Mecánica de disparo:** Se equipa como arma activa; el cursor pasa a diana roja y el clic izquierdo dispara hacia el cursor.
+* **Daño base:** 10 puntos.
+* **Probabilidad de fallo:** `max(5%, min(88%, distancia_en_tiles * 8%))`.
+* **Consecuencia narrativa:** Portar o disparar el arma en zonas vigiladas incrementa la sospecha de las patrullas de Markova y altera las opciones de diálogo en el clímax.

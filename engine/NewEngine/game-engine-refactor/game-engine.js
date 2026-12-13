@@ -8908,7 +8908,20 @@ let _renderSubpixel = false;
 const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
 let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
 const ZOOM_MIN = 0.02;
-const ZOOM_MAX = 2.5;
+const ZOOM_MAX = 4.0;
+function getEffectiveMinZoom() {
+  try {
+    const w = anchoVista();
+    const h = altoVista();
+    const baseTile = (typeof TILE !== 'undefined' && TILE > 0) ? TILE : 32;
+    const worldW = Math.max(1, COLS * baseTile);
+    const worldH = Math.max(1, ROWS * baseTile);
+    const fitZoom = Math.max(w / worldW, h / worldH);
+    return Math.max(0.45, Math.min(0.65, fitZoom));
+  } catch (e) {
+    return 0.45;
+  }
+}
 // LOD con histéresis: evitar que la rueda haga parpadear sprites al cruzar una
 // franja exacta. Entrar es más exigente que salir del modo simplificado.
 let zoomLodVeryLow = false;
@@ -9810,10 +9823,14 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       if (def && (def.sourceImage || def.lazyCrop || (def.pixels && def.pixels.length))) {
         if (def.lazyCrop && !def.sourceImage) {
           ensureLazyViewCrop(def);
-          return;
+          const fallbackDef = lib['character_' + dir];
+          if (fallbackDef && fallbackDef !== def && fallbackDef.sourceImage) {
+            def = fallbackDef;
+            espejo = false;
+          }
         }
         const source = def.sourceImage;
-        if (source && source.image && source.width > 0 && source.height > 0) {
+        if (source && source.image && source.width > 0 && source.height > 0 && (!('complete' in source.image) || source.image.complete)) {
           const gw = def.gridW || def.grid || source.width;
           const gh = def.gridH || def.grid || source.height;
           const caja = 24 * scale;
@@ -9838,7 +9855,6 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
           }
           return;
         }
-        if (def.sourceImage) return;
       }
       if (def && def.pixels && def.pixels.length) {
         const gw = def.gridW || def.grid || 24, gh = def.gridH || def.grid || 24;
@@ -11446,20 +11462,20 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
       if (source && source.image && source.width > 0 && source.height > 0) {
         const gw = Math.max(1, fastDef.gridW || fastDef.grid || source.width);
         const gh = Math.max(1, fastDef.gridH || fastDef.grid || source.height);
-        const maxH = Math.max(drawH * (fastDef.freeHeight ? 5.5 : 2.5), drawH + 8);
+        const maxH = Math.max(0.001, drawH * (fastDef.freeHeight ? 5.5 : 2.5));
         const scale = Math.max(0.001, Math.min(drawW / gw, maxH / gh));
         const spriteW = gw * scale;
         const spriteH = gh * scale;
         const drawX = _snapPx(x - spriteW * 0.5);
         const drawY = _snapPx(y - spriteH + drawH * 0.08);
         const imageSmoothing = ctx.imageSmoothingEnabled;
-        ctx.imageSmoothingEnabled = true;
+        if (!imageSmoothing) ctx.imageSmoothingEnabled = true;
         ctx.drawImage(source.image, source.x, source.y, source.width, source.height,
           drawX + (source.offsetX || 0) * scale,
           drawY + (source.offsetY || 0) * scale,
           source.width * scale,
           source.height * scale);
-        ctx.imageSmoothingEnabled = imageSmoothing;
+        if (!imageSmoothing) ctx.imageSmoothingEnabled = false;
         try { window._entitiesDrawn = (window._entitiesDrawn || 0) + 1; } catch (e) {}
         return;
       }
@@ -11499,7 +11515,7 @@ function drawEntitySpriteAt(name, x, y, w, h, options) {
           // un edificio alto lo correcto es que sobresalga hacia arriba, así que
           // para ellos el tope es mucho más holgado.
           const capMul = def.freeHeight ? 5.5 : 2.5;
-          const maxH = Math.max(drawH * capMul, drawH + 8);
+          const maxH = Math.max(0.001, drawH * capMul);
           const raw = Math.min(drawW / gw, maxH / gh);
           // Nunca imponer un mínimo en píxeles de pantalla: a zoom lejano una
           // rejilla de alta densidad terminaría dibujándose cientos de píxeles
@@ -11751,8 +11767,8 @@ function alturaArteArbol(tpl, base, lodFactor, sizeHint) {
   try {
     if (tpl && tpl.length) altoTpl = cajaDePlantilla(tpl).maxY + 1;
   } catch (e) {}
-  const escala = Math.max(1, Math.floor((base / 4.8) * (Number(lodFactor) || 1) * (Number(sizeHint) || 1)));
-  return Math.max(10, Math.round(altoTpl * escala * escalaArteArboles()));
+  const escala = Math.max(0.05, (base / 4.8) * (Number(lodFactor) || 1) * (Number(sizeHint) || 1));
+  return Math.max(1, Math.round(altoTpl * escala * escalaArteArboles()));
 }
 
 // Multiplicador del tamaño de los árboles con arte nuevo. Por defecto 1.15: un pelín
@@ -15611,7 +15627,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           [cx - baseR, cy + baseR - 1], [cx + baseR - 1, cy + baseR - 1]
         ];
         baseCorners.forEach(([tc, tr]) => { tryPlace(tc, tr, 'wall_tower'); });
-        for (let i = -baseR + 2; i <= baseR - 2; i++) {
+        for (let i = -baseR + 2; i <= baseR - 2; i += 2) {
           const skipGate = Math.abs(i) <= 1;
           if (!skipGate) {
             const northOk = tryPlace(cx + i, cy - baseR, 'wall_segment');
@@ -15759,7 +15775,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           [cx + fortR - 1, cy + fortR - 1]
         ];
         fortCorners.forEach(([tc, tr]) => { tryPlace(tc, tr, 'wall_tower'); });
-        for (let i = -fortR + 2; i <= fortR - 2; i++) {
+        for (let i = -fortR + 2; i <= fortR - 2; i += 2) {
           const skipGate = Math.abs(i) <= 1;
           if (!skipGate) {
             const northOk = tryPlace(cx + i, cy - fortR, 'wall_segment');
@@ -15927,7 +15943,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           }
         });
         // North and south wall rows (leave 3-tile gate gap centered on cx)
-        for (let i = -wallR; i <= wallR; i++) {
+        for (let i = -wallR; i <= wallR; i += 2) {
           const isGap = Math.abs(i) <= 1; // gate gap ±1 around center
           const nc = cx + i, nr = cy - wallR;
           const sc = cx + i, sr2 = cy + wallR;
@@ -15941,7 +15957,7 @@ function spawnVillageInner(baseCol, baseRow, opts) {
           }
         }
         // West and east wall columns (skip corner tower footprints)
-        for (let i = -wallR + 1; i < wallR; i++) {
+        for (let i = -wallR + 1; i < wallR; i += 2) {
           const wc = cx - wallR, wr2 = cy + i;
           const ec = cx + wallR, er2 = cy + i;
           if (wc >= 1 && wr2 >= 1 && wr2 < ROWS - 1 && !grid[wr2][wc]) {
@@ -18079,24 +18095,55 @@ function drawBuilding(col, row, type, alpha) {
   if (type === 'wall_segment') {
     // Read stored orientation: 'h' = horizontal (N/S row), 'v' = vertical (E/W column)
     const _wallOrient = (grid[row] && grid[row][col] && grid[row][col].orient) ? grid[row][col].orient : 'h';
+    if (_wallOrient === 'v') {
+      if ((row & 1) === 1 &&
+          grid[row - 1] && grid[row - 1][col] && grid[row - 1][col].type === 'wall_segment' && grid[row - 1][col].orient === 'v' &&
+          grid[row + 1] && grid[row + 1][col] && grid[row + 1][col].type === 'wall_segment' && grid[row + 1][col].orient === 'v') {
+        ctx.restore();
+        return;
+      }
+    } else {
+      if ((col & 1) === 1 &&
+          grid[row] && grid[row][col - 1] && grid[row][col - 1].type === 'wall_segment' && grid[row][col - 1].orient !== 'v' &&
+          grid[row] && grid[row][col + 1] && grid[row][col + 1].type === 'wall_segment' && grid[row][col + 1].orient !== 'v') {
+        ctx.restore();
+        return;
+      }
+    }
     const _esIsometrica = viewMode === 'iso';
     const _wallVista = _esIsometrica ? '_iso' : '_sup';
     let _wallKey = 'wall_segment_h';
     let _wallOrientRendered = 'h';
     if (_wallOrient === 'v') {
       _wallOrientRendered = 'v';
-      const hayLateral = hasRegisteredSprite('wall_side' + _wallVista) || hasRegisteredSprite('wall_side');
-      _wallKey = hayLateral ? 'wall_side' : 'wall_segment_v';
+      const hayV = hasRegisteredSprite('wall_segment_v' + _wallVista) || hasRegisteredSprite('wall_segment_v');
+      _wallKey = hayV ? 'wall_segment_v' : 'wall_side';
     }
     const _wallVariante = _wallKey + _wallVista;
-    const _wallScale = viewMode === 'iso' ? 1.28 : 1.35;
+    const _wallScale = 2.12;
+    let _wallAnchorX = x + W * 0.5;
+    let _wallAnchorY = y + H;
+    let _wallW = W * _wallScale;
+    let _wallH = H * _wallScale;
+    if (_wallOrient === 'v') {
+      const below = grid[row + 1] && grid[row + 1][col];
+      if (below && below.type === 'wall_tower') {
+        _wallAnchorY += H * 0.55;
+        _wallH = H * 2.45;
+      }
+    } else {
+      const leftCell = grid[row] && grid[row][col - 1];
+      const rightCell = grid[row] && grid[row][col + 1];
+      if (leftCell && leftCell.type === 'wall_tower') _wallAnchorX -= W * 0.35;
+      if (rightCell && rightCell.type === 'wall_tower') _wallAnchorX += W * 0.35;
+    }
     if (hasRegisteredSprite(_wallVariante)) {
       drawEntitySpriteAt(
         _wallVariante,
-        x + W * 0.5,
-        y + H,
-        W * _wallScale,
-        H * _wallScale,
+        _wallAnchorX,
+        _wallAnchorY,
+        _wallW,
+        _wallH,
         { ignoreEntityScale: true, noShadow: true }
       );
       ctx.restore();
@@ -18105,10 +18152,10 @@ function drawBuilding(col, row, type, alpha) {
     if (hasRegisteredSprite(_wallKey)) {
       drawEntitySpriteAt(
         _wallKey,
-        x + W * 0.5,
-        y + H,
-        W * _wallScale,
-        H * _wallScale,
+        _wallAnchorX,
+        _wallAnchorY,
+        _wallW,
+        _wallH,
         { ignoreEntityScale: true, noShadow: true }
       );
       ctx.restore();
@@ -22434,16 +22481,17 @@ function render(frame = null) {
       // add a subtle pulsing to resources so they look special
       // slower, gentler pulse
       const pulse = 1 + 0.06 * Math.sin(now / 800 + (ent.col * 7 + ent.row * 13));
-      const itemSheetKey = subtype + '_iso';
-      const legacyResourceArt = subtype === 'wheat' || subtype === 'wood' || subtype === 'stone';
-      if (!legacyResourceArt && hasRegisteredSprite(itemSheetKey)) {
+      const itemSheetKey = subtype + (viewMode === 'iso' ? '_iso' : '_sup');
+      const legacyResourceArt = subtype === 'wood' || subtype === 'stone';
+      const resolvedResourceKey = hasRegisteredSprite(itemSheetKey) ? itemSheetKey : (hasRegisteredSprite(subtype + '_iso') ? subtype + '_iso' : null);
+      if (!legacyResourceArt && resolvedResourceKey) {
         const itemTile = viewMode === 'iso' ? getIsoTileSize().w : tileSize;
         const itemH = itemTile * 0.92 * pulse;
-        const aspect = Math.max(0.55, Math.min(1.25, getRegisteredSpriteAspect(itemSheetKey)));
+        const aspect = Math.max(0.55, Math.min(1.25, getRegisteredSpriteAspect(resolvedResourceKey)));
         const itemW = itemH * aspect;
         const anchorX = viewMode === 'iso' ? x : (x + tileSize * 0.5);
         const anchorY = viewMode === 'iso' ? (y + getIsoTileSize().h * 0.72) : (y + tileSize * 0.86);
-        drawEntitySpriteAt(itemSheetKey, anchorX, anchorY, itemW, itemH, { ent, ignoreEntityScale: true });
+        drawEntitySpriteAt(resolvedResourceKey, anchorX, anchorY, itemW, itemH, { ent, ignoreEntityScale: true });
         if (canAnimatePickup) ctx.restore();
         return;
       }
@@ -23121,7 +23169,7 @@ function render(frame = null) {
           const h = Math.max(tileSize * 0.95, tileSize * 1.0 * scale);
           const key = claveDeArteDeArbol(subtype) || subtype;
           drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
-        } else if (subtype === 'crate_stack') {
+        } else if (subtype === 'crate_stack' || subtype === 'amphora' || subtype === 'barrel') {
           const w = Math.max(tileSize * 0.85, tileSize * 0.9 * scale);
           const h = Math.max(tileSize * 0.72, tileSize * 0.76 * scale);
           const key = claveDeArteDeArbol(subtype) || subtype;
@@ -31987,18 +32035,32 @@ function syncDialoguePresentation() {
     }
     player._movingNow = false;
     followPlayer = false;
+    zoomAnchor = null;
+    targetCam = null;
     targetZoom = DIALOGUE_CAMERA_ZOOM;
     const focus = dialogueWorldTarget(dlg);
-    centerCameraOnWorld(focus.x, focus.y);
-    if (targetCam) targetCam.y += Math.max(24, altoVista() * 0.16);
+    const pFocus = worldToScreen(focus.x, focus.y);
+    if (Number.isFinite(pFocus.x) && Number.isFinite(pFocus.y)) {
+      const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
+      camX += (anchoVista() * 0.5 - pFocus.x) * 0.22;
+      camY += (goalY - pFocus.y) * 0.22;
+      clampCamera();
+    }
     window._hudVisible = false;
     document.body.classList.add('dialogue-active', 'meso-dialogue-camera');
   } else if (dlg && _dialoguePresentation) {
     followPlayer = false;
+    zoomAnchor = null;
+    targetCam = null;
     targetZoom = DIALOGUE_CAMERA_ZOOM;
     const focus = dialogueWorldTarget(dlg);
-    centerCameraOnWorld(focus.x, focus.y);
-    if (targetCam) targetCam.y += Math.max(24, altoVista() * 0.16);
+    const pFocus = worldToScreen(focus.x, focus.y);
+    if (Number.isFinite(pFocus.x) && Number.isFinite(pFocus.y)) {
+      const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
+      camX += (anchoVista() * 0.5 - pFocus.x) * 0.22;
+      camY += (goalY - pFocus.y) * 0.22;
+      clampCamera();
+    }
     window._hudVisible = false;
   } else if (!dlg && _dialoguePresentation) {
     const prev = _dialoguePresentation;
@@ -32007,6 +32069,7 @@ function syncDialoguePresentation() {
     if (!window._activeDialogue) document.body.classList.remove('dialogue-active');
     window._hudVisible = prev.hudVisible;
     followPlayer = prev.followPlayer;
+    zoomAnchor = null;
     targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, prev.zoom));
     targetCam = followPlayer ? null : { x: prev.camX, y: prev.camY };
     markCameraInput();
@@ -34940,7 +35003,7 @@ function drawCloudOverlay(drawCtx, W, H, now) {
   const climate = weather.state();
   if (climate.cloud < 0.08 && climate.fog < 0.05) return;
   ensureCloudSheets();
-  const zoomDistance = Math.max(0, Math.min(1, (0.72 - zoom) / 0.58));
+  const zoomDistance = Math.max(0, Math.min(1, (0.95 - zoom) / 0.65));
   const closeView = 0.12 + zoomDistance * 0.88;
   const strength = Math.max(0, Math.min(1, climate.cloud * closeView));
   if (strength <= 0) return;
@@ -36440,7 +36503,7 @@ canvas.addEventListener('wheel', (ev) => {
   // adjust target zoom factor (do not apply instantly)
   const delta = ev.deltaY;
   const factor = delta > 0 ? 0.92 : 1.08;
-  const newTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, targetZoom * factor));
+  const newTarget = Math.max(getEffectiveMinZoom(), Math.min(ZOOM_MAX, targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
   // El zoom se ancla EXACTAMENTE al punto del mundo que hay bajo el cursor: aquí
   // sólo se guarda ese punto, y `render()` recoloca la cámara cada fotograma con
