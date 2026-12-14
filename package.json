@@ -12,7 +12,7 @@
     "start": "node scripts/start-tauri-dev.js -p -e",
     "start-tauri": "node scripts/start-tauri-dev.js -p -e",
     "start-tauri-dev": "node scripts/start-tauri-dev.js",
-    "start-tauri-dev-limpio": "node scripts/clean-dev.js --hard && node scripts/start-tauri-dev.js -p -e",
+    "start-tauri-dev-limpio": "node scripts/clean-dev.js --hard && node scripts/start-tauri-dev.js -p -e -f",
     "package-win": "tauri build",
     "prepare-tauri-dist": "node scripts/prepare-tauri-dist.js",
     "pixel-editor": "node scripts/serve-pixel-editor.js",

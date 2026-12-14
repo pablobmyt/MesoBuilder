@@ -1,11 +1,12 @@
 // scripts/start-tauri-dev.js
-// Lanza MesoBuilder en Tauri v2 (WebView2) aceptando -p / --pixi y -e / --naram.
+// Lanza MesoBuilder en Tauri v2 (WebView2) aceptando -p / --pixi, -e / --naram y -f / --fullscreen.
 const { spawn } = require('child_process');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const params = new URLSearchParams();
+const fullscreen = args.includes('-f') || args.includes('--fullscreen');
 
 if (args.includes('-p') || args.includes('--pixi')) params.set('pixiTerrain', '1');
 if (args.includes('-e') || args.includes('--naram') || args.includes('--dialog-engine')) params.set('naram', '1');
@@ -19,10 +20,14 @@ const configOverride = JSON.stringify({
   }
 });
 
+const env = { ...process.env };
+if (fullscreen) env.MESO_FULLSCREEN = '1';
+
 const tauriJs = path.join(ROOT, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
 const child = spawn(process.execPath, [tauriJs, 'dev', '--config', configOverride], {
   cwd: ROOT,
-  stdio: 'inherit'
+  stdio: 'inherit',
+  env
 });
 
 child.on('exit', (code) => {

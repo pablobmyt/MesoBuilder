@@ -17,21 +17,21 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  /* Tinta (papel de arcilla iluminada por una lámpara de aceite) */
-  --k-ink: #efe8da;
-  --k-ink-soft: #c9c0ae;
-  --k-ink-dim: #8e877a;
+  /* Tinta (marfil cálido y hueso apagado, coherente con el menú principal) */
+  --k-ink: #F2ECE1;
+  --k-ink-soft: #C7BEB0;
+  --k-ink-dim: #9E9589;
 
-  /* Acento único: bronce apagado */
-  --k-gold: #d9be86;
-  --k-gold-lit: #f0ddb4;
-  --k-gold-dim: rgba(217, 190, 134, 0.45);
+  /* Acento único: bronce dorado antiguo */
+  --k-gold: #D2AE62;
+  --k-gold-lit: #F2DBA2;
+  --k-gold-dim: rgba(210, 174, 98, 0.48);
 
   /* Superficies y estados */
-  --k-band: rgba(255, 255, 255, 0.055);
-  --k-band-strong: rgba(255, 255, 255, 0.10);
-  --k-line: rgba(239, 232, 218, 0.16);
-  --k-line-soft: rgba(239, 232, 218, 0.08);
+  --k-band: rgba(218, 178, 98, 0.075);
+  --k-band-strong: rgba(218, 178, 98, 0.14);
+  --k-line: rgba(216, 210, 197, 0.16);
+  --k-line-soft: rgba(216, 210, 197, 0.09);
 
   /* Ritmo (grid de 8) */
   --k-1: 8px;
@@ -39,13 +39,13 @@
   --k-3: 24px;
   --k-4: 32px;
 
-  /* Tipografía: micro-etiquetas en sans con tracking; display sólo para el nombre */
-  --k-font-display: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, 'Times New Roman', serif;
-  --k-font-ui: 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+  /* Tipografía editorial: serif monumental + sans limpia espaciada */
+  --k-font-display: 'Palatino Linotype', 'Book Antiqua', 'Cinzel', 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  --k-font-ui: 'Segoe UI Variable Display', 'Segoe UI', 'Montserrat', 'Plus Jakarta Sans', 'Helvetica Neue', Arial, sans-serif;
 
-  /* Movimiento (el movimiento comunica, no decora) */
-  --k-fast: 120ms cubic-bezier(.2, .7, .3, 1);
-  --k-med: 240ms cubic-bezier(.2, .7, .3, 1);
+  /* Movimiento cinematográfico */
+  --k-fast: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --k-med: 250ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* ══ 1. SUPERFICIES ════════════════════════════════════════════════════════ */
@@ -57,22 +57,35 @@
   display: none;
   align-items: stretch;
   justify-content: center;
-  padding: clamp(16px, 4vh, 48px) clamp(16px, 3vw, 56px);
-  /* Velo profundo pero no opaco: la escena del menú sigue leyéndose detrás. */
+  padding: clamp(24px, 4.5vh, 52px) clamp(24px, 4vw, 68px);
+  /* Fondo cinematográfico profundo con luz cálida lateral (sin transparencia que mezcle el título detrás). */
   background:
-    radial-gradient(130% 90% at 50% -10%, rgba(14, 13, 11, 0.42), rgba(4, 5, 6, 0.90) 68%),
-    linear-gradient(180deg, rgba(6, 7, 9, 0.74), rgba(3, 4, 5, 0.90));
-  backdrop-filter: blur(2px) saturate(0.92);
+    radial-gradient(ellipse 64% 72% at 88% 18%, rgba(168, 122, 58, 0.18) 0%, rgba(92, 66, 30, 0.06) 44%, transparent 74%),
+    radial-gradient(ellipse 56% 52% at 14% 88%, rgba(98, 72, 36, 0.09) 0%, transparent 70%),
+    linear-gradient(112deg, #070605 0%, #0C0A08 46%, #110E0A 82%, #080706 100%);
+  overflow: hidden;
+}
+
+.ui-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='ug'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23ug)'/%3E%3C/svg%3E");
+  background-size: 220px 220px;
 }
 
 .ui-overlay.is-open { display: flex; }
 
 .ui-screen {
   position: relative;
+  z-index: 1;
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: 212px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  column-gap: clamp(16px, 2.4vw, 40px);
+  column-gap: clamp(20px, 2.8vw, 44px);
   width: min(1240px, 96vw);
   max-height: 100%;
   min-height: 0;
@@ -81,12 +94,12 @@
 }
 
 .ui-overlay.is-open .ui-screen {
-  animation: k-rise var(--k-med) both;
+  animation: k-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes k-rise {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: scale(1.015); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .ui-screen__head {
@@ -96,26 +109,36 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--k-2);
-  padding: 0 0 var(--k-2);
+  padding: 0 0 20px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--k-line-soft);
 }
 
 .ui-screen__title {
   margin: 0;
-  font-family: var(--k-font-ui);
-  font-size: clamp(18px, 1.9vw, 24px);
+  font-family: var(--k-font-display);
+  font-size: clamp(26px, 2.8vw, 40px);
   font-weight: 600;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
-  color: #fbf7ee;
+  line-height: 1.04;
+  letter-spacing: 0.055em;
+  text-transform: none;
+  color: #F2ECE1;
+  text-shadow:
+    0 1px 0 rgba(255, 249, 236, 0.14),
+    0 10px 34px rgba(0, 0, 0, 0.85),
+    0 0 48px rgba(210, 174, 104, 0.07);
 }
 
 .ui-screen__sub {
-  margin: 9px 0 0;
-  max-width: 62ch;
-  font-size: 12.5px;
-  line-height: 1.5;
-  letter-spacing: 0.01em;
-  color: var(--k-ink-dim);
+  margin: 10px 0 0;
+  max-width: 68ch;
+  font-family: var(--k-font-ui);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #968E82;
 }
 
 .ui-screen__body {
@@ -192,10 +215,11 @@
   align-items: center;
   flex: 0 0 auto;
   min-height: 44px;
-  padding: 0 12px 0 15px;
+  padding: 0 12px 0 16px;
   font: inherit;
   font-size: 11.5px;
-  letter-spacing: 0.18em;
+  font-weight: 500;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   text-align: left;
   color: var(--k-ink-dim);
@@ -203,12 +227,16 @@
   border: 0;
   border-radius: 0;
   cursor: pointer;
-  transition: color var(--k-fast), background var(--k-fast);
+  transform: translateX(0);
+  transition:
+    color var(--k-med),
+    background var(--k-med),
+    transform var(--k-med);
 }
 
 .ui-step__num { display: none; }
 
-/* El marcador de paso activo es una barra, no una píldora ni un círculo. */
+/* El marcador de paso activo es una barra dorada de 2px con brillo sutil. */
 .ui-step::before {
   content: '';
   position: absolute;
@@ -216,24 +244,32 @@
   top: 50%;
   width: 2px;
   height: 0;
-  background: var(--k-gold);
+  background: linear-gradient(180deg, #E2BF6E 0%, #B98E3A 60%, rgba(139, 105, 20, 0.3) 100%);
+  box-shadow: 0 0 10px rgba(218, 174, 82, 0.35);
   transform: translateY(-50%);
-  transition: height 140ms cubic-bezier(.2, .7, .3, 1);
+  transition: height var(--k-med), opacity var(--k-med);
+  opacity: 0;
 }
 
 .ui-step:hover {
-  color: var(--k-ink);
-  background: var(--k-band);
+  color: #FFFDF9;
+  background: linear-gradient(90deg, rgba(218, 178, 98, 0.085) 0%, transparent 100%);
+  transform: translateX(4px);
 }
 
 .ui-step.is-done { color: var(--k-ink-soft); }
 
 .ui-step.is-active {
-  color: #fffdf8;
-  background: var(--k-band);
+  color: #FFFDF9;
+  background: linear-gradient(90deg, rgba(218, 178, 98, 0.11) 0%, rgba(218, 178, 98, 0.025) 60%, transparent 100%);
+  transform: translateX(4px);
 }
 
-.ui-step.is-active::before { height: 18px; }
+.ui-step.is-active::before,
+.ui-step:hover::before {
+  height: 20px;
+  opacity: 1;
+}
 
 .ui-step:focus-visible {
   outline: 1px solid var(--k-gold);
@@ -302,22 +338,23 @@
   align-items: center;
   justify-content: center;
   gap: var(--k-1);
-  min-height: 44px;
-  padding: 0 20px;
+  min-height: 42px;
+  padding: 0 22px;
   font: inherit;
-  font-size: 11.5px;
-  letter-spacing: 0.18em;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--k-ink-dim);
   background: none;
   border: 1px solid transparent;
-  border-radius: 0;
+  border-radius: 1px;
   cursor: pointer;
-  transition: color var(--k-fast), background var(--k-fast), border-color var(--k-fast);
+  transition: color var(--k-med), background var(--k-med), border-color var(--k-med);
 }
 
 .ui-btn:hover {
-  color: #fffdf8;
+  color: #FFFDF9;
   background: var(--k-band);
 }
 
@@ -334,39 +371,41 @@
   background: none;
 }
 
-/* Acción principal: la única pieza con algo de peso visual. */
+/* Acción principal: borde fino dorado y relleno cálido muy contenido. */
 .ui-btn--primary {
-  color: #fffdf8;
-  border-color: rgba(239, 232, 218, 0.24);
-  background: rgba(239, 232, 218, 0.06);
+  color: #F2ECE1;
+  border-color: rgba(210, 174, 98, 0.38);
+  background: rgba(210, 174, 98, 0.075);
 }
 
 .ui-btn--primary:hover {
-  color: #fff;
-  border-color: var(--k-gold-dim);
-  background: rgba(217, 190, 134, 0.16);
+  color: #FFFDF9;
+  border-color: rgba(226, 191, 110, 0.72);
+  background: rgba(210, 174, 98, 0.16);
 }
 
 .ui-btn--icon {
-  width: 44px;
-  min-height: 44px;
+  width: 40px;
+  min-height: 40px;
   padding: 0;
   font-size: 17px;
   letter-spacing: 0;
   text-transform: none;
-  border: 0;
+  border: 1px solid rgba(216, 210, 197, 0.18);
+  background: rgba(12, 10, 8, 0.38);
   color: var(--k-ink-dim);
 }
 
 .ui-btn--icon:hover {
-  color: #fff;
-  background: none;
+  color: #FFFDF9;
+  border-color: rgba(210, 174, 98, 0.56);
+  background: rgba(210, 174, 98, 0.1);
 }
 
 .ui-btn--sm {
   min-height: 36px;
   padding: 0 14px;
-  font-size: 11px;
+  font-size: 10.5px;
   letter-spacing: 0.15em;
 }
 
@@ -376,10 +415,10 @@
   z-index: 2;
   display: flex;
   gap: 4px;
-  margin: 0 0 20px;
+  margin: 0 0 22px;
   padding: 4px 0 0;
   border-bottom: 1px solid var(--k-line-soft);
-  background: rgba(16, 18, 19, 0.98);
+  background: rgba(9, 8, 6, 0.94);
 }
 
 .settings-tab {
@@ -391,10 +430,12 @@
   background: transparent;
   color: var(--k-ink-dim);
   font: inherit;
-  font-size: 11px;
-  letter-spacing: 0.14em;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   cursor: pointer;
+  transition: color var(--k-med);
 }
 
 .settings-tab:hover,

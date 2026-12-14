@@ -36,10 +36,12 @@ fn save_sprite_adjustments(app: tauri::AppHandle, json_text: String) -> serde_js
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // En producción (release/empaquetado): pantalla completa sin bordes.
-            // En desarrollo (debug): se mantiene la ventana con bordes actual.
-            #[cfg(not(debug_assertions))]
-            {
+            // En producción (release/empaquetado) o cuando se pasa -f / --fullscreen (MESO_FULLSCREEN=1):
+            // pantalla completa sin bordes. En desarrollo normal: ventana con bordes.
+            let force_fullscreen = std::env::var("MESO_FULLSCREEN")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if !cfg!(debug_assertions) || force_fullscreen {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.set_decorations(false);
                     let _ = win.set_fullscreen(true);

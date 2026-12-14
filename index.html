@@ -448,6 +448,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
      filete dorado al pasar el ratón, y los atajos abajo a la derecha. Todos los
      estilos viven en styles.css (bloque .mm-*). -->
 <div id="main-menu-root">
+  <canvas id="mm-dust-canvas" aria-hidden="true"></canvas>
   <div id="main-menu-box">
     <header class="mm-hero">
       <h1>MesoBuilder</h1>
@@ -491,8 +492,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Navegar</span>
         <span><kbd>Intro</kbd> Seleccionar</span>
         <span><kbd>Esc</kbd> Salir</span>
-        <span><span class="controller-key controller-key--xbox">A</span> / <span class="controller-key controller-key--ps">×</span> Seleccionar</span>
-        <span><span class="controller-key controller-key--xbox">B</span> / <span class="controller-key controller-key--ps">○</span> Volver</span>
+        <span><span class="controller-key controller-key--xbox">A</span><span class="mm-key-sep">/</span><span class="controller-key controller-key--ps">×</span> Seleccionar</span>
+        <span><span class="controller-key controller-key--xbox">B</span><span class="mm-key-sep">/</span><span class="controller-key controller-key--ps">○</span> Volver</span>
       </div>
     </footer>
   </div>
@@ -861,6 +862,166 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         lista[idx].focus();
       } catch (e) {}
     }, false);
+  })();
+
+  // Atmósfera del menú principal: partículas de polvo lentas y micro-feedback sonoro grave y contenido.
+  (function () {
+    var root = document.getElementById('main-menu-root');
+    var canvas = document.getElementById('mm-dust-canvas');
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (root && canvas && !reduceMotion) {
+      var ctx = canvas.getContext('2d');
+      var motes = [];
+      var rafId = 0;
+      var w = 0, h = 0;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        w = root.clientWidth || window.innerWidth;
+        h = root.clientHeight || window.innerHeight;
+        canvas.width = Math.max(1, Math.floor(w * dpr));
+        canvas.height = Math.max(1, Math.floor(h * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function initMotes() {
+        motes.length = 0;
+        var count = Math.min(46, Math.max(24, Math.floor((w * h) / 36000)));
+        for (var i = 0; i < count; i++) {
+          motes.push({
+            x: Math.random() * w,
+            y: Math.random() * h,
+            r: 0.7 + Math.random() * 1.65,
+            vx: -0.06 - Math.random() * 0.14,
+            vy: -0.05 - Math.random() * 0.16,
+            a: 0.08 + Math.random() * 0.24,
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.004 + Math.random() * 0.008,
+            warm: Math.random() > 0.35
+          });
+        }
+      }
+
+      function tick() {
+        if (!root.isConnected) {
+          window.removeEventListener('resize', onResize);
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        for (var i = 0; i < motes.length; i++) {
+          var m = motes[i];
+          m.x += m.vx + Math.sin(m.phase * 0.7) * 0.035;
+          m.y += m.vy;
+          m.phase += m.speed;
+          if (m.y < -10) { m.y = h + 10; m.x = Math.random() * w; }
+          if (m.x < -10) { m.x = w + 10; }
+          var fadeLeft = Math.min(1, Math.max(0.18, m.x / (w * 0.55)));
+          var alpha = m.a * (0.62 + 0.38 * Math.sin(m.phase)) * fadeLeft;
+          ctx.beginPath();
+          ctx.fillStyle = m.warm
+            ? 'rgba(226, 202, 152, ' + alpha.toFixed(3) + ')'
+            : 'rgba(216, 210, 197, ' + (alpha * 0.8).toFixed(3) + ')';
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function onResize() {
+        resize();
+        initMotes();
+      }
+
+      resize();
+      initMotes();
+      window.addEventListener('resize', onResize);
+      rafId = requestAnimationFrame(tick);
+      void rafId;
+    }
+
+    // Micro-feedback sonoro muy grave y contenido al navegar y confirmar en el menú.
+    var uiAudioCtx = null;
+    var lastNavTime = 0;
+
+    function getAudioCtx() {
+      if (uiAudioCtx) return uiAudioCtx;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { uiAudioCtx = new AC(); } catch (e) { return null; }
+      return uiAudioCtx;
+    }
+
+    function playSubtleTone(type) {
+      try {
+        if (window.SoundManager && window.SoundManager.isMuted && window.SoundManager.isMuted()) return;
+        var ac = getAudioCtx();
+        if (!ac || ac.state === 'suspended') return;
+        var now = ac.currentTime;
+        if (type === 'nav') {
+          if (now - lastNavTime < 0.055) return;
+          lastNavTime = now;
+          var osc = ac.createOscillator();
+          var gain = ac.createGain();
+          var lp = ac.createBiquadFilter();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(118, now);
+          osc.frequency.exponentialRampToValueAtTime(68, now + 0.085);
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(260, now);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(0.036, now + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+          osc.connect(lp);
+          lp.connect(gain);
+          gain.connect(ac.destination);
+          osc.start(now);
+          osc.stop(now + 0.1);
+        } else if (type === 'confirm') {
+          var osc2 = ac.createOscillator();
+          var oscSub = ac.createOscillator();
+          var gain2 = ac.createGain();
+          var lp2 = ac.createBiquadFilter();
+          osc2.type = 'triangle';
+          osc2.frequency.setValueAtTime(92, now);
+          osc2.frequency.exponentialRampToValueAtTime(52, now + 0.22);
+          oscSub.type = 'sine';
+          oscSub.frequency.setValueAtTime(58, now);
+          oscSub.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+          lp2.type = 'lowpass';
+          lp2.frequency.setValueAtTime(210, now);
+          gain2.gain.setValueAtTime(0.0001, now);
+          gain2.gain.linearRampToValueAtTime(0.072, now + 0.014);
+          gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+          osc2.connect(lp2);
+          oscSub.connect(lp2);
+          lp2.connect(gain2);
+          gain2.connect(ac.destination);
+          osc2.start(now);
+          oscSub.start(now);
+          osc2.stop(now + 0.27);
+          oscSub.stop(now + 0.27);
+        }
+      } catch (e) {}
+    }
+
+    function unlockAudio() {
+      var ac = getAudioCtx();
+      if (ac && ac.state === 'suspended') {
+        ac.resume().catch(function () {});
+      }
+    }
+
+    if (root) {
+      root.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+      root.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+
+      var btns = root.querySelectorAll('.mm-actions .mm-btn, .mm-link');
+      Array.prototype.forEach.call(btns, function (btn) {
+        btn.addEventListener('pointerenter', function () { playSubtleTone('nav'); });
+        btn.addEventListener('focus', function () { playSubtleTone('nav'); });
+        btn.addEventListener('click', function () { playSubtleTone('confirm'); });
+      });
+    }
   })();
 
   // Fondo del menú (composición «Mafia: The Old Country»): sala en penumbra con la
@@ -3374,44 +3535,35 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const raw = localStorage.getItem(key);
       const indexed = localStorage.getItem('meso.appState.indexed') === '1';
       if (!raw && !indexed) {
-        const n = document.createElement('div'); 
-        n.style.color='#ccc'; 
-        n.textContent = 'No hay partidas guardadas en caché.'; 
-        savesList.appendChild(n); 
+        const n = document.createElement('div');
+        n.textContent = 'No hay partidas guardadas en caché.';
+        savesList.appendChild(n);
       }
       else {
-        try { 
-          const meta = JSON.parse(raw); 
-          const s = document.createElement('div'); 
-          s.style.display='flex'; 
-          s.style.justifyContent='space-between'; 
-          s.style.alignItems='center'; 
-          s.style.gap='8px'; 
-          s.style.background='rgba(0,0,0,0.04)'; 
-          s.style.padding='6px'; 
-          s.style.borderRadius='6px';
-          
-          const label = document.createElement('div'); 
+        try {
+          const meta = JSON.parse(raw);
+          const s = document.createElement('div');
+
+          const label = document.createElement('div');
           label.textContent = 'Partida guardada';
           const epoch = (meta && meta.epoch) || 'mesopotamia';
-          
+
           // Add epoch indicator
           if (epoch === 'urss') {
             label.textContent += ' (URSS)';
-            label.style.color = '#FFD97A';
+            label.style.color = '#D8BE82';
           }
-          
+
           s.addEventListener('mouseenter', () => {
             if (window._drawMenuScene) window._drawMenuScene(epoch);
           });
-          
-          s.appendChild(label); 
-          
-          const btn = document.createElement('button'); 
-          btn.textContent='Cargar'; 
-          btn.style.padding='6px 8px'; 
-          btn.addEventListener('click', () => { loadEngineAndStart({ forceNew:false, loadSave:true }); }); 
-          s.appendChild(btn); 
+
+          s.appendChild(label);
+
+          const btn = document.createElement('button');
+          btn.textContent='Cargar';
+          btn.addEventListener('click', () => { loadEngineAndStart({ forceNew:false, loadSave:true }); });
+          s.appendChild(btn);
           savesList.appendChild(s);
           
           // Draw the saved epoch on initial load
@@ -3549,6 +3701,78 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     const splashScreen = document.getElementById('splash-screen');
     if (!splashScreen) return;
 
+    // Dibuja y anima progresivamente el mapa de memoria de NARAM al entrar en su etapa.
+    let naramRafId = 0;
+    const animateNaramMemoryMap = () => {
+      try {
+        const naramCv = document.getElementById('naram-memory-map');
+        if (!naramCv || !naramCv.getContext) return;
+        cancelAnimationFrame(naramRafId);
+        const ctx = naramCv.getContext('2d');
+        const pts = [[110,38],[54,79],[167,72],[42,145],[103,126],[178,151],[109,188],[74,180]];
+        const edges = [[0,1],[0,2],[1,4],[2,4],[1,3],[3,5],[4,5],[4,7],[5,6],[7,6]];
+        const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+        const tStart = performance.now();
+        const nodeFadeMs = 420;
+        const edgeStartMs = 260;
+        const edgeStaggerMs = 170;
+        const edgeDrawMs = 420;
+
+        const drawFrame = (now) => {
+          const elapsed = reduceMotion ? 99999 : (now - tStart);
+          ctx.clearRect(0, 0, naramCv.width, naramCv.height);
+
+          // Líneas conectándose poco a poco entre los nodos.
+          edges.forEach(([a, b], idx) => {
+            const pRaw = (elapsed - (edgeStartMs + idx * edgeStaggerMs)) / edgeDrawMs;
+            if (pRaw <= 0) return;
+            const p = pRaw >= 1 ? 1 : easeOutCubic(pRaw);
+            const x1 = pts[a][0], y1 = pts[a][1];
+            const x2 = pts[b][0], y2 = pts[b][1];
+            const cx = x1 + (x2 - x1) * p;
+            const cy = y1 + (y2 - y1) * p;
+            ctx.beginPath();
+            ctx.strokeStyle = 'rgba(216, 210, 197, ' + (0.34 * (0.45 + 0.55 * p)).toFixed(3) + ')';
+            ctx.lineWidth = 1;
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(cx, cy);
+            ctx.stroke();
+
+            // Destello sutil en la punta mientras se traza la unión.
+            if (p < 1) {
+              ctx.beginPath();
+              ctx.fillStyle = 'rgba(232, 216, 174, 0.85)';
+              ctx.arc(cx, cy, 1.7, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          });
+
+          // Nodos con aparición progresiva.
+          pts.forEach((p, idx) => {
+            const np = Math.min(1, Math.max(0, (elapsed - idx * 45) / nodeFadeMs));
+            if (np <= 0) return;
+            const isGold = idx % 3 === 0;
+            const r = (isGold ? 3.5 : 2.6) * (0.65 + 0.35 * easeOutCubic(np));
+            ctx.beginPath();
+            ctx.fillStyle = isGold
+              ? 'rgba(216, 194, 146, ' + (0.88 * np).toFixed(3) + ')'
+              : 'rgba(216, 210, 197, ' + (0.76 * np).toFixed(3) + ')';
+            ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          const totalDoneMs = edgeStartMs + (edges.length - 1) * edgeStaggerMs + edgeDrawMs + 200;
+          if (!reduceMotion && elapsed < totalDoneMs) {
+            naramRafId = requestAnimationFrame(drawFrame);
+          }
+        };
+
+        drawFrame(tStart);
+        if (!reduceMotion) naramRafId = requestAnimationFrame(drawFrame);
+      } catch (e) {}
+    };
+
     const stages = Array.prototype.slice.call(splashScreen.querySelectorAll('[data-splash-stage]'));
     const timers = [];
     let finished = false;
@@ -3561,17 +3785,358 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
     const showStage = (name) => {
       stages.forEach((stage) => stage.classList.toggle('is-active', stage.dataset.splashStage === name));
+      if (name === 'naram') animateNaramMemoryMap();
     };
+
+    // Transición cinematográfica: matriz de puntos formando "MesoBuilder" que fluye
+    // y se fusiona píxel a píxel con los elementos reales del menú principal.
+    const startDotSquareToMenuMorph = () => {
+      const menuRoot = document.getElementById('main-menu-root');
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!menuRoot || !menuRoot.isConnected || reduceMotion) return;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // Ocultamos el menú con opacity:0 y transform:none para medir rects exactos sin desfase.
+      menuRoot.classList.add('is-morphing');
+
+      const cv = document.createElement('canvas');
+      cv.id = 'mm-dot-morph';
+      cv.width = Math.max(1, Math.floor(w * dpr));
+      cv.height = Math.max(1, Math.floor(h * dpr));
+      cv.style.width = w + 'px';
+      cv.style.height = h + 'px';
+      // Negro sólido desde el primer píxel/fotograma para evitar cualquier destello del menú.
+      cv.style.background = '#000000';
+      document.body.appendChild(cv);
+
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+
+      // Pre-renderizado de sprites radiales (evita createRadialGradient por punto y va a 60fps reales).
+      function makeGlowSprite(rgb) {
+        const s = document.createElement('canvas');
+        s.width = 48;
+        s.height = 48;
+        const gctx = s.getContext('2d');
+        const grad = gctx.createRadialGradient(24, 24, 0, 24, 24, 24);
+        grad.addColorStop(0, 'rgba(' + rgb + ', 0.95)');
+        grad.addColorStop(0.28, 'rgba(' + rgb + ', 0.72)');
+        grad.addColorStop(0.62, 'rgba(' + rgb + ', 0.22)');
+        grad.addColorStop(1, 'rgba(' + rgb + ', 0)');
+        gctx.fillStyle = grad;
+        gctx.fillRect(0, 0, 48, 48);
+        return s;
+      }
+      const spriteIvory = makeGlowSprite('236, 230, 218');
+      const spriteGold = makeGlowSprite('220, 186, 112');
+
+      // Mide la tinta real del texto usando Range (sin heredar min-width de los botones).
+      function getTextLineRects(el) {
+        const rects = [];
+        if (!el) return rects;
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (!node.nodeValue || !node.nodeValue.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const list = range.getClientRects();
+          for (let i = 0; i < list.length; i++) {
+            const r = list[i];
+            if (r.width >= 2 && r.height >= 2) rects.push(r);
+          }
+        }
+        return rects;
+      }
+
+      // Renderiza todos los elementos de destino en un único offscreen canvas 1:1 con pantalla
+      // y muestrea píxeles reales para una correlación exacta de tamaños y alineación.
+      const h1 = menuRoot.querySelector('.mm-hero h1');
+      const h1Cs = h1 ? window.getComputedStyle(h1) : null;
+      const sampleTargetsFromDOM = () => {
+        const off = document.createElement('canvas');
+        off.width = Math.max(1, Math.floor(w));
+        off.height = Math.max(1, Math.floor(h));
+        const octx = off.getContext('2d');
+        octx.fillStyle = '#fff';
+        octx.textBaseline = 'middle';
+
+        function drawElTextToOffscreen(el) {
+          if (!el) return;
+          const cs = window.getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return;
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+          let node;
+          const fontStr = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+          octx.font = fontStr;
+          const transform = cs.textTransform;
+          while ((node = walker.nextNode())) {
+            const raw = node.nodeValue;
+            if (!raw || !raw.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const rects = range.getClientRects();
+            if (!rects.length) continue;
+            const txt = transform === 'uppercase' ? raw.trim().toUpperCase() : raw.trim();
+            if (rects.length === 1) {
+              const r = rects[0];
+              if (r.width < 1 || r.height < 1) continue;
+              // Centrado exacto en la caja real del nodo de texto usando el ancho medido.
+              if ('letterSpacing' in octx && cs.letterSpacing && cs.letterSpacing !== 'normal') {
+                octx.letterSpacing = cs.letterSpacing;
+              } else if ('letterSpacing' in octx) {
+                octx.letterSpacing = '0px';
+              }
+              octx.fillText(txt, r.left, r.top + r.height * 0.52, r.width + 2);
+            } else {
+              // Texto multilínea (ej. subtítulo): usa rectángulos exactos de cada línea.
+              for (let i = 0; i < rects.length; i++) {
+                const r = rects[i];
+                if (r.width < 2 || r.height < 2) continue;
+                octx.fillRect(r.left, r.top + r.height * 0.25, r.width, Math.max(2, r.height * 0.5));
+              }
+            }
+          }
+        }
+
+        // Título principal
+        drawElTextToOffscreen(h1);
+        // Subtítulo
+        drawElTextToOffscreen(menuRoot.querySelector('.mm-tagline'));
+        // Labels reales de los botones (sin el min-width de 360px)
+        menuRoot.querySelectorAll('.mm-actions .mm-btn .mm-label').forEach(drawElTextToOffscreen);
+        // Bloque de partida guardada
+        drawElTextToOffscreen(menuRoot.querySelector('#menu-saves h2'));
+        menuRoot.querySelectorAll('#menu-saves-list > div').forEach((row) => {
+          const textDiv = row.querySelector('div');
+          if (textDiv) drawElTextToOffscreen(textDiv);
+          const btn = row.querySelector('button');
+          if (btn) drawElTextToOffscreen(btn);
+        });
+        // Enlaces del pie y leyenda de teclas
+        menuRoot.querySelectorAll('.mm-foot-links .mm-link').forEach(drawElTextToOffscreen);
+        menuRoot.querySelectorAll('.mm-keys > span').forEach((sp) => {
+          getTextLineRects(sp).forEach((r) => {
+            octx.fillRect(r.left, r.top + r.height * 0.22, r.width, Math.max(2, r.height * 0.56));
+          });
+        });
+
+        const data = octx.getImageData(0, 0, off.width, off.height).data;
+        const h1Pts = [];
+        const bodyPts = [];
+        const h1Rect = h1 ? h1.getBoundingClientRect() : null;
+
+        // Muestreo en rejilla uniforme de píxeles activos
+        const step = 3;
+        for (let y = 0; y < off.height; y += step) {
+          for (let x = 0; x < off.width; x += step) {
+            if (data[(y * off.width + x) * 4 + 3] > 96) {
+              const isH1 = h1Rect && x >= h1Rect.left - 2 && x <= h1Rect.right + 2 && y >= h1Rect.top - 2 && y <= h1Rect.bottom + 2;
+              if (isH1) h1Pts.push({ x, y, isH1: true });
+              else bodyPts.push({ x, y, isH1: false });
+            }
+          }
+        }
+
+        function shufflePick(arr, max) {
+          for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = arr[i];
+            arr[i] = arr[j];
+            arr[j] = tmp;
+          }
+          return arr.slice(0, max);
+        }
+
+        return shufflePick(h1Pts, 520).concat(shufflePick(bodyPts, 760));
+      };
+
+      const targets = sampleTargetsFromDOM();
+      const TOTAL = Math.max(1, targets.length);
+
+      // Origen: matriz uniforme de puntos formando la palabra "MesoBuilder" centrada en pantalla.
+      const srcOff = document.createElement('canvas');
+      srcOff.width = Math.max(1, Math.floor(w));
+      srcOff.height = Math.max(1, Math.floor(h));
+      const sctx = srcOff.getContext('2d');
+      const heroWord = h1 ? h1.textContent.trim() : 'MesoBuilder';
+      const srcFontSize = Math.min(w * 0.125, h * 0.21, 148);
+      const srcFamily = (h1Cs && h1Cs.fontFamily) ? h1Cs.fontFamily : 'Georgia, serif';
+      sctx.fillStyle = '#fff';
+      sctx.textAlign = 'center';
+      sctx.textBaseline = 'middle';
+      sctx.font = '600 ' + Math.round(srcFontSize) + 'px ' + srcFamily;
+      sctx.fillText(heroWord, w * 0.5, h * 0.5);
+
+      const srcData = sctx.getImageData(0, 0, srcOff.width, srcOff.height).data;
+      const srcPts = [];
+      let srcStep = Math.max(4, Math.round(srcFontSize / 20));
+      // Ajusta el paso para que la matriz sea uniforme y tenga suficientes puntos.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        srcPts.length = 0;
+        for (let y = 0; y < srcOff.height; y += srcStep) {
+          for (let x = 0; x < srcOff.width; x += srcStep) {
+            if (srcData[(y * srcOff.width + x) * 4 + 3] > 110) {
+              srcPts.push({ x, y });
+            }
+          }
+        }
+        if (srcPts.length >= TOTAL || srcStep <= 3) break;
+        srcStep--;
+      }
+
+      // Selección uniforme sobre la matriz de origen para conservar la forma legible de "MesoBuilder".
+      const dots = [];
+      if (srcPts.length > 0) {
+        const stride = srcPts.length / TOTAL;
+        for (let i = 0; i < TOTAL; i++) {
+          const sp = srcPts[Math.min(srcPts.length - 1, Math.floor(i * stride))];
+          dots.push({
+            sx: sp.x,
+            sy: sp.y,
+            gold: Math.random() < 0.16,
+            seed: Math.random() * Math.PI * 2
+          });
+        }
+      } else {
+        for (let i = 0; i < TOTAL; i++) {
+          dots.push({ sx: w * 0.5, sy: h * 0.5, gold: i % 6 === 0, seed: i * 0.1 });
+        }
+      }
+
+      // Emparejamiento espacial (izquierda→derecha, arriba→abajo) para un flujo orgánico y limpio.
+      const bySpatial = (a, b) => (Math.floor(a.x / 24) - Math.floor(b.x / 24)) || (a.y - b.y);
+      const sortedSrc = dots.slice().sort((a, b) => (Math.floor(a.sx / 24) - Math.floor(b.sx / 24)) || (a.sy - b.sy));
+      const sortedDst = targets.slice().sort(bySpatial);
+      for (let i = 0; i < TOTAL; i++) {
+        const d = sortedSrc[i];
+        const t = sortedDst[i];
+        d.tx = t.x;
+        d.ty = t.y;
+        d.isH1 = !!t.isH1;
+        // Velocidad y arranque aleatorios por punto (ola orgánica muy lenta de izquierda a derecha).
+        const nx = Math.min(1, Math.max(0, d.sx / w));
+        d.delay = nx * 720 + Math.random() * 880;
+        d.dur = 2200 + Math.random() * 2400;
+        // Ligero arco variado en el trayecto para que fluya como un velo vivo.
+        d.arc = (Math.random() - 0.5) * 76;
+      }
+
+      const easeInOutQuint = (t) => t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeInOutCubic = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+      const HOLD_MS = 1050;
+      const MORPH_MS = 4600;
+      const REVEAL_START_MS = HOLD_MS + 3750;
+      const TOTAL_MS = HOLD_MS + MORPH_MS + 1350;
+      const t0 = performance.now();
+      let revealed = false;
+      let done = false;
+      let rafId = 0;
+
+      const finishMorph = () => {
+        if (done) return;
+        done = true;
+        cancelAnimationFrame(rafId);
+        window.removeEventListener('keydown', onSkipMorph);
+        cv.removeEventListener('click', finishMorph);
+        menuRoot.classList.remove('is-morphing');
+        menuRoot.classList.add('is-morph-reveal');
+        try { cv.remove(); } catch (e) {}
+      };
+
+      const onSkipMorph = (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Escape') finishMorph();
+      };
+
+      cv.addEventListener('click', finishMorph, { once: true });
+      window.addEventListener('keydown', onSkipMorph);
+
+      function render(now) {
+        if (done) return;
+        const elapsed = now - t0;
+
+        if (!revealed && elapsed >= REVEAL_START_MS) {
+          revealed = true;
+          cv.style.background = 'transparent';
+          menuRoot.classList.remove('is-morphing');
+          menuRoot.classList.add('is-morph-reveal');
+        }
+
+        const fadeT = elapsed > REVEAL_START_MS
+          ? Math.min(1, (elapsed - REVEAL_START_MS) / (TOTAL_MS - REVEAL_START_MS))
+          : 0;
+        const bgAlpha = 1 - easeInOutCubic(fadeT);
+        const dotAlphaGlobal = fadeT < 0.22 ? 1 : 1 - easeOutCubic((fadeT - 0.22) / 0.78);
+
+        ctx.clearRect(0, 0, w, h);
+        if (bgAlpha > 0.002) {
+          ctx.fillStyle = 'rgba(0, 0, 0, ' + bgAlpha.toFixed(3) + ')';
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        const introAlpha = Math.min(1, elapsed / 260);
+        const shimmer = elapsed < HOLD_MS ? Math.sin(elapsed * 0.006) : 0;
+
+        for (let i = 0; i < TOTAL; i++) {
+          const d = dots[i];
+          const pRaw = (elapsed - (HOLD_MS + d.delay)) / d.dur;
+          const p = pRaw <= 0 ? 0 : (pRaw >= 1 ? 1 : easeInOutQuint(pRaw));
+
+          const arcLift = Math.sin(p * Math.PI) * d.arc;
+          const x = d.sx + (d.tx - d.sx) * p;
+          const y = d.sy + (d.ty - d.sy) * p + arcLift;
+
+          // Tamaño correlacionado con el destino: puntos pequeños en la UI, un poco mayores en el título.
+          const startR = 1.9;
+          const settleR = d.isH1 ? 3.2 : 2.1;
+          const mergeSwell = fadeT > 0 ? easeInOutCubic(fadeT) * (d.isH1 ? 5.2 : 2.8) : 0;
+          const r = startR + (settleR - startR) * p + mergeSwell;
+
+          const alive = elapsed < HOLD_MS ? (0.86 + 0.14 * Math.sin(d.seed + shimmer * 1.4)) : 1;
+          const alpha = introAlpha * dotAlphaGlobal * alive * (d.gold ? 0.92 : 0.85);
+          if (alpha <= 0.008) continue;
+
+          ctx.globalAlpha = alpha;
+          const sprite = d.gold ? spriteGold : spriteIvory;
+          const drawSize = r * 2.8;
+          ctx.drawImage(sprite, x - drawSize * 0.5, y - drawSize * 0.5, drawSize, drawSize);
+        }
+        ctx.globalAlpha = 1;
+
+        if (elapsed >= TOTAL_MS) {
+          finishMorph();
+          return;
+        }
+        rafId = requestAnimationFrame(render);
+      }
+
+      render(t0);
+      if (!done) rafId = requestAnimationFrame(render);
+    };
+
+    // Mantiene el menú oculto desde el arranque hasta que la animación de puntos lo revele.
+    const initialMenuRoot = document.getElementById('main-menu-root');
+    if (initialMenuRoot) initialMenuRoot.classList.add('is-morphing');
 
     const finish = () => {
       if (finished) return;
       finished = true;
       timers.forEach(clearTimeout);
       window.removeEventListener('keydown', skipWithKeyboard);
+      // Arrancamos el lienzo negro + matriz de puntos ANTES de retirar el splash:
+      // así el menú nunca asoma antes de la animación.
+      startDotSquareToMenuMorph();
       splashScreen.classList.add('is-finished');
       setTimeout(() => {
         try { splashScreen.remove(); } catch (e) {}
-      }, 450);
+      }, 680);
     };
 
     splashScreen.addEventListener('click', finish, { once: true });
@@ -3580,8 +4145,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     timers.push(setTimeout(() => showStage('engine'), 2800));
     timers.push(setTimeout(() => showStage('naram'), 6200));
     timers.push(setTimeout(() => showStage('legal'), 8600));
-    timers.push(setTimeout(() => splashScreen.classList.add('is-fading'), 15800));
-    timers.push(setTimeout(finish, 16250));
+    // Llamamos directamente a finish() para que el splash se funda directo en la matriz de puntos sin mostrar el menú.
+    timers.push(setTimeout(finish, 15800));
   })();
 </script>
 <!-- Sound Manager (Web Audio API) -->
