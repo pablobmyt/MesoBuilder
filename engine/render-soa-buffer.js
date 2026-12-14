@@ -189,6 +189,8 @@ export function radixSortByKey(items, keyFn) {
   }
   for (let i = 0; i < n; i++) {
     items[i] = _extScratchItems[_extOrder[i]];
+  }
+  for (let i = 0; i < n; i++) {
     _extScratchItems[i] = null;
   }
   return items;

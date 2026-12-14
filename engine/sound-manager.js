@@ -139,7 +139,7 @@ let SoundManager = (() => {
   }
 
   // Un tono cálido con envolvente suave, filtro paso bajo y leve variación orgánica.
-  function tone(freq, dur, type, vol, glide, delay) {
+  function tone(freq, dur, type, vol, glide, delay, pan) {
     try {
       const now = audioContext.currentTime + (delay || 0) / 1000;
       const durSec = Math.max(0.025, (dur || 100) / 1000);
@@ -165,7 +165,14 @@ let SoundManager = (() => {
 
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(masterBus || audioContext.destination);
+      if (pan && typeof audioContext.createStereoPanner === 'function') {
+        const panner = audioContext.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+        gain.connect(panner);
+        panner.connect(masterBus || audioContext.destination);
+      } else {
+        gain.connect(masterBus || audioContext.destination);
+      }
 
       const peakScale = (type === 'square' || type === 'sawtooth') ? 0.52 : 0.72;
       const v = Math.max(0.0001, (vol || 0.14) * peakScale * jitterVol);
@@ -179,7 +186,7 @@ let SoundManager = (() => {
   }
 
   // Ruido rosa filtrado (comparte buffer): golpes, pasos, agua, lluvia y viento cálidos.
-  function noise(dur, vol, freq, q, delay, type) {
+  function noise(dur, vol, freq, q, delay, type, pan) {
     try {
       const now = audioContext.currentTime + (delay || 0) / 1000;
       const durSec = Math.max(0.03, (dur || 100) / 1000);
@@ -197,7 +204,14 @@ let SoundManager = (() => {
       const gain = audioContext.createGain();
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(masterBus || audioContext.destination);
+      if (pan && typeof audioContext.createStereoPanner === 'function') {
+        const panner = audioContext.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+        gain.connect(panner);
+        panner.connect(masterBus || audioContext.destination);
+      } else {
+        gain.connect(masterBus || audioContext.destination);
+      }
 
       const v = Math.max(0.0001, (vol || 0.16) * 0.9);
       const attack = Math.min(0.018, durSec * 0.25);
@@ -341,15 +355,15 @@ let SoundManager = (() => {
   };
 
   // Reproduce los pasos de una receta respetando sus retrasos numéricos o `{at}`.
-  function playSteps(steps, mulVol, mulDur) {
+  function playSteps(steps, mulVol, mulDur, pan) {
     steps.forEach(step => {
       const last = step[step.length - 1];
       if (step[0] === 't') {
         const at = (last && typeof last === 'object') ? (last.at || 0) : (typeof step[6] === 'number' ? step[6] : 0);
-        tone(step[1], (step[2] || 100) * (mulDur || 1), step[3], (step[4] || 0.2) * (mulVol || 1), step[5], at);
+        tone(step[1], (step[2] || 100) * (mulDur || 1), step[3], (step[4] || 0.2) * (mulVol || 1), step[5], at, pan);
       } else {
         const at = (last && typeof last === 'object') ? (last.at || 0) : (typeof step[5] === 'number' ? step[5] : 0);
-        noise((step[1] || 100) * (mulDur || 1), (step[2] || 0.2) * (mulVol || 1), step[3], step[4], at, step[6]);
+        noise((step[1] || 100) * (mulDur || 1), (step[2] || 0.2) * (mulVol || 1), step[3], step[4], at, step[6], pan);
       }
     });
   }
@@ -404,7 +418,7 @@ let SoundManager = (() => {
       }
       _lastPlayed[soundId] = now;
       if (!ready()) return false;
-      playSteps(def.r.map(s => s.slice()), options.volume || 1, options.duration || 1);
+      playSteps(def.r.map(s => s.slice()), options.volume || 1, options.duration || 1, options.pan || 0);
       return true;
     } catch (e) {
       console.warn('[SoundManager] playSFX failed:', e);

@@ -240,28 +240,40 @@ export function createFx(deps) {
           break;
         }
       }
+      const fpCfg = (typeof window !== 'undefined' && window._mesoDbgFootprints) ? window._mesoDbgFootprints : null;
+      const fpOffX = fpCfg && Number.isFinite(fpCfg.offsetX) ? fpCfg.offsetX : 0;
+      const fpOffY = fpCfg && Number.isFinite(fpCfg.offsetY) ? fpCfg.offsetY : 0;
+      const fpSpread = fpCfg && Number.isFinite(fpCfg.spread) ? fpCfg.spread : null;
+      const side = o.side || 1;
+      const lateralX = (fpSpread !== null && Number.isFinite(o.side)) ? (side * fpSpread) : (o.offsetX || 0);
+      const fpLife = fpCfg && Number.isFinite(fpCfg.life) && fpCfg.life > 0 ? fpCfg.life : 7000;
       const bloody = now < bloodyFeetUntil;
       addGroundMark({
         kind: bloody ? 'bloody_footprint' : 'footprint',
-        x: col + (o.offsetX || 0),
-        y: row + 0.16,
+        x: col + lateralX + fpOffX,
+        y: row + 0.16 + fpOffY,
         born: now,
-        life: bloody ? 5200 : 7000,
+        life: bloody ? Math.max(1000, Math.round(fpLife * 0.74)) : fpLife,
         dir: o.dir || (getPlayer() && getPlayer().dir) || 'down',
-        side: o.side || 1,
+        side,
         seed: Math.random() * 1000,
-        color: bloody ? '#702020' : footprintColor(biome)
+        color: bloody ? '#702020' : footprintColor(biome),
+        _preview: !!o.preview
       });
-      const colors = BIOME_DUST[biome] || PALETTE.dust;
-      burst(col + (o.offsetX || 0), row + 0.28, {
-        count: o.sprint ? 4 : 2,
-        colors,
-        speed: o.sprint ? 0.03 : 0.018,
-        life: o.sprint ? 460 : 380,
-        size: o.sprint ? 1.9 : 1.5,
-        gravity: 0.008,
-        jitter: 0.12
-      });
+      const dustEnabled = !fpCfg || fpCfg.dustEnabled !== false;
+      if (dustEnabled && !o.noDust) {
+        const dustScale = fpCfg && Number.isFinite(fpCfg.dustScale) ? Math.max(0.2, Math.min(3, fpCfg.dustScale)) : 1;
+        const colors = BIOME_DUST[biome] || PALETTE.dust;
+        burst(col + lateralX + fpOffX, row + 0.28 + fpOffY, {
+          count: o.sprint ? 4 : 2,
+          colors,
+          speed: o.sprint ? 0.03 : 0.018,
+          life: o.sprint ? 460 : 380,
+          size: (o.sprint ? 1.9 : 1.5) * dustScale,
+          gravity: 0.008,
+          jitter: 0.12
+        });
+      }
     } catch (e) {}
   }
 
@@ -477,9 +489,14 @@ export function createFx(deps) {
         continue;
       }
 
+      const fpCfg = (typeof window !== 'undefined' && window._mesoDbgFootprints) ? window._mesoDbgFootprints : null;
+      const fpScale = fpCfg && Number.isFinite(fpCfg.scale) ? clamp(fpCfg.scale, 0.2, 4) : 1;
+      const fpLenScale = fpCfg && Number.isFinite(fpCfg.lengthScale) ? clamp(fpCfg.lengthScale, 0.3, 3) : 1;
+      const fpWidScale = fpCfg && Number.isFinite(fpCfg.widthScale) ? clamp(fpCfg.widthScale, 0.3, 3) : 1;
+      const fpAlpha = fpCfg && Number.isFinite(fpCfg.alpha) ? clamp(fpCfg.alpha, 0.05, 1) : 0.42;
       const bloody = mark.kind === 'bloody_footprint';
-      const fade = Math.max(0, 1 - age);
-      ctx.globalAlpha = fade * (bloody ? 0.78 : 0.42);
+      const fade = mark._preview ? 1 : Math.max(0, 1 - age);
+      ctx.globalAlpha = fade * (bloody ? Math.max(0.5, fpAlpha * 1.6) : fpAlpha);
       ctx.fillStyle = mark.color || '#625a4d';
       let angle = 0;
       const dir = String(mark.dir || 'down');
@@ -489,8 +506,8 @@ export function createFx(deps) {
         let to = worldToScreen(mark.x + v[0], mark.y + v[1]);
         angle = Math.atan2(to.y - sc.y, to.x - sc.x) - Math.PI / 2;
       }
-      const length = Math.max(2.5, tile * (bloody ? 0.16 : 0.14));
-      const width = Math.max(1.5, tile * 0.075);
+      const length = Math.max(1.5, tile * (bloody ? 0.16 : 0.14) * fpScale * fpLenScale);
+      const width = Math.max(1.0, tile * 0.075 * fpScale * fpWidScale);
       ctx.save();
       ctx.translate(sc.x, sc.y);
       ctx.rotate(angle);
@@ -537,6 +554,33 @@ export function createFx(deps) {
     ctx.restore();
   }
 
+  function previewFootsteps(col, row, dir) {
+    try {
+      clearFootstepPreview();
+      const d = dir || (getPlayer() && getPlayer().dir) || 'down';
+      const stepVec = d === 'left' ? [1, 0] : d === 'right' ? [-1, 0] : d === 'up' ? [0, 1] : [0, -1];
+      const fpCfg = (typeof window !== 'undefined' && window._mesoDbgFootprints) ? window._mesoDbgFootprints : null;
+      const spread = fpCfg && Number.isFinite(fpCfg.spread) ? fpCfg.spread : 0.17;
+      for (let i = 0; i < 4; i++) {
+        const side = (i % 2 === 0) ? -1 : 1;
+        onFootstep(col + stepVec[0] * (i * 0.55), row + stepVec[1] * (i * 0.55), {
+          offsetX: side * spread,
+          side,
+          dir: d,
+          water: false,
+          noDust: true,
+          preview: true
+        });
+      }
+    } catch (e) {}
+  }
+
+  function clearFootstepPreview() {
+    for (let i = groundMarks.length - 1; i >= 0; i--) {
+      if (groundMarks[i] && groundMarks[i]._preview) groundMarks.splice(i, 1);
+    }
+  }
+
   function clear() {
     for (let i = 0; i < parts.length; i++) particlePool.release(parts[i]);
     parts.length = 0;
@@ -548,6 +592,7 @@ export function createFx(deps) {
     spawn, burst, update, draw, drawGround, clear,
     shake, shakeOffset,
     onWeaponHit, onChopStart, onChopped, onPickup, onFootstep, onBloodSpill,
+    previewFootsteps, clearFootstepPreview,
     onAmbientTree,
     get count() { return parts.length; },
     get groundCount() { return groundMarks.length; },

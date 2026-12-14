@@ -53,6 +53,7 @@
     }
   }
 
+  let _persistTimer = 0;
   function persist() {
     try {
       if (!window.MesoDialogue || typeof window.MesoDialogue.exportState !== 'function') return false;
@@ -64,6 +65,42 @@
       console.warn('[NARAM] No se pudo guardar la memoria experimental.', e);
       return false;
     }
+  }
+  function persistDebounced() {
+    if (_persistTimer) clearTimeout(_persistTimer);
+    _persistTimer = setTimeout(() => { _persistTimer = 0; persist(); }, 400);
+  }
+  function currentEra() {
+    return ['mesopotamia', 'medieval', 'urss'].includes(window._currentEpoch)
+      ? window._currentEpoch
+      : 'mesopotamia';
+  }
+  function buildLiveContext(playerName) {
+    let timeLabel = '', dateLabel = '', weatherLabel = '';
+    try {
+      if (typeof window.dayHour === 'number' && Number.isFinite(window.dayHour)) {
+        const hh = Math.floor(window.dayHour) % 24;
+        const mm = Math.floor((window.dayHour - Math.floor(window.dayHour)) * 60);
+        timeLabel = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+      }
+      if (typeof window.dayCount === 'number' && Number.isFinite(window.dayCount)) {
+        dateLabel = 'Día ' + window.dayCount;
+      }
+      const wState = (window.MESO_CLIMA && window.MESO_CLIMA.estado && window.MESO_CLIMA.estado().atmosfera) || window._weatherState;
+      if (wState && wState.label) weatherLabel = String(wState.label);
+    } catch (e) {}
+    return {
+      playerName: playerName,
+      timeLabel,
+      dateLabel,
+      weather: weatherLabel,
+      locations: {},
+      npcStatuses: {},
+      availableQuests: []
+    };
+  }
+  function playerIdOf(playerName) {
+    return String(playerName || 'adapa').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'adapa';
   }
 
   function stableInstanceId(npc) {
@@ -81,30 +118,21 @@
     const cleanText = String(text || '').trim();
     if (!cleanText) return null;
     const npcId = archetype(npc);
-    const era = ['mesopotamia', 'medieval', 'urss'].includes(window._currentEpoch)
-      ? window._currentEpoch
-      : 'mesopotamia';
+    const era = currentEra();
     const playerName = typeof window.nombreDelJugador === 'function' ? window.nombreDelJugador() : 'Adapa';
+    const playerId = playerIdOf(playerName);
     const instanceId = stableInstanceId(npc);
-    const context = {
-      playerName: playerName,
-      timeLabel: '',
-      dateLabel: '',
-      weather: '',
-      locations: {},
-      npcStatuses: {},
-      availableQuests: []
-    };
+    const context = buildLiveContext(playerName);
     try {
       const result = window.MesoDialogue.reply({
         npcId,
         instanceId,
-        playerId: 'adapa',
+        playerId,
         era,
         text: cleanText,
         context
       });
-      persist();
+      persistDebounced();
       return result && typeof result.text === 'string' ? result : null;
     } catch (e) {
       console.warn('[NARAM] Respuesta descartada por una petición inválida.', e);
@@ -115,11 +143,12 @@
   function recordEvent(npc, eventName, details) {
     if (!enabled || !window.MesoDialogue || typeof window.MesoDialogue.recordEvent !== 'function') return false;
     try {
-      window.MesoDialogue.recordEvent(archetype(npc), window._currentEpoch || 'mesopotamia', eventName, Object.assign({
+      const playerName = typeof window.nombreDelJugador === 'function' ? window.nombreDelJugador() : 'Adapa';
+      window.MesoDialogue.recordEvent(archetype(npc), currentEra(), eventName, Object.assign({
         instanceId: stableInstanceId(npc),
-        playerId: 'adapa'
+        playerId: playerIdOf(playerName)
       }, details || {}));
-      persist();
+      persistDebounced();
       return true;
     } catch (e) {
       console.warn('[NARAM] No se pudo registrar el evento.', e);

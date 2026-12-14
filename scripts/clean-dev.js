@@ -28,42 +28,50 @@ try {
   }
 } catch (e) {}
 
-// ── 2. Datos de usuario de Electron (partidas, localStorage, cachés) ──────
-// SÓLO con --hard: aquí viven las partidas guardadas.
+// ── 2. Datos de usuario de Tauri v2 (WebView2) y legacy Electron ───────────
+// SÓLO con --hard: aquí viven las partidas guardadas y toda la caché de WebView2.
 if (duro) {
-  try {
-    const datos = path.join(os.homedir(), 'AppData', 'Roaming', 'mesobuilder');
-    if (fs.existsSync(datos)) {
-      try {
-        fs.rmSync(datos, { recursive: true, force: true });
-        cleaned++;
-        console.log('[clean-dev] Borrados los datos de Electron: ' + datos);
-      } catch (e) {
-        console.warn('[clean-dev] No he podido borrar todo: ' + e.message);
-        const subdirs = ['Cache', 'Code Cache', 'GPUCache', 'Local Storage', 'Session Storage', 'IndexedDB', 'blob_storage'];
-        for (const sub of subdirs) {
-          try {
-            const p = path.join(datos, sub);
-            if (fs.existsSync(p)) { fs.rmSync(p, { recursive: true, force: true }); cleaned++; }
-          } catch (e2) {}
+  const dirs = [
+    path.join(os.homedir(), 'AppData', 'Local', 'com.pablobmyt.mesobuilder'),
+    path.join(os.homedir(), 'AppData', 'Roaming', 'com.pablobmyt.mesobuilder'),
+    path.join(os.homedir(), 'AppData', 'Roaming', 'mesobuilder')
+  ];
+  for (const datos of dirs) {
+    try {
+      if (fs.existsSync(datos)) {
+        try {
+          fs.rmSync(datos, { recursive: true, force: true });
+          cleaned++;
+          console.log('[clean-dev] Borrada caché/datos: ' + datos);
+        } catch (e) {
+          console.warn('[clean-dev] No he podido borrar todo en ' + datos + ': ' + e.message);
+          const subdirs = ['EBWebView', 'Cache', 'Code Cache', 'GPUCache', 'Local Storage', 'Session Storage', 'IndexedDB', 'blob_storage'];
+          for (const sub of subdirs) {
+            try {
+              const p = path.join(datos, sub);
+              if (fs.existsSync(p)) { fs.rmSync(p, { recursive: true, force: true }); cleaned++; }
+            } catch (e2) {}
+          }
         }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 }
 
-// ── 3. Artefactos de empaquetado (`dist/`) ────────────────────────────────
+// ── 3. Artefactos de empaquetado (`dist/` y `dist-tauri/`) ─────────────────
 if (duro || soloDist) {
-  try {
-    const dist = path.join(ROOT, 'dist');
-    if (fs.existsSync(dist)) {
-      try {
-        fs.rmSync(dist, { recursive: true, force: true });
-        cleaned++;
-        console.log('[clean-dev] Borrado dist/');
-      } catch (e) { console.warn('[clean-dev] No he podido borrar dist: ' + e.message); }
-    }
-  } catch (e) {}
+  for (const name of ['dist', 'dist-tauri']) {
+    try {
+      const dist = path.join(ROOT, name);
+      if (fs.existsSync(dist)) {
+        try {
+          fs.rmSync(dist, { recursive: true, force: true });
+          cleaned++;
+          console.log('[clean-dev] Borrado ' + name + '/');
+        } catch (e) { console.warn('[clean-dev] No he podido borrar ' + name + ': ' + e.message); }
+      }
+    } catch (e) {}
+  }
 }
 
 console.log('[clean-dev] ' + cleaned + ' cosas borradas' +

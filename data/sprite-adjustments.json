@@ -1,139 +1,112 @@
 {
-  "version": 1,
-  "generatedBy": "MesoBuilder debug tools",
-  "savedAt": "2026-12-09T22:06:51.268Z",
-  "sprites": {},
   "buildings": {
-    "granary": {
-      "scale": 1.99,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": null
-    },
-    "hut": {
-      "scale": 3,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": {
-        "x": -0.4293722416551816,
-        "y": -0.9610925116976773,
-        "w": 1.6875,
-        "h": 1.84375
-      }
-    },
-    "reed_hut": {
-      "scale": 2.2,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": {
-        "x": -0.3672259345617704,
-        "y": -0.15251836951069891,
-        "w": 1.7125,
-        "h": 1.21875
-      }
-    },
-    "house_small": {
-      "scale": 2.35,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": null
-    },
-    "market": {
-      "scale": 3,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": {
-        "x": -0.48211328453806046,
-        "y": -0.08987875860188253,
-        "w": 2,
-        "h": 0.9862209409908697
-      }
-    },
     "farm": {
-      "scale": 2.99,
+      "hitbox": null,
       "offsetX": 0,
       "offsetY": 0,
-      "hitbox": {
-        "x": -1,
-        "y": 0,
-        "w": 2,
-        "h": 1.066298126677875
-      }
+      "scale": 2.99
     },
-    "mesopotamian_baths": {
-      "scale": 2.38,
+    "granary": {
+      "hitbox": null,
       "offsetX": 0,
       "offsetY": 0,
-      "hitbox": {
-        "x": -0.3036027385150377,
-        "y": -0.6811868939270892,
-        "w": 1.9083293435632824,
-        "h": 1.681186893927089
-      }
+      "scale": 1.99
     },
     "house": {
-      "scale": 2.25,
+      "hitbox": null,
       "offsetX": 0,
       "offsetY": 0,
-      "hitbox": null
-    },
-    "pottery": {
-      "scale": 7.27,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": null
-    },
-    "mesopotamian_house": {
-      "scale": 2.47,
-      "offsetX": 0.275,
-      "offsetY": -0.02,
-      "hitbox": null
-    },
-    "ziggurat": {
-      "scale": 0.88,
-      "offsetX": -0.375,
-      "offsetY": -0.075,
-      "hitbox": null
-    },
-    "observatory": {
-      "scale": 3,
-      "offsetX": 0.135,
-      "offsetY": 0.085,
-      "hitbox": {
-        "x": 0,
-        "y": 0,
-        "w": 2,
-        "h": 1.2443100812903025
-      }
-    },
-    "mesopotamian_villa_detailed": {
-      "scale": 3.69,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": {
-        "x": -0.6314593658212929,
-        "y": 0.07747315570747858,
-        "w": 2,
-        "h": 0.9837852761973085
-      }
-    },
-    "soviet_block": {
-      "scale": 1,
-      "offsetX": 0,
-      "offsetY": 0,
-      "hitbox": null
+      "scale": 2.25
     },
     "house_garden": {
-      "scale": 3,
+      "hitbox": null,
       "offsetX": 0.255,
       "offsetY": -0.05,
-      "hitbox": {
-        "x": -0.23438887812076245,
-        "y": 0.4231703169745515,
-        "w": 2.966666666666667,
-        "h": 0.6208333333333333
-      }
+      "scale": 3
+    },
+    "house_small": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 2.35
+    },
+    "hut": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 3
+    },
+    "market": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 3
+    },
+    "mesopotamian_baths": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 2.38
+    },
+    "mesopotamian_house": {
+      "hitbox": null,
+      "offsetX": 0.275,
+      "offsetY": -0.02,
+      "scale": 2.47
+    },
+    "mesopotamian_villa_detailed": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 3.69
+    },
+    "observatory": {
+      "hitbox": null,
+      "offsetX": 0.135,
+      "offsetY": 0.085,
+      "scale": 3
+    },
+    "pottery": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 7.27
+    },
+    "reed_hut": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 2.2
+    },
+    "soviet_block": {
+      "hitbox": null,
+      "offsetX": 0,
+      "offsetY": 0,
+      "scale": 5.09
+    },
+    "ziggurat": {
+      "hitbox": null,
+      "offsetX": -0.375,
+      "offsetY": -0.075,
+      "scale": 0.88
     }
   },
-  "entities": {}
+  "entities": {},
+  "footprints": {
+    "alpha": 0.42,
+    "dustEnabled": true,
+    "dustScale": 1,
+    "lengthScale": 0.6,
+    "life": 10000,
+    "offsetX": 0.23,
+    "offsetY": 0.8,
+    "scale": 1.3,
+    "spread": 0.17,
+    "stepGap": 0.24,
+    "widthScale": 1
+  },
+  "generatedBy": "MesoBuilder debug tools",
+  "savedAt": "2026-12-14T10:15:56.796Z",
+  "sprites": {},
+  "version": 1
 }

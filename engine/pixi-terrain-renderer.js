@@ -55,7 +55,19 @@ function isEnabled() {
 function beginFrame(options) {
   if (spriteRenderer) spriteRenderer.reset();
   for (const record of overviewLayers.values()) record.sprite.visible = false;
-  if (!canUse(options)) return false;
+  if (!canUse(options)) {
+    // Diagnóstico barato: dice POR QUÉ el fotograma no usa Pixi (se consulta
+    // desde MESO_PIXI.status() y desde la consola).
+    try {
+      window._pixiBeginBlocked = {
+        enabled, failed, app: !!app,
+        interior: options.interior === true,
+        overlay: options.overlay === true
+      };
+    } catch (e) {}
+    return false;
+  }
+  window._pixiBeginBlocked = null;
   frameTerrain = [];
   for (const record of chunkSprites.values()) record.sprite.visible = false;
   for (const record of fullTerrainSprites.values()) record.sprite.visible = false;
@@ -422,12 +434,20 @@ function compose(options) {
 }
 
 function status() {
+  // En la vista lejana el terreno y los objetos fijos no van por chunks: son
+  // capas completas. Se listan aquí para que el diagnóstico no diga "pending".
+  const overviewVisible = [];
+  for (const [id, record] of overviewLayers) {
+    if (record.sprite.visible) overviewVisible.push(id);
+  }
   return {
     enabled,
     ready: !!app,
     failed,
     chunks: frameTerrain.length,
-    terrainMode: fullTerrainCanvas ? 'full-cache' : (frameTerrain.length ? 'chunks' : 'pending'),
+    overview: overviewVisible,
+    terrainMode: fullTerrainCanvas ? 'full-cache'
+      : (frameTerrain.length ? 'chunks' : (overviewVisible.length ? 'overview' : 'pending')),
     fullTerrainTiles: fullTerrainSprites.size,
     foreground: false,
     world: spriteRenderer ? spriteRenderer.status() : null,

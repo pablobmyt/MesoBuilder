@@ -21,12 +21,20 @@ const POSSIBLE_EVENTS = [
   { id: 'locusts', title: 'Langostas', desc: 'Una nube de langostas devora parte de la cosecha local.', impact: { resource: 'wheat', amount: 10, duration: 28 } },
   { id: 'raiders', title: 'Saqueadores', desc: 'Bandidos saquean el almacén y huyen cargados con sacos de materiales.', impact: { resource: 'brick', amount: 8 } },
   // `duration` del festival en SEGUNDOS: la gente se queda celebrando en la plaza.
-  { id: 'festival', title: 'Festival', desc: 'La ciudad celebra: felicidad y poblaci\u00f3n crece ligeramente.', impact: { population: 2, duration: 60 } }
+  { id: 'festival', title: 'Festival', desc: 'La ciudad celebra: felicidad y poblaci\u00f3n crece ligeramente.', impact: { population: 2, duration: 60 } },
+  // Eventos orgánicos, graciosos y delirantes para dar vida al mundo.
+  { id: 'caravan_windfall', title: 'Caravana perdida', desc: 'Un mercader despistado confunde tu aldea con Babilonia y descarga regalos antes de darse cuenta.', impact: { reward: { wheat: 8, brick: 4 } } },
+  { id: 'goat_coup', title: 'La rebelión de las cabras', desc: 'Tres cabras con aire sindical han ocupado el granero. Negocian con cebada.', impact: { resource: 'wheat', amount: 4, xp: 4 } },
+  { id: 'drunk_prophet', title: 'El profeta borracho', desc: 'Un supuesto vidente anuncia que el Éufrates recitará poesía el jueves. El pueblo se apunta por si acaso.', impact: { population: 1, xp: 3 } },
+  { id: 'meteor_clay', title: 'Lluvia de adobes', desc: 'Un carro de alfarero vuelca desde la loma y los adobes ruedan hasta la plaza.', impact: { reward: { brick: 6 } } },
+  { id: 'frog_chorus', title: 'Concierto de ranas', desc: 'Miles de ranas montan un recital en el canal. Nadie duerme, pero todos se parten de risa.', impact: { heal: 10, xp: 2 } },
+  { id: 'lost_sandal', title: 'La sandalia sagrada', desc: 'Un aldeano halla una sandalia izquierda y jura que perteneció a Gilgamesh. Empieza el debate teológico.', impact: { xp: 6 } }
 ];
 
 function randInt(max) { return Math.floor(Math.random() * max); }
 
 const EventManager = {
+  events: POSSIBLE_EVENTS,
   init() {
     _lastTick = performance.now();
     _acc = 0;

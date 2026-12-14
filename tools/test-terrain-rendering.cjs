@@ -115,7 +115,7 @@ async function testTerrainTextures() {
   context.window.MESO_PIXI.enable();
   assert.equal(context.isEnabled(), true);
   const app = vm.runInNewContext('app', context);
-  assert.equal(app.stage.children.length, 3, 'Pixi debe separar cielo, terreno y sprites, sin capturas antiguas');
+  assert.equal(app.stage.children.length, 4, 'Pixi debe separar cielo, terreno, vista general y sprites, sin capturas antiguas');
   const nativeContext = {};
   assert.equal(context.beginSprites(nativeContext, 800, 600, { zoom: 0.10 }), nativeContext,
     'La vista cercana debe mantener el contexto Canvas original, sin el coste del adaptador');

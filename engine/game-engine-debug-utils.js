@@ -62,6 +62,8 @@ export function createDebugTools(deps) {
     pickCycle: { key: '', index: 0, at: 0 },
     spawnKey: '',
     spawnMode: false,
+    flamePlaceMode: false,
+    selectedFlameIdx: 0,
     // ── Estructuras / conjuntos ──
     structSel: '',
     structDraftText: '',
@@ -74,8 +76,67 @@ export function createDebugTools(deps) {
 
   // Ajustes por clave de sprite (afectan a TODAS las instancias)
   const spriteAdjust = {};
-  // Ajustes por tipo de edificio
+  // Ajustes por tipo de edificio (escala, offset, hitbox, flames ornamentales)
   const buildingAdjust = {};
+  // Ajustes de pisadas del personaje
+  const FOOTPRINT_DEFAULTS = {
+    scale: 1,
+    lengthScale: 1,
+    widthScale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    spread: 0.17,
+    alpha: 0.42,
+    life: 7000,
+    stepGap: 0.24,
+    dustEnabled: true,
+    dustScale: 1
+  };
+  let footprintAdjust = { ...FOOTPRINT_DEFAULTS };
+
+  function normalizeFootprints(v) {
+    if (!v || typeof v !== 'object') return { ...FOOTPRINT_DEFAULTS };
+    return {
+      scale: clamp(num(v.scale, FOOTPRINT_DEFAULTS.scale), 0.2, 4),
+      lengthScale: clamp(num(v.lengthScale, FOOTPRINT_DEFAULTS.lengthScale), 0.3, 3),
+      widthScale: clamp(num(v.widthScale, FOOTPRINT_DEFAULTS.widthScale), 0.3, 3),
+      offsetX: clamp(num(v.offsetX, FOOTPRINT_DEFAULTS.offsetX), -0.8, 0.8),
+      offsetY: clamp(num(v.offsetY, FOOTPRINT_DEFAULTS.offsetY), -0.8, 0.8),
+      spread: clamp(num(v.spread, FOOTPRINT_DEFAULTS.spread), 0, 0.5),
+      alpha: clamp(num(v.alpha, FOOTPRINT_DEFAULTS.alpha), 0.05, 1),
+      life: Math.round(clamp(num(v.life, FOOTPRINT_DEFAULTS.life), 1000, 30000)),
+      stepGap: clamp(num(v.stepGap, FOOTPRINT_DEFAULTS.stepGap), 0.08, 0.6),
+      dustEnabled: v.dustEnabled !== false,
+      dustScale: clamp(num(v.dustScale, FOOTPRINT_DEFAULTS.dustScale), 0.2, 3)
+    };
+  }
+
+  function hasCustomFootprints() {
+    return Object.keys(FOOTPRINT_DEFAULTS).some(k => footprintAdjust[k] !== FOOTPRINT_DEFAULTS[k]);
+  }
+
+  const FLAME_COLORS = new Set(['fire', 'blue', 'green', 'purple', 'white']);
+  function normalizeFlame(v, idx = 0) {
+    if (!v || typeof v !== 'object') return null;
+    const color = FLAME_COLORS.has(v.color) ? v.color : 'fire';
+    return {
+      id: typeof v.id === 'string' && v.id ? v.id : ('flame_' + (idx + 1)),
+      offsetX: clamp(num(v.offsetX, 0.5), -0.5, 1.5),
+      offsetY: clamp(num(v.offsetY, 0.25), -0.5, 1.5),
+      scale: clamp(num(v.scale, 1), 0.15, 5),
+      intensity: clamp(num(v.intensity, 1), 0.1, 1.5),
+      speed: clamp(num(v.speed, 1), 0.2, 4),
+      color,
+      glow: v.glow !== false,
+      smoke: v.smoke !== false,
+      brazier: !!v.brazier
+    };
+  }
+  function normalizeFlames(list) {
+    if (!Array.isArray(list)) return null;
+    const out = list.map((f, i) => normalizeFlame(f, i)).filter(Boolean);
+    return out.length ? out : null;
+  }
 
   const api = {
     ready: false,
@@ -325,6 +386,7 @@ export function createDebugTools(deps) {
     try { window._mesoDbgSprite = Object.keys(spriteAdjust).length ? spriteAdjust : null; } catch (e) {}
     try { window._mesoDbgBuilding = Object.keys(buildingAdjust).length ? buildingAdjust : null; } catch (e) {}
     try { window._mesoDbgHitbox = Object.keys(buildingAdjust).length ? buildingAdjust : null; } catch (e) {}
+    try { window._mesoDbgFootprints = hasCustomFootprints() ? { ...footprintAdjust } : null; } catch (e) {}
     try { window._mesoDbgPrecise = !!(state.enabled ? state.precise : window._mesoDbgPrecise); } catch (e) {}
   }
 
@@ -353,6 +415,7 @@ export function createDebugTools(deps) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         sprites: spriteAdjust,
         buildings: buildingAdjust,
+        footprints: hasCustomFootprints() ? footprintAdjust : null,
         savedAt: new Date().toISOString()
       }));
     } catch (e) {}
@@ -399,6 +462,7 @@ export function createDebugTools(deps) {
       if (opts.replace) {
         for (const k of Object.keys(spriteAdjust)) delete spriteAdjust[k];
         for (const k of Object.keys(buildingAdjust)) delete buildingAdjust[k];
+        footprintAdjust = { ...FOOTPRINT_DEFAULTS };
       }
       if (sprites) {
         for (const k of Object.keys(sprites)) {
@@ -415,13 +479,18 @@ export function createDebugTools(deps) {
       if (buildings) {
         for (const k of Object.keys(buildings)) {
           const v = buildings[k] || {};
+          const flames = normalizeFlames(v.flames);
           buildingAdjust[k] = {
             scale: Math.max(0.1, num(v.scale, 1)),
             offsetX: clamp(num(v.offsetX, 0), -2, 2),
             offsetY: clamp(num(v.offsetY, 0), -2, 2),
-            hitbox: normalizeHitbox(v.hitbox)
+            hitbox: normalizeHitbox(v.hitbox),
+            ...(flames ? { flames } : {})
           };
         }
+      }
+      if (src.footprints && typeof src.footprints === 'object') {
+        footprintAdjust = normalizeFootprints(src.footprints);
       }
       const entityAdjustments = src.entities || null;
       if (entityAdjustments) {
@@ -448,14 +517,16 @@ export function createDebugTools(deps) {
   }
 
   function exportJSON() {
-    return JSON.stringify({
+    const out = {
       version: 1,
       generatedBy: 'MesoBuilder debug tools',
       savedAt: new Date().toISOString(),
       sprites: spriteAdjust,
       buildings: buildingAdjust,
       entities: collectEntityAdjustments()
-    }, null, 2);
+    };
+    if (hasCustomFootprints()) out.footprints = { ...footprintAdjust };
+    return JSON.stringify(out, null, 2);
   }
 
   function importJSON(text) {
@@ -512,6 +583,10 @@ export function createDebugTools(deps) {
   function resetAll(opts = {}) {
     for (const k of Object.keys(spriteAdjust)) delete spriteAdjust[k];
     for (const k of Object.keys(buildingAdjust)) delete buildingAdjust[k];
+    footprintAdjust = { ...FOOTPRINT_DEFAULTS };
+    state.flamePlaceMode = false;
+    state.selectedFlameIdx = 0;
+    try { if (deps.clearFootstepPreview) deps.clearFootstepPreview(); } catch (e) {}
     for (const c of activeCollections()) {
       for (const ref of c.list) { if (ref && ref._dbg) delete ref._dbg; }
     }
@@ -544,6 +619,8 @@ export function createDebugTools(deps) {
         state.pausedBackup = null;
         state.drag = null;
         state.hover = null;
+        state.flamePlaceMode = false;
+        try { if (deps.clearFootstepPreview) deps.clearFootstepPreview(); } catch (e) {}
         if (dom.panel) dom.panel.style.display = 'none';
         if (dom.overlay) dom.overlay.style.display = 'none';
         try { if (window._refreshTimeWidget) window._refreshTimeWidget(); } catch (e) {}
@@ -756,6 +833,25 @@ export function createDebugTools(deps) {
       const col = Math.floor(world.x), row = Math.floor(world.y);
       const candidates = [];
 
+      // personaje jugador
+      try {
+        const pl = eng().player;
+        if (pl && typeof pl === 'object') {
+          const pa = entityAnchor(pl);
+          const pfr = entityFrame(pl);
+          const pNear = Math.hypot((pa.x + 0.5) - world.x, (pa.y + 0.6) - world.y);
+          const insideP = !!pfr && canvasX >= pfr.x - 4 && canvasX <= pfr.x + pfr.w + 4 &&
+                                   canvasY >= pfr.y - 4 && canvasY <= pfr.y + pfr.h + 4;
+          if (insideP || (!opts.loose && pNear <= 0.65)) {
+            candidates.push({
+              type: 'player', ref: pl, collection: 'player',
+              label: 'jugador · personaje',
+              distance: pNear
+            });
+          }
+        }
+      } catch (e) {}
+
       // edificios (footprint)
       try {
         const cell = deps.getCellInfo(col, row);
@@ -806,8 +902,8 @@ export function createDebugTools(deps) {
       }
       if (!candidates.length) return null;
       candidates.sort((a, b) => {
-        // edificios primero si el clic está claramente dentro (suelen ser el objetivo)
-        const order = { building: 0, entity: 1 };
+        // jugador primero si está justo bajo el cursor, luego edificios y entidades
+        const order = { player: 0, building: 1, entity: 2 };
         const d = (order[a.type] - order[b.type]);
         if (d !== 0) return d;
         return a.distance - b.distance;
@@ -829,7 +925,94 @@ export function createDebugTools(deps) {
 
   function setSelection(info) {
     state.selected = info || null;
+    if (!info || info.type !== 'building') state.flamePlaceMode = false;
+    state.selectedFlameIdx = 0;
     try { refreshPanel(); } catch (e) {}
+  }
+
+  function triggerFootstepPreview() {
+    try {
+      const pl = eng().player;
+      if (!pl || !deps.previewFootsteps) return;
+      deps.previewFootsteps(pl.x, pl.y, pl.dir || 'down');
+      try { deps.render(); } catch (e) {}
+    } catch (e) {}
+  }
+
+  function setFootprintField(field, rawValue) {
+    if (field === 'dustEnabled') {
+      footprintAdjust.dustEnabled = !!rawValue;
+    } else if (field === 'life') {
+      footprintAdjust.life = Math.round(clamp(num(rawValue, FOOTPRINT_DEFAULTS.life), 1000, 30000));
+    } else {
+      const limits = {
+        scale: [0.2, 4], lengthScale: [0.3, 3], widthScale: [0.3, 3],
+        offsetX: [-0.8, 0.8], offsetY: [-0.8, 0.8], spread: [0, 0.5],
+        alpha: [0.05, 1], stepGap: [0.08, 0.6], dustScale: [0.2, 3]
+      };
+      const [lo, hi] = limits[field] || [-2, 2];
+      footprintAdjust[field] = clamp(num(rawValue, FOOTPRINT_DEFAULTS[field]), lo, hi);
+    }
+    syncGlobals();
+    persist();
+    triggerFootstepPreview();
+  }
+
+  function selectedBuildingFlames(create = false) {
+    const sel = state.selected;
+    if (!sel || sel.type !== 'building' || !sel.building) return null;
+    const type = sel.building.type;
+    const obj = buildingAdjust[type] || (create ? ensureBuildingAdjust(type) : null);
+    if (!obj) return null;
+    if (create && !Array.isArray(obj.flames)) obj.flames = [];
+    return Array.isArray(obj.flames) ? obj.flames : null;
+  }
+
+  function addFlameToBuilding(offsetX = 0.5, offsetY = 0.25) {
+    const flames = selectedBuildingFlames(true);
+    if (!flames) return;
+    const fl = normalizeFlame({
+      id: 'flame_' + (flames.length + 1),
+      offsetX: clamp(num(offsetX, 0.5), -0.5, 1.5),
+      offsetY: clamp(num(offsetY, 0.25), -0.5, 1.5),
+      scale: 1,
+      intensity: 1,
+      speed: 1,
+      color: 'fire',
+      glow: true,
+      smoke: true,
+      brazier: false
+    }, flames.length);
+    flames.push(fl);
+    state.selectedFlameIdx = flames.length - 1;
+    syncGlobals();
+    persist();
+    refreshPanel();
+    try { deps.render(); } catch (e) {}
+    deps.notify('Llama ornamental añadida.');
+  }
+
+  function setFlameField(field, rawValue) {
+    const flames = selectedBuildingFlames(false);
+    if (!flames || !flames.length) return;
+    const idx = clamp(state.selectedFlameIdx, 0, flames.length - 1);
+    const fl = flames[idx];
+    if (!fl) return;
+    if (field === 'color') {
+      fl.color = FLAME_COLORS.has(rawValue) ? rawValue : 'fire';
+    } else if (field === 'glow' || field === 'smoke' || field === 'brazier') {
+      fl[field] = !!rawValue;
+    } else {
+      const limits = {
+        offsetX: [-0.5, 1.5], offsetY: [-0.5, 1.5],
+        scale: [0.15, 5], intensity: [0.1, 1.5], speed: [0.2, 4]
+      };
+      const [lo, hi] = limits[field] || [-1, 2];
+      fl[field] = clamp(num(rawValue, fl[field]), lo, hi);
+    }
+    syncGlobals();
+    persist();
+    try { deps.render(); } catch (e) {}
   }
 
   // ── Movimiento ────────────────────────────────────────────────────────────
@@ -1126,6 +1309,16 @@ export function createDebugTools(deps) {
       ev.stopPropagation();
       ev.preventDefault();
       if (state.spawnMode && !ev.altKey) { spawnAt(p.x, p.y); return; }
+      if (state.flamePlaceMode && state.selected && state.selected.type === 'building' && state.selected.building && !ev.altKey) {
+        const bf = buildingFrame(state.selected.building);
+        if (bf && bf.w > 1 && bf.h > 1) {
+          const ox = clamp((p.x - bf.x) / bf.w, -0.5, 1.5);
+          const oy = clamp((p.y - bf.y) / bf.h, -0.5, 1.5);
+          state.flamePlaceMode = false;
+          addFlameToBuilding(Number(ox.toFixed(3)), Number(oy.toFixed(3)));
+          return;
+        }
+      }
       const hit = pickAt(p.x, p.y, { cycle: !!ev.altKey });
       state.lastPick = { label: hit ? hit.label : null, at: [Math.round(p.x), Math.round(p.y)], movedFrom: state.cursor ? [state.cursor.col, state.cursor.row] : null };
       setSelection(hit);
@@ -1134,7 +1327,7 @@ export function createDebugTools(deps) {
           sel: hit,
           startCanvas: { x: p.x, y: p.y },
           startWorld: deps.screenToWorldFloat(p.x, p.y),
-          startAnchor: hit.type === 'entity' ? entityAnchor(hit.ref) : { x: hit.building.baseCol, y: hit.building.baseRow },
+          startAnchor: (hit.type === 'entity' || hit.type === 'player') ? entityAnchor(hit.ref) : { x: hit.building.baseCol, y: hit.building.baseRow },
           moved: false,
           free: !!ev.altKey
         };
@@ -1351,7 +1544,11 @@ export function createDebugTools(deps) {
 
   function selectionInfoHTML() {
     const sel = state.selected;
-    if (!sel) return `<div class="mdp-hint">Nada seleccionado.<br>Clic sobre un sprite o edificio del mapa.</div>`;
+    if (!sel) return `<div class="mdp-hint">Nada seleccionado.<br>Clic sobre un sprite, edificio o el personaje jugador.</div>`;
+    if (sel.type === 'player' && sel.ref) {
+      const a = entityAnchor(sel.ref);
+      return `<div class="mdp-kv">tipo: <b>jugador · personaje</b><br>x: ${a.x.toFixed(3)}  y: ${a.y.toFixed(3)}<br>dir: ${sel.ref.dir || 'down'} · size: ${num(sel.ref.size, 1).toFixed(2)}</div>`;
+    }
     if (sel.type === 'building' && sel.building) {
       const b = sel.building;
       return `<div class="mdp-kv">tipo: ${b.type}<br>celda base: ${b.baseCol}, ${b.baseRow}<br>tamaño: ${b.w}×${b.h}</div>`;
@@ -1362,6 +1559,87 @@ export function createDebugTools(deps) {
     return `<div class="mdp-kv">tipo: ${describeEntity(ref)}<br>colección: ${sel.collection || 'entities'}<br>sprite: <span class="mdp-badge">${key}</span><br>
       x: ${a.x.toFixed(3)}  y: ${a.y.toFixed(3)}<br>col: ${num(ref.col, Math.floor(a.x))}  row: ${num(ref.row, Math.floor(a.y))}<br>
       size: ${num(ref.size, 1).toFixed(2)}</div>`;
+  }
+
+  function footprintControlsHTML() {
+    const fp = footprintAdjust;
+    const sliderRow = (label, field, min, max, step, val) => `
+      <div class="mdp-row"><span>${label}</span>
+        <input type="range" data-fp-field="${field}" min="${min}" max="${max}" step="${step}" value="${val}">
+        <input type="number" data-fp-field="${field}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:56px">
+      </div>`;
+    return `
+      <h4>Pisadas del personaje</h4>
+      <div class="mdp-hint">Ajusta tamaño, posición y cadencia de las pisadas. Se guardan con «Guardar ajustes».</div>
+      ${sliderRow('Tamaño', 'scale', 0.2, 4, 0.05, fp.scale)}
+      ${sliderRow('Largo', 'lengthScale', 0.3, 3, 0.05, fp.lengthScale)}
+      ${sliderRow('Ancho', 'widthScale', 0.3, 3, 0.05, fp.widthScale)}
+      ${sliderRow('Offset X', 'offsetX', -0.8, 0.8, 0.01, fp.offsetX)}
+      ${sliderRow('Offset Y', 'offsetY', -0.8, 0.8, 0.01, fp.offsetY)}
+      ${sliderRow('Separación', 'spread', 0, 0.5, 0.01, fp.spread)}
+      ${sliderRow('Opacidad', 'alpha', 0.05, 1, 0.01, fp.alpha)}
+      ${sliderRow('Duración ms', 'life', 1000, 30000, 250, fp.life)}
+      ${sliderRow('Cadencia s', 'stepGap', 0.08, 0.6, 0.01, fp.stepGap)}
+      <div class="mdp-row">
+        <label><input type="checkbox" data-fp-check="dustEnabled" ${fp.dustEnabled ? 'checked' : ''}> Polvo al pisar</label>
+      </div>
+      ${sliderRow('Escala polvo', 'dustScale', 0.2, 3, 0.05, fp.dustScale)}
+      <div class="mdp-row">
+        <button class="mdp-btn" data-act2="previewFootsteps">Probar pisadas</button>
+        <button class="mdp-btn" data-act2="clearFootsteps">Limpiar vista</button>
+        <button class="mdp-btn warn" data-act2="resetFootprints">Reset</button>
+      </div>
+    `;
+  }
+
+  function flameControlsHTML() {
+    const sel = state.selected;
+    if (!sel || sel.type !== 'building' || !sel.building) return '';
+    const flames = selectedBuildingFlames(false) || [];
+    const idx = flames.length ? clamp(state.selectedFlameIdx, 0, flames.length - 1) : 0;
+    const fl = flames[idx] || null;
+    const chips = flames.map((f, i) =>
+      `<button class="mdp-btn" data-act2="selectFlame" data-idx="${i}" style="${i === idx ? 'border-color:#FFD27A;background:#3a2c14;color:#ffe6aa' : ''}">Llama ${i + 1}</button>`
+    ).join('');
+    const sliderRow = (label, field, min, max, step, val) => `
+      <div class="mdp-row"><span>${label}</span>
+        <input type="range" data-flame-field="${field}" min="${min}" max="${max}" step="${step}" value="${val}">
+        <input type="number" data-flame-field="${field}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:56px">
+      </div>`;
+    return `
+      <h4>Llamas y fuego ornamental</h4>
+      <div class="mdp-hint">Añade llamas fijas a <b>${sel.building.type}</b> (pebeteros, antorchas, altares…).</div>
+      <div class="mdp-row">
+        <button class="mdp-btn" data-act2="addFlame" style="border-color:#ff9b40;color:#ffe0b8">+ Añadir llama</button>
+        <button class="mdp-btn" data-act2="toggleFlamePlace" style="${state.flamePlaceMode ? 'border-color:#FFD27A;background:#3a2c14;color:#ffe6aa' : ''}">${state.flamePlaceMode ? 'Haz clic en edificio…' : 'Colocar con clic'}</button>
+      </div>
+      ${flames.length ? `<div class="mdp-row" style="flex-wrap:wrap;justify-content:flex-start">${chips}</div>` : '<div class="mdp-hint">Este edificio aún no tiene llamas ornamentales.</div>'}
+      ${fl ? `
+        ${sliderRow('Pos X', 'offsetX', -0.5, 1.5, 0.01, fl.offsetX)}
+        ${sliderRow('Pos Y', 'offsetY', -0.5, 1.5, 0.01, fl.offsetY)}
+        ${sliderRow('Escala', 'scale', 0.15, 5, 0.05, fl.scale)}
+        ${sliderRow('Intensidad', 'intensity', 0.1, 1.5, 0.05, fl.intensity)}
+        ${sliderRow('Velocidad', 'speed', 0.2, 4, 0.05, fl.speed)}
+        <div class="mdp-row"><span>Color</span>
+          <select data-flame-field="color" style="flex:1">
+            <option value="fire" ${fl.color === 'fire' ? 'selected' : ''}>Fuego (naranja)</option>
+            <option value="blue" ${fl.color === 'blue' ? 'selected' : ''}>Azul</option>
+            <option value="green" ${fl.color === 'green' ? 'selected' : ''}>Verde</option>
+            <option value="purple" ${fl.color === 'purple' ? 'selected' : ''}>Púrpura</option>
+            <option value="white" ${fl.color === 'white' ? 'selected' : ''}>Blanco</option>
+          </select>
+        </div>
+        <div class="mdp-row">
+          <label><input type="checkbox" data-flame-check="glow" ${fl.glow !== false ? 'checked' : ''}> Halo</label>
+          <label><input type="checkbox" data-flame-check="smoke" ${fl.smoke !== false ? 'checked' : ''}> Humo</label>
+          <label><input type="checkbox" data-flame-check="brazier" ${fl.brazier ? 'checked' : ''}> Pebetero</label>
+        </div>
+        <div class="mdp-row">
+          <button class="mdp-btn" data-act2="dupFlame">Duplicar</button>
+          <button class="mdp-btn warn" data-act2="delFlame">Eliminar llama</button>
+        </div>
+      ` : ''}
+    `;
   }
 
   function adjustControlsHTML() {
@@ -1534,6 +1812,7 @@ export function createDebugTools(deps) {
         ${[0, 0.5, 1, 2, 4].map(v => `<button class="mdp-btn" data-act2="speed" data-v="${v}">${v}×</button>`).join('')}
       </div>
       <div class="mdp-row"><span>Acciones</span>
+        <button class="mdp-btn" data-act2="selectPlayer" title="Seleccionar al personaje para ajustar sus pisadas">Seleccionar jugador</button>
         <button class="mdp-btn" data-act2="teleport">Traer jugador aquí</button>
         <button class="mdp-btn" data-act2="center">Centrar sel.</button>
         <button class="mdp-btn" data-act2="testJet" style="border-color:#a65b5b;color:#ffd9d9" title="Coloca un caza en el cursor, lo hace despegar y entrar en órbita">Probar caza</button>
@@ -1709,8 +1988,9 @@ export function createDebugTools(deps) {
         <div class="mdp-kv">${hoverTxt}</div>
         <h4>Selección</h4>
         <div class="mdp-sel">${selectionInfoHTML()}</div>
-        <h4>Ajuste visual</h4>
-        ${adjustControlsHTML()}
+        ${state.selected && state.selected.type === 'player' ? footprintControlsHTML() : ''}
+        ${state.selected && state.selected.type === 'building' ? flameControlsHTML() : ''}
+        ${state.selected && state.selected.type !== 'player' ? `<h4>Ajuste visual</h4>${adjustControlsHTML()}` : ''}
         <h4>Colocar sprite</h4>
         ${spawnControlsHTML()}
         <h4>Estructuras (conjuntos)</h4>
@@ -1771,6 +2051,37 @@ export function createDebugTools(deps) {
             sib.value = val;
           });
           setVisual(f, val);
+        });
+      });
+      dom.body.querySelectorAll('[data-fp-field]').forEach(el => {
+        el.addEventListener('input', () => {
+          const f = el.getAttribute('data-fp-field');
+          const val = el.value;
+          dom.body.querySelectorAll(`[data-fp-field="${f}"]`).forEach(sib => {
+            if (sib !== el) sib.value = val;
+          });
+          setFootprintField(f, val);
+        });
+      });
+      dom.body.querySelectorAll('[data-fp-check]').forEach(el => {
+        el.addEventListener('change', () => {
+          setFootprintField(el.getAttribute('data-fp-check'), el.checked);
+        });
+      });
+      dom.body.querySelectorAll('[data-flame-field]').forEach(el => {
+        const evt = el.tagName === 'SELECT' ? 'change' : 'input';
+        el.addEventListener(evt, () => {
+          const f = el.getAttribute('data-flame-field');
+          const val = el.value;
+          dom.body.querySelectorAll(`[data-flame-field="${f}"]`).forEach(sib => {
+            if (sib !== el) sib.value = val;
+          });
+          setFlameField(f, val);
+        });
+      });
+      dom.body.querySelectorAll('[data-flame-check]').forEach(el => {
+        el.addEventListener('change', () => {
+          setFlameField(el.getAttribute('data-flame-check'), el.checked);
         });
       });
       dom.body.querySelectorAll('[data-opt]').forEach(el => {
@@ -1874,6 +2185,48 @@ export function createDebugTools(deps) {
             state.pauseWorld = v === 0;
             try { if (window._refreshTimeWidget) window._refreshTimeWidget(); } catch (e) {}
             refreshPanel();
+          } else if (act === 'selectPlayer') {
+            const pl = eng().player;
+            if (pl) {
+              setSelection({ type: 'player', ref: pl, collection: 'player', label: 'jugador · personaje' });
+              triggerFootstepPreview();
+            }
+          } else if (act === 'previewFootsteps') {
+            triggerFootstepPreview();
+          } else if (act === 'clearFootsteps') {
+            try { if (deps.clearFootstepPreview) deps.clearFootstepPreview(); deps.render(); } catch (e) {}
+          } else if (act === 'resetFootprints') {
+            footprintAdjust = { ...FOOTPRINT_DEFAULTS };
+            syncGlobals(); persist(); refreshPanel(); triggerFootstepPreview();
+            deps.notify('Pisadas restablecidas.');
+          } else if (act === 'addFlame') {
+            addFlameToBuilding(0.5, 0.25);
+          } else if (act === 'toggleFlamePlace') {
+            state.flamePlaceMode = !state.flamePlaceMode;
+            refreshPanel();
+            deps.notify(state.flamePlaceMode ? 'Haz clic en el edificio para colocar la llama.' : 'Colocación de llama cancelada.');
+          } else if (act === 'selectFlame') {
+            state.selectedFlameIdx = Math.max(0, parseInt(btn.getAttribute('data-idx') || '0', 10) || 0);
+            refreshPanel();
+            try { deps.render(); } catch (e) {}
+          } else if (act === 'dupFlame') {
+            const flames = selectedBuildingFlames(false);
+            if (flames && flames.length) {
+              const src = flames[clamp(state.selectedFlameIdx, 0, flames.length - 1)];
+              if (src) addFlameToBuilding(clamp(src.offsetX + 0.08, -0.5, 1.5), src.offsetY);
+            }
+          } else if (act === 'delFlame') {
+            const flames = selectedBuildingFlames(false);
+            if (flames && flames.length) {
+              const idx = clamp(state.selectedFlameIdx, 0, flames.length - 1);
+              flames.splice(idx, 1);
+              if (!flames.length && state.selected && state.selected.building && buildingAdjust[state.selected.building.type]) {
+                delete buildingAdjust[state.selected.building.type].flames;
+              }
+              state.selectedFlameIdx = Math.max(0, idx - 1);
+              syncGlobals(); persist(); refreshPanel(); try { deps.render(); } catch (e) {}
+              deps.notify('Llama eliminada.');
+            }
           } else if (act === 'teleport') {
             try {
               const c = state.cursor;
@@ -1970,6 +2323,27 @@ export function createDebugTools(deps) {
       // caja de la selección
       if (state.selected) {
         drawSelectionBox(ctx, state.selected, 'rgba(255,210,122,1)', state.selected.label, true);
+        // marcadores de llamas ornamentales en el edificio seleccionado
+        if (state.selected.type === 'building' && state.selected.building) {
+          const bf = buildingFrame(state.selected.building);
+          const flames = selectedBuildingFlames(false);
+          if (bf && flames && flames.length) {
+            flames.forEach((fl, i) => {
+              const mx = bf.x + (Number.isFinite(fl.offsetX) ? fl.offsetX : 0.5) * bf.w;
+              const my = bf.y + (Number.isFinite(fl.offsetY) ? fl.offsetY : 0.25) * bf.h;
+              const active = i === clamp(state.selectedFlameIdx, 0, flames.length - 1);
+              ctx.save();
+              ctx.strokeStyle = active ? '#FFD27A' : 'rgba(255,155,64,0.85)';
+              ctx.lineWidth = active ? 2 : 1;
+              ctx.beginPath();
+              ctx.arc(mx, my, active ? 7 : 5, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.fillStyle = active ? '#FFD27A' : '#ff9b40';
+              ctx.fillText('F' + (i + 1), mx + 8, my - 6);
+              ctx.restore();
+            });
+          }
+        }
       }
       // línea de arrastre
       if (state.drag && state.drag.moved) {

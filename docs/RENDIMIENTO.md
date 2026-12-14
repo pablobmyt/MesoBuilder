@@ -58,8 +58,9 @@ mapa general, observatorio y el pixelado explícito conservan Canvas 2D.
 
 Al iniciar o restaurar una partida desde el menú, la pantalla de carga espera a
 que estén pintados el terreno y los objetos de la vista lejana inicial antes de
-ofrecer «Pulsa cualquier tecla para comenzar». Con Canvas se usa el atlas
-lejano; con Pixi se dibujan directamente los sprites.
+ofrecer «Pulsa cualquier tecla para comenzar». La vista lejana usa el mismo atlas
+de terreno y objetos en Canvas 2D y en Pixi; con Pixi ambos se suben una vez como
+texturas y se recolocan por sprite.
 
 Para la carga del terreno, la cola se ordena por distancia a la cámara y usa un
 respaldo barato mientras llega el chunk detallado. PixiJS recibe los chunks o
@@ -98,17 +99,41 @@ conservan la referencia al rectángulo del PNG. La precarga no vuelve a recorrer
 ni copiar todos los `ImageBitmap` ya existentes, y los iconos de la biblioteca se
 precalientan en lotes pequeños mediante `requestIdleCallback`.
 
-Con Pixi activo, los edificios, entidades, cultivos y árboles visibles se
-dibujan con sus sprites completos también a larga distancia, sin recurrir al
-atlas ni a marcadores simplificados. Por debajo de zoom 0.10, las imágenes se
-presentan como sprites GPU con texturas compartidas, recortes y transformaciones
-individuales. El suavizado usa filtrado de textura con mipmaps para evitar aliasing
-al reducir: no sustituye sprites ni elimina objetos. Los recortes de atlas aíslan
-su filtrado para no mezclar colores con el sprite vecino. Las operaciones vectoriales
-se reproducen en capas pequeñas intercaladas, conservando sombras y oclusión;
-el HUD sigue en Canvas. Las lecturas de píxeles y la composición de destino
-aplanan el frame actual cuando es necesario. Si Pixi se desactiva o falla, Canvas
-conserva sus optimizaciones de detalle y su atlas lejano.
+Con Pixi activo, el mapa lejano (zoom < 0.48, vista ortogonal) se compone de dos
+capas: el overview de terreno y un atlas de objetos estáticos (árboles, edificios,
+recursos y ambiente) cocidos con sus sprites reales. Ambas capas se suben una sola
+vez a la GPU y se recolocan/escalan con la cámara, así que miles de objetos cuestan
+dos `drawImage` en lugar de miles de operaciones de Canvas 2D. Los actores vivos
+(aldeanos, jugador, animales, aves y el avión) se siguen dibujando cada fotograma
+en Canvas 2D sobre el atlas: son los únicos que se mueven y animan.
+
+El atlas se rehace solo cuando el mundo estático cambia. Una huella barata
+(posición, tipo y número de árboles, recursos, ambiente y edificios) se compara
+cada ~0,9 s; talar, recoger o levantar una construcción lo marca como sucio y,
+mientras se cuece, el fotograma cae al renderizador normal, sin huecos ni objetos
+fantasma. El arte en diferido también lo invalida cuando terminan de cargar los
+recortes de entidad.
+
+Medido con `MESO_DEBUG.testDraw.perf.frame(20)` en el mundo de prueba
+(5.238 entidades, atlas de 15.837 imágenes), con la GPU por software de la
+máquina de desarrollo:
+
+| zoom | mediana del frame |
+| ---- | ----------------- |
+| 0.45 | 4,0 ms |
+| 0.35 | 1,6 ms |
+| 0.20 | 2,8 ms |
+| 0.12 | 2,1 ms |
+| 0.06 | 5,0 ms |
+| 0.03 | 4,1 ms |
+
+A zoom 0.03 el desglose es terreno 1,3 ms · entidades 2,5 ms · edificios 0,4 ms ·
+HUD 0,2 ms. Los sprites de actores y recursos se ven a cualquier distancia: no hay
+puntos de color ni marcadores que sustituyan al arte real.
+
+El wrapper experimental de sprites WebGL (`?pixiSprites=1`) sigue disponible para
+pruebas, pero no es necesario para el mapa lejano. Si Pixi se desactiva o falla, el
+juego dibuja el mundo completo con Canvas 2D y conserva sus propias cachés.
 
 `MESO_PIXI.status().world` muestra `gpu`, `sprites`, `canvasLayers`, `rasterPixels`,
 `textures`, `textureBytes`, `lodSprites` y `lods`. `gpu` indica si la capa de sprites está realmente

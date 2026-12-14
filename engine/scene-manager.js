@@ -10,8 +10,9 @@
     _allEntries: new Set(),
     _indexedEntities: [],
     _syncCursor: 0,
-    _syncBudget: 384,
+    _syncBudget: 1536,
     _entitiesRef: null,
+    _dynamicKinds: new Set(['player', 'npc', 'pet', 'horse', 'livestock', 'rabbit', 'fox', 'enemy', 'ambient']),
     init(cellSize) {
       this._cellSize = Math.max(0.5, cellSize || 1);
       this._grid = Object.create(null);
@@ -38,9 +39,15 @@
           return;
         }
         for (let i = 0; i < list.length; i++) {
-          if (this._indexedEntities[i] !== list[i]) {
+          const item = list[i];
+          if (this._indexedEntities[i] !== item) {
             this.rebuild(list);
             return;
+          }
+          // Las entidades móviles se sincronizan en CADA frame para que nunca
+          // desaparezcan al cruzar una celda de la rejilla espacial.
+          if (item && this._dynamicKinds.has(item.kind)) {
+            this.update(item);
           }
         }
         const end = Math.min(list.length, this._syncCursor + this._syncBudget);
