@@ -517,6 +517,192 @@ export function setAnimalArtProvider(fn) {
   BITMAPS.clear();
 }
 
+// ── KIDU (perro compañero mesopotámico, pixel-art hecho a mano 22×16) ───────
+const KIDU_PAL = {
+  '.': null,
+  'O': '#24160E',  // contorno marrón oscuro (a juego con los personajes)
+  'L': '#DFA868',  // pelaje miel iluminado
+  'M': '#B97F42',  // pelaje ámbar base
+  'D': '#8A582A',  // sombra flanco / patas traseras
+  'K': '#5B3619',  // orejas caídas / hocico / zarpas
+  'C': '#EFE2C4',  // pecho, vientre y punta de cola crema
+  'c': '#D6C4A0',  // crema sombreado
+  'E': '#1A110B',  // ojo oscuro
+  'G': '#F5EFE0',  // brillo cálido del ojo
+  'N': '#241610',  // trufa
+  'R': '#8E2E26',  // collar de cuero carmesí oscuro
+  'Y': '#DAA520',  // hebilla dorada bruñida
+  'T': '#8E2E26',  // extremo del collar (sin cian estridente)
+  'P': '#D46E72'   // lengua rosa suave al correr
+};
+
+const KIDU_IDLE = [
+  [
+    '......................',
+    '.OO..........OO..OO...',
+    'OCCO........OKKOOLLOO.',
+    '.OCLO......OKKKMLLMMO.',
+    '..OMO......OKKMMGELLEO',
+    '..OMOO....OOOKMMLMMMMO',
+    '...OMOOOOOMLLMMMMLMMNO',
+    '...OMMLLLLMLLMMMKMMOO.',
+    '...OMMMMMMMMMMMMRRYO..',
+    '...OMMMMDDMMMMMCCRRMO.',
+    '...OODMMDDMMDDMCCCCMO.',
+    '...ODMOODMOODMOODMMO..',
+    '...OMLOOMLOOMLO.OMLO..',
+    '...OKMOOKMOOKMO.OKMO..',
+    '...OOOO.OOOOOO..OOOO..',
+    '......................'
+  ],
+  [
+    '..OO..................',
+    '.OCCO........OO..OO...',
+    '.OCLO.......OKKOOLLOO.',
+    '..OMO......OKKKMLLMMO.',
+    '..OMOO.....OKKMMGELLEO',
+    '...OMOO...OOOKMMLMMMMO',
+    '...OMMOOOOMLLMMMMLMMNO',
+    '...OMMLLLLMLLMMMKMMOO.',
+    '...OMMMMMMMMMMMMRRYO..',
+    '...OMMMMDDMMMMMCCRRMO.',
+    '...OODMMDDMMDDMCCCCMO.',
+    '...ODMOODMOODMOODMMO..',
+    '...OMLOOMLOOMLO.OMLO..',
+    '...OKMOOKMOOKMO.OKMO..',
+    '...OOOO.OOOOOO..OOOO..',
+    '......................'
+  ]
+];
+
+const KIDU_RUN = [
+  [
+    'OO....................',
+    'CCO..........OO..OO...',
+    '.CLO........OKKOOLLOO.',
+    '..OMO......OKKKMLLMMO.',
+    '..OMOO....OOKKMMGELLEO',
+    '...OMOOOOOMLLMMMMLMMMO',
+    '...OMMLLLLMLLMMMMLMMNO',
+    '...OMMMMMMMMMMMMKMPPO.',
+    '..OODMMMDDMMMMMMRRYO..',
+    '.ODMOOMMMDDMMMMCCRRMO.',
+    '.OKMO..OODMO..OCCMO...',
+    '.OOOO...OOMO..OMLOO...',
+    '........OKMO..OKMO....',
+    '........OOOO..OOOO....',
+    '......................',
+    '......................'
+  ],
+  [
+    '..OO..................',
+    '.OCCO........OO..OO...',
+    '..OMO.......OKKOOLLOO.',
+    '..OMOO.....OKKKMLLMMO.',
+    '...OMOO...OOKKMMGELLEO',
+    '...OMMOOOOMLLMMMMLMMMO',
+    '...OMMLLLLMLLMMMMLMMNO',
+    '...OMMMMMMMMMMMMKMPMO.',
+    '...OODMMMDMMMMMMRRYO..',
+    '...OMMO.OMMMDDMCCRRMO.',
+    '...OMLO..OODMO.OOMLO..',
+    '...OKMO..OMLO..OKMO...',
+    '...OOOO..OOOO..OOOO...',
+    '......................',
+    '......................',
+    '......................'
+  ]
+];
+
+const KIDU_SOUTH = [
+  '..............',
+  '..OO......OO..',
+  '.OKKOO..OOKKO.',
+  '.OKKMLLLLMMKO.',
+  '.OKKMMLLMMKKO.',
+  '.OKMGEMMEGKKO.',
+  '..OMMLNLMMLO..',
+  '..OMMMKKMMMO..',
+  '...ORRYRRRO...',
+  '...OCCCCCCO...',
+  '..OMMCCCCMMO..',
+  '..OMDMCCMDMO..',
+  '..ODMO..OMDO..',
+  '..OMLO..OMLO..',
+  '..OKMO..OKMO..',
+  '..OOOO..OOOO..'
+];
+
+const KIDU_NORTH = [
+  '..............',
+  '..OO......OO..',
+  '.OKKO....OKKO.',
+  '.OKKMO..OMKKO.',
+  '..OMMMMMMMMO..',
+  '..OMMLMMLMMO..',
+  '..ORRRRRRRRO..',
+  '..OMMMMMMMMO..',
+  '..OMLLCCLLMO..',
+  '..OMMCCCCMMO..',
+  '..OMDMCCMDMO..',
+  '...ODMOOMDO...',
+  '...OMLOOMLO...',
+  '...OKMOOKMO...',
+  '...OOOOOOOO...',
+  '..............'
+];
+
+const KIDU_SE = [
+  '..................',
+  '.OO.......OO..OO..',
+  'OCCO.....OKKOOLLO.',
+  '.OCLO...OKKKMLLMMO',
+  '..OMO...OKKMGELGEO',
+  '..OMOO.OOOKMMLMMMO',
+  '...OMOOOMLLMMMNMNO',
+  '...OMMLLLLMLLMMMO.',
+  '...OMMMMMMMMRRYRO.',
+  '...OMMMDDMMCCCCMO.',
+  '...ODMDDMDMCCMMO..',
+  '...ODMOODMOODMO...',
+  '...OMLO.OMLOMLO...',
+  '...OKMO.OKMOKMO...',
+  '...OOOO.OOOOOOO...',
+  '..................'
+];
+
+const KIDU_NE = [
+  '..................',
+  '........OO..OO....',
+  '.......OKKOOLLOO..',
+  '......OKKKMLLMMO..',
+  '..OO..OKKMMMMMMO..',
+  '.OCCO.OOOKMMLLMO..',
+  '.OCLOOMLLMMMMLMO..',
+  '..OMOMMLLLLMLLMO..',
+  '..OMOMMMMMMMRRO...',
+  '...OOMMMDDMMMMMO..',
+  '...OODMDDMDMMMO...',
+  '....ODMOODMODMO...',
+  '....OMLOOMLOMLO...',
+  '....OKMOOKMOKMO...',
+  '....OOOO.OOOOOO...',
+  '..................'
+];
+
+const _flipKiduRows = (rows) => rows.map(r => r.split('').reverse().join(''));
+
+const KIDU_DIR_MAP = {
+  e:  { idle: KIDU_IDLE, run: KIDU_RUN },
+  w:  { idle: KIDU_IDLE.map(_flipKiduRows), run: KIDU_RUN.map(_flipKiduRows) },
+  s:  { idle: [KIDU_SOUTH, KIDU_SOUTH], run: [KIDU_SOUTH, KIDU_SOUTH] },
+  n:  { idle: [KIDU_NORTH, KIDU_NORTH], run: [KIDU_NORTH, KIDU_NORTH] },
+  se: { idle: [KIDU_SE, KIDU_SE], run: [KIDU_SE, KIDU_SE] },
+  sw: { idle: [_flipKiduRows(KIDU_SE), _flipKiduRows(KIDU_SE)], run: [_flipKiduRows(KIDU_SE), _flipKiduRows(KIDU_SE)] },
+  ne: { idle: [KIDU_NE, KIDU_NE], run: [KIDU_NE, KIDU_NE] },
+  nw: { idle: [_flipKiduRows(KIDU_NE), _flipKiduRows(KIDU_NE)], run: [_flipKiduRows(KIDU_NE), _flipKiduRows(KIDU_NE)] }
+};
+
 function bitmapFor(kind, state, bucket, back, opts) {
   if (ART_PROVIDER) {
     try {
@@ -524,9 +710,105 @@ function bitmapFor(kind, state, bucket, back, opts) {
       if (ext && ext.canvas) return ext;
     } catch (e) { /* si el arte externo falla, se dibuja el procedural */ }
   }
-  const key = kind + '|' + state + '|' + bucket + '|' + (back ? 'back' : 'front');
+  const dir8 = (opts && opts.dir8 && KIDU_DIR_MAP[opts.dir8]) ? opts.dir8 : (back ? 'n' : 'e');
+  const key = kind === 'dog'
+    ? ('dog|' + dir8 + '|' + state + '|' + bucket)
+    : (kind + '|' + state + '|' + bucket + '|' + (back ? 'back' : 'front'));
   let bmp = BITMAPS.get(key);
   if (bmp) return bmp;
+  if (kind === 'dog') {
+    const moving = state === 'run' || state === 'walk' || state === 'trot' || state === 'gallop';
+    const isRoll = state === 'roll';
+    const dSet = KIDU_DIR_MAP[dir8] || KIDU_DIR_MAP.e;
+    const baseRows = (moving || isRoll) ? dSet.run[0] : dSet.idle[0];
+    const h = baseRows.length;
+    const w = baseRows[0].length;
+    // Lienzo uniforme 22×18 para las 8 direcciones: así S/N (14 px) y diagonales
+    // (18 px) conservan exactamente el mismo tamaño de píxel y altura que E/O (22 px)
+    // en lugar de estirarse al calcular h = ancho * (bmp.h / bmp.w).
+    const KIDU_CANVAS_W = 22;
+    const offX = Math.floor((KIDU_CANVAS_W - w) / 2);
+    const ph = (bucket / FRAMES) * Math.PI * 2;
+    const faceLeft = dir8 === 'w' || dir8 === 'nw' || dir8 === 'sw';
+    const isFrontBack = dir8 === 's' || dir8 === 'n';
+    const isSide = dir8 === 'e' || dir8 === 'w';
+    const bodyBob = moving ? -Math.abs(Math.sin(ph)) * 1.35 : (Math.sin(ph) > 0.4 ? 0.5 : 0);
+    const cv = document.createElement('canvas');
+    cv.width = KIDU_CANVAS_W; cv.height = h + 2;
+    const c = cv.getContext('2d');
+    const items = [];
+    for (let y = 0; y < h; y++) {
+      const line = baseRows[y];
+      for (let x = 0; x < w; x++) {
+        const ch = line[x];
+        const col = KIDU_PAL[ch];
+        if (!col) continue;
+        let dx = 0, dy = 1 + bodyBob;
+        let z = 0;
+        // Cola (se menea alegremente tanto quieto como corriendo)
+        const isTail = !isFrontBack && (faceLeft ? x >= w - 5 : x <= 4) && y <= 8;
+        if (isTail) {
+          const wAmp = moving ? 1.5 : 1.15;
+          dy += Math.sin(ph * (moving ? 2 : 1)) * wAmp * 0.6;
+          dx += Math.cos(ph * (moving ? 2 : 1)) * wAmp * (faceLeft ? 0.7 : -0.7);
+          z = -1;
+        }
+        // Cabeza y orejas (ligero rebote + retardo de orejas)
+        else if (y <= 5) {
+          const isEar = (y <= 4) && (ch === 'K' || ch === 'O');
+          if (moving) dy += Math.sin(ph - (isEar ? 0.8 : 0.35)) * 0.75;
+          z = 1;
+        }
+        // Patas (zancada amplia alternada en las 8 direcciones y pataleo al revolcarse!)
+        else if (y >= 11) {
+          dy = 1 + bodyBob * (y === 11 ? 0.9 : 0.45);
+          if (moving || isRoll) {
+            const legWeight = (y - 10) / 5;
+            if (isRoll) {
+              const kick = Math.sin(ph * 2.4 + (x % 3) * 1.4);
+              dy -= Math.abs(kick) * 1.6 * legWeight;
+              dx += kick * 0.95 * legWeight;
+              z = kick > 0 ? 2 : -1;
+            } else if (isFrontBack) {
+              const isLeftPaw = x < w * 0.5;
+              const lw = Math.sin(ph + (isLeftPaw ? 0 : Math.PI));
+              dy -= Math.max(0, lw) * 1.5 * legWeight;
+              dx += lw * 0.35 * legWeight;
+              z = lw > 0 ? 2 : -1;
+            } else {
+              // 4 patas separadas en diagonal (delanteras vs traseras + par interior)
+              const normX = faceLeft ? (w - 1 - x) : x;
+              const isFrontPair = normX >= (isSide ? 11 : 8);
+              const isAlt = (Math.floor(normX / 3) % 2) === 0;
+              const lPhase = ph + (isFrontPair ? 0 : Math.PI) + (isAlt ? 0 : Math.PI * 0.75);
+              const sw = Math.sin(lPhase);
+              const lift = Math.max(0, Math.cos(lPhase));
+              dx += sw * (isSide ? 1.5 : 1.05) * legWeight;
+              dy -= lift * 1.45 * legWeight;
+              z = lift > 0.3 ? 2 : -1;
+            }
+          }
+        }
+        const rx = Math.round(x + dx) + offX;
+        const ry = Math.round(y + dy);
+        // Relleno vertical de 2 px en la unión cuerpo-patas (y=10..11) y cuello
+        // al correr (y=5) para que nunca se abra un hueco transparente al rebotar.
+        const bridgeH = ((y === 5 && moving) || y === 10 || y === 11) ? 2 : 1;
+        items.push([z, rx, ry, col, bridgeH]);
+      }
+    }
+    items.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it[1] >= 0 && it[1] < KIDU_CANVAS_W && it[2] >= 0 && it[2] < h + 2) {
+        c.fillStyle = it[3];
+        c.fillRect(it[1], it[2], 1, it[4] || 1);
+      }
+    }
+    bmp = { canvas: cv, w: KIDU_CANVAS_W, h: h + 2, noFlip: !!(opts && opts.dir8) };
+    BITMAPS.set(key, bmp);
+    return bmp;
+  }
   const spec = SPECS[kind] || SPECS.rabbit;
   // OJO: el lienzo mide la rejilla REAL del estado, no `spec.h`. Las poses altas
   // (el caballo encabritado o relinchando) usan una rejilla más alta: si el lienzo
@@ -580,6 +862,31 @@ export function drawAnimal(ctx, kind, x, yBase, ancho, opts = {}) {
   // entonces no se voltea, o se vería al revés.
   const flip = bmp.noFlip ? false : !!opts.flip;
   try {
+    if (kind === 'dog' && state === 'roll') {
+      // ¡Revolcándose boca arriba jugando! Rotación rítmica + polvo + patas al aire
+      const ph = (now * 0.0045) + ((opts.ent && opts.ent._petRollSeed) || 0);
+      const rock = Math.sin(ph);
+      const bellyUp = Math.cos(ph * 0.85) < 0.25;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(x + rock * w * 0.14), Math.round(yBase - h * (bellyUp ? 0.36 : 0.48) + Math.abs(rock) * 2));
+      ctx.rotate(rock * 0.55 + (bellyUp ? Math.PI : 0));
+      if (flip) ctx.scale(-1, 1);
+      ctx.drawImage(bmp.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      // Pequeñas motas de polvo/hierba saltando al revolcarse
+      ctx.save();
+      ctx.fillStyle = 'rgba(235, 220, 185, 0.72)';
+      for (let i = 0; i < 3; i++) {
+        const dp = (now * 0.005 + i * 0.33) % 1;
+        const dx = Math.round(x + (i - 1) * w * 0.28 + Math.sin(ph + i * 2) * w * 0.15);
+        const dy = Math.round(yBase - dp * h * 0.35);
+        ctx.globalAlpha = Math.max(0, 1 - dp) * 0.7;
+        ctx.fillRect(dx, dy, 2, 2);
+      }
+      ctx.restore();
+      return { x: px, y: py, w, h };
+    }
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     if (flip) {

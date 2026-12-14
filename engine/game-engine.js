@@ -72,6 +72,9 @@ import { buildTreeTemplates, drawTreePixels, treeSwayPhase, treeSwayBitmap, scal
 import { textureLods } from './texture-lod.js';
 import { drawAnimal, setAnimalArtProvider } from './animal-art.js';
 import { drawCrocodile, vectorToCrocDir8 } from './crocodile-art.js';
+import { drawBird, vectorToBirdDir8 } from './bird-art.js';
+import { drawWildlife, vectorToWildlifeDir8 } from './wildlife-art.js';
+import { mesoHorseProvider, vectorToHorseDir8 } from './horse-art.js';
 import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
 import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
 import { drawAnimatedWater, drawWaterTile, preloadWaterSheet, waterNeighboursFor } from './water/water-art.js';
@@ -10788,7 +10791,8 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
           depth = aWave > 0 ? 2 : -1;
         }
       } else {
-        // Cabeza: sigue el rebote y acompaña con suavidad la inclinación
+        // Cabeza: sigue el rebote, el agachado al sentarse/rezar y la inclinación
+        if (pose === 'sit' || pose === 'pray') dy += 3;
         if (pose === 'pick' || pose === 'pet' || pose === 'bow' || pose === 'work' || pose === 'hammer') dx += animLean;
         else dx += animLean * 0.55;
         if (isSide) dx += (faceRight ? 0.4 : -0.4);
@@ -10796,7 +10800,20 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       if (animSquash && row < BAND_LEGS0) dy += 1;
       let finalCol = mapDetailedHumanoidColor(rawColor, palette || DEFAULT_PALETTE, detailedSprite);
       if (shadeMul !== 1) finalCol = shadeHexColor(finalCol, shadeMul);
-      drawList.push([depth, col + dx, row + dy, finalCol]);
+      // Unión sin huecos entre bandas: cuando el torso/sayo rebota hacia arriba
+      // respecto a las piernas plantadas (o los brazos se estiran al caminar),
+      // solapamos la fila de unión para que jamás se abra una franja vacía.
+      let hSpan = 1.0;
+      let drawY = row + dy;
+      if (row === 20 && animBob < -0.15) {
+        hSpan = 1.9;
+      } else if (row === 21 && animBob < -0.15 && !isJumping && pose !== 'sit') {
+        drawY -= 0.9;
+        hSpan = 1.9;
+      } else if (isWalkArm && !noStep && walkBlend > 0.01 && row < 13 && (dy - animBob) > 0.25) {
+        hSpan = 1.5;
+      }
+      drawList.push([depth, col + dx, drawY, finalCol, hSpan]);
     }
     drawList.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < drawList.length; i++) {
@@ -10805,7 +10822,7 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
       const rx0 = Math.floor(x + it[1] * scale);
       const ry0 = Math.floor(y + it[2] * scale);
       const rx1 = Math.ceil(x + (it[1] + 1) * scale);
-      const ry1 = Math.ceil(y + (it[2] + 1) * scale);
+      const ry1 = Math.ceil(y + (it[2] + (it[4] || 1)) * scale);
       ctx.fillRect(rx0, ry0, Math.max(1, rx1 - rx0), Math.max(1, ry1 - ry0));
     }
     return;
@@ -14047,8 +14064,7 @@ function drawWheatIcon(ctx, w, h) {
         // por cada caballo) y la carga va en segundo plano. Mientras no esté lista,
         // el caballo se dibuja procedural: nunca se queda sin caballos.
         try {
-          setAnimalArtProvider(horseSheetProvider);
-          initHorseSheet();
+          setAnimalArtProvider(mesoHorseProvider);
           initLivestockSheets();
           initFenceArt();
         } catch (e) { console.warn('hoja de caballos err', e); }
@@ -14446,6 +14462,22 @@ function playerRadialOptions() {
     return options;
   }
   const main = visible.slice(0, 6).map(asOption);
+  // Acciones contextuales con animales en la rueda del click derecho:
+  // si llevas un bicho encima -> Lanzar / Soltar; si hay uno cerca -> Coger / Alimentar
+  if (window._carriedCritter) {
+    main.push({ id: 'throw-critter', label: 'Lanzar', icon: 'diana', run: () => throwCarriedCritter() });
+    main.push({ id: 'drop-critter', label: 'Soltar', icon: 'mano', run: () => dropCarriedCritter() });
+  } else {
+    const nearCrit = findNearestGrabbableCritter(3.2);
+    if (nearCrit) {
+      main.push({ id: 'grab-critter', label: 'Coger', icon: 'mano', run: () => grabCritter(nearCrit) });
+      if (nearCrit.kind === 'bird') {
+        main.push({ id: 'feed-bird', label: nearCrit.species === 'falcon' ? 'Observar' : 'Alimentar', icon: 'sol', run: () => tryInteractNearbyBird() });
+      } else if (nearCrit.kind === 'dog') {
+        main.push({ id: 'pet-dog', label: 'Acariciar', icon: 'sol', run: () => { try { runPetDogAction('pet'); } catch (e) {} } });
+      }
+    }
+  }
   if (estaMontado() || nearestHorse(3.5)) {
     main.push({ id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') });
   }
@@ -20978,7 +21010,7 @@ function drawPlayer() {
       ctx.restore();
       drawAnimal(ctx, 'horse', cxM, cyM, spriteW * 1.5, {
         state: mountedHorseState(now),
-        flip: (dir === 'left'), back: (dir === 'up'), dir, now,
+        flip: (dir === 'left'), back: (dir === 'up'), dir, dir8: player.dir8, now,
         variant: horseCoatOf(player._mount), mounted: true
       });
       player._mountStrideSeenIso = player._walkTime || 0;
@@ -21080,7 +21112,7 @@ function drawPlayer() {
       ctx.restore();
       drawAnimal(ctx, 'horse', cxM, cyM, spriteW * 1.5, {
         state: mountedHorseState(now),
-        flip: (dir === 'left'), back: (dir === 'up'), dir, now,
+        flip: (dir === 'left'), back: (dir === 'up'), dir, dir8: player.dir8, now,
         variant: horseCoatOf(player._mount), mounted: true
       });
       player._mountStrideSeen = player._walkTime || 0;
@@ -21391,9 +21423,9 @@ function drawWaterLiveCell(c, r, x, y, w, h, now, iso) {
     ctx.fillStyle = getGroundBaseColor('water');
     ctx.fillRect(x, y, w, h);
   }
-  const shore = _lluviaFloodCells.size === 0;
-  drawWaterTile(ctx, x, y, w, h, neighbours, seed, { iso, urss: isUrss, shore });
-  drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso, neighbours, shore, sparse: !shore });
+  // No apagamos las orillas al llover y evitamos pintarlas dos veces seguidas
+  drawWaterTile(ctx, x, y, w, h, neighbours, seed, { iso, urss: isUrss, shore: false });
+  drawAnimatedWater(ctx, x, y, w, h, now, seed, { iso, neighbours, shore: true, sparse: _lluviaFloodCells.size > 0 });
 }
 
 function esAguaVisibleParaOrilla(c, r) {
@@ -21416,8 +21448,8 @@ function drawRainFloodCell(c, r, now, fallbackPoint) {
     const size = iso ? getIsoTileSize() : { w: getTileSize(), h: getTileSize() };
     const neighbours = waterNeighboursFor(c, r, esAguaVisibleParaOrilla);
     ctx.save();
-    ctx.globalAlpha = alpha * 0.84;
-    ctx.fillStyle = '#337f9f';
+    ctx.globalAlpha = alpha * 0.88;
+    ctx.fillStyle = getGroundBaseColor('water');
     if (iso) {
       ctx.beginPath();
       ctx.moveTo(point.x, point.y);
@@ -21621,38 +21653,80 @@ function riverLabelAnchor(base, minC, maxC, minR, maxR) {
   } catch (e) { return null; }
 }
 
-// La caña del pescador: se pinta encima del personaje, apuntando al agua, con el
-// sedal y el corcho meciéndose. El personaje está sentado (`_pose: 'sit'`), así
-// que las manos quedan a media altura del sprite.
+// La caña del pescador: usa la misma técnica de animación fluida por fase
+// continua y retardo secundario que los personajes/NPCs: las manos siguen el
+// `anim.bob` sentado, la caña flexiona y tira de vez en cuando con picadas, el
+// sedal tiene retardo y el corcho genera ondas concéntricas en el agua.
 function drawFisherKit(ctx, px, py, scale, opts) {
   try {
-    const dir = ((opts && opts.dir) === 'left') ? -1 : 1;
-    const now = (opts && opts.now) || Date.now();
+    const o = opts || {};
+    const dir = (o.dir === 'left') ? -1 : 1;
+    const now = o.now || Date.now();
     const s = Math.max(1, scale || 1);
-    const manoX = px + Math.round(11 * s) - dir * Math.round(1 * s);
-    const manoY = py + Math.round(15 * s);
+    const anim = o.anim || null;
+    const bobAnim = anim ? (anim.bob || 0) : 0;
+    const seedStr = String(o.seed || 'f');
+    let phaseOff = 0;
+    for (let i = 0; i < seedStr.length; i++) phaseOff += seedStr.charCodeAt(i) * 0.37;
+
+    // Fase continua + tirón periódico (simula una picada en el anzuelo)
+    const phase = now * 0.0016 + phaseOff;
+    const biteCycle = (now * 0.00022 + phaseOff * 0.13) % 1;
+    const tugEnv = (biteCycle > 0.78 && biteCycle < 0.94)
+      ? Math.sin(((biteCycle - 0.78) / 0.16) * Math.PI)
+      : 0;
+    const tugOsc = tugEnv * Math.sin(now * 0.022 + phaseOff);
+
+    // Manos acopladas al `bob` del torso sentado (+3 px de la pose `sit`)
+    const manoX = px + Math.round(12 * s) - dir * Math.round(1.5 * s);
+    const manoY = py + Math.round((16 + bobAnim) * s);
     const largo = Math.round(12 * s);
-    const tipX = manoX + dir * Math.round(largo * 0.72);
-    const tipY = manoY - largo;
-    const bob = Math.sin(now * 0.0011) * Math.max(1, Math.round(s * 0.6));
+    const swayX = Math.sin(phase) * s * 0.9 + tugOsc * s * 1.4;
+    const swayY = Math.cos(phase * 0.85) * s * 0.8 + Math.abs(tugEnv) * s * 2.2;
+    const tipX = manoX + dir * Math.round(largo * 0.74) + swayX;
+    const tipY = manoY - largo + swayY;
+
+    // Punto de control de la caña (flexión curva natural)
+    const midX = (manoX + tipX) * 0.5 - dir * Math.abs(tugEnv) * s * 1.2;
+    const midY = (manoY + tipY) * 0.5 - s * (1.2 + Math.abs(tugEnv) * 1.5);
+
+    // Corcho con retardo de fase (-0.55 rad) respecto a la punta de la caña
+    const corchoX = manoX + dir * Math.round(largo * 1.18) + Math.sin(phase - 0.55) * s * 0.7;
+    const corchoY = manoY + Math.round(largo * 0.24) + Math.sin(phase * 1.4 - 0.55) * s * 0.9 + tugOsc * s * 1.8;
+
     ctx.save();
-    // Caña
+    // Ondas concéntricas suaves en el agua alrededor del corcho
+    const ringP = (now * 0.0014 + phaseOff * 0.2) % 1;
+    const ringR = Math.max(2, (2.5 + ringP * (tugEnv > 0.1 ? 10 : 6)) * s * 0.55);
+    ctx.strokeStyle = `rgba(218, 244, 255, ${((1 - ringP) * (tugEnv > 0.1 ? 0.85 : 0.45)).toFixed(2)})`;
+    ctx.lineWidth = Math.max(0.8, s * 0.35);
+    ctx.beginPath();
+    ctx.ellipse(corchoX, corchoY + s * 0.5, ringR, ringR * 0.45, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Caña curva (madera con flexión orgánica)
     ctx.strokeStyle = '#8A6432';
-    ctx.lineWidth = Math.max(1, Math.round(s * 0.6));
+    ctx.lineWidth = Math.max(1.2, s * 0.65);
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(manoX, manoY);
-    ctx.lineTo(tipX, tipY);
+    ctx.quadraticCurveTo(midX, midY, tipX, tipY);
     ctx.stroke();
-    // Sedal
-    ctx.strokeStyle = 'rgba(240,246,255,0.7)';
+
+    // Sedal con ligera catenaria
+    ctx.strokeStyle = 'rgba(240,246,255,0.75)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(tipX, tipY);
-    ctx.lineTo(manoX + dir * Math.round(largo * 1.15), manoY + Math.round(largo * 0.25) + bob);
+    ctx.quadraticCurveTo((tipX + corchoX) * 0.5 - dir * s * 0.8, (tipY + corchoY) * 0.5 + s * 1.5, corchoX, corchoY);
     ctx.stroke();
-    // Corcho
+
+    // Corcho rojo + punta blanca
+    const bs = Math.max(2, Math.round(s * 1.1));
     ctx.fillStyle = '#D8452E';
-    ctx.fillRect(manoX + dir * Math.round(largo * 1.15) - 1, manoY + Math.round(largo * 0.25) + bob - 1, 3, 3);
+    ctx.fillRect(Math.round(corchoX - bs / 2), Math.round(corchoY - bs / 2), bs, bs);
+    ctx.fillStyle = '#F7F4EA';
+    ctx.fillRect(Math.round(corchoX - bs / 2), Math.round(corchoY - bs / 2), bs, Math.max(1, Math.floor(bs * 0.45)));
     ctx.restore();
   } catch (e) {}
 }
@@ -24385,7 +24459,7 @@ function render(frame = null) {
   // El culling sólo puede quitar objetos que están fuera del viewport. Un
   // margen amplio evita que esquinas, sombras o sprites altos desaparezcan al
   // alejar o panear cerca del borde.
-  const _cullPad = 12;
+  const _cullPad = 48;
   // Orden de dibujado de las entidades: por PROFUNDIDAD (fila de la base).
   // Ordenar por `x+y` (que es la proyección isométrica) en vista de arriba hacía
   // que dos bichos en la misma diagonal se taparan al revés: «cosas que se
@@ -24456,7 +24530,7 @@ function render(frame = null) {
   // El JUGADOR (con su caballo, si va montado, y su ropa/herramienta) NO se
   // filtra: se apunta a la cola de sprites nítidos con su clave de profundidad,
   // así que al vaciarla cae en el mismo sitio del orden pero sin pixelar.
-  const _pintarJugador = () => { try { drawPlayer(); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); } catch (e) {} };
+  const _pintarJugador = () => { try { drawPlayer(); updateAndDrawCarriedCritter(now); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); updateAndDrawAmbientBirds(now); } catch (e) {} };
   _entityList.forEach(ent => {
     if (!ent || ent === player || npcOcultoEnRefugio(ent)) return;
     if (ent.kind === 'player' && !ent.id) return;
@@ -24490,8 +24564,8 @@ function render(frame = null) {
       x = sp.x;
       y = sp.y;
     }
-    const estRadius = Math.max(24, Math.round(tileSize * (ent.size || 1) * 1.4));
-    const isOffscreen = (cxScreen + estRadius < -24 || cxScreen - estRadius > W + 24 || cyScreen + estRadius < -24 || cyScreen - estRadius > H + 24);
+    const estRadius = Math.max(140, Math.round(tileSize * Math.max(2, ent.size || 1) * 3.5));
+    const isOffscreen = (cxScreen + estRadius < -140 || cxScreen - estRadius > W + 140 || cyScreen + estRadius < -140 || cyScreen - estRadius > H + 140);
     const nowEnt = now;
     // ── MODO DEBUG: entidades de previsualización ──
     // Dibujan cualquier sprite registrado (útil para inspeccionar/ajustar sprites sueltos).
@@ -24889,7 +24963,7 @@ function render(frame = null) {
                 }
                 // Pescador: la caña y el corcho van encima, apuntando al agua.
                 if (ent.isFisher) {
-                  try { drawFisherKit(ctx, px, py, scale, { dir, now }); } catch (e) {}
+                  try { drawFisherKit(ctx, px, py, scale, { dir, now, anim: _animNpc, seed: ent.id || ent.col }); } catch (e) {}
                 }
                 if (isDrunk && ent.bottleVisible) {
                   ctx.save();
@@ -25035,7 +25109,7 @@ function render(frame = null) {
       if (typeof ent.y !== 'number') ent.y = (typeof ent.row === 'number' ? ent.row : 0) + 0.5;
       const { x, y } = worldToScreen(ent.x, ent.y);
       const tileSizeH = getTileSize();
-      const offPadH = viewMode === 'iso' ? Math.max(30, isoSize.w) : Math.max(30, tileSizeH);
+      const offPadH = viewMode === 'iso' ? Math.max(120, isoSize.w * 2) : Math.max(120, tileSizeH * 2.5);
       if (x < -offPadH || x > W + offPadH || y < -offPadH || y > H + offPadH) return;
       const anchoH = Math.max(1, tileSizeH * (ent.size || 1.5));
       const cxH = x + tileSizeH * 0.5;
@@ -25048,8 +25122,12 @@ function render(frame = null) {
         ent._dirVista = (Math.abs(dyMov) > Math.abs(dxMov))
           ? (dyMov > 0 ? 'down' : 'up')
           : (dxMov < 0 ? 'left' : 'right');
+        const sdxH = (viewMode === 'iso') ? (dxMov - dyMov) : dxMov;
+        const sdyH = (viewMode === 'iso') ? (dxMov + dyMov) * 0.5 : dyMov;
+        ent._dir8Vista = vectorToHorseDir8(sdxH, sdyH);
       }
       const dirH = ent._dirVista || (miraIzq ? 'left' : 'right');
+      const dir8H = ent._dir8Vista || (dirH === 'up' ? 'n' : dirH === 'down' ? 's' : dirH === 'left' ? 'w' : 'e');
       ent._lastX = ent.x;
       ent._lastY = ent.y;
       ctx.save();
@@ -25068,7 +25146,7 @@ function render(frame = null) {
       } catch (e) {}
       const horseOptions = {
         state: horseStateFor(ent, now), phase01: horseActPhase(ent, now),
-        flip: (dirH === 'left'), back: (dirH === 'up'), dir: dirH, now,
+        flip: (dirH === 'left'), back: (dirH === 'up'), dir: dirH, dir8: dir8H, now,
         variant: horseCoatOf(ent), mounted: (ent === player._mount)
       };
       const drawHorse = () => drawAnimal(ctx, 'horse', cxH, cyH, anchoH, horseOptions);
@@ -25133,13 +25211,44 @@ function render(frame = null) {
         ctx.ellipse(cx, cyBase + baseH * 0.3, baseW * 0.38, Math.max(3, baseH * 0.09), 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
+        const curX = ent.x !== undefined ? ent.x : (ent.col || 0);
+        const curY = ent.y !== undefined ? ent.y : (ent.row || 0);
+        const movedNow = (typeof ent._kiduPrevX === 'number') && (Math.hypot(curX - ent._kiduPrevX, curY - ent._kiduPrevY) > 0.002);
+        const mDx = movedNow ? (curX - ent._kiduPrevX) : 0;
+        const mDy = movedNow ? (curY - ent._kiduPrevY) : 0;
+        ent._kiduPrevX = curX;
+        ent._kiduPrevY = curY;
         const dogBase = cyBase + baseH * 0.42 - (ent._petHop || 0);
+        let dogDir8 = ent.dir8 || (facingLeft ? 'w' : 'e');
+        const vecX = ent.moveTarget ? ((ent.moveTarget.x || 0) - curX) : mDx;
+        const vecY = ent.moveTarget ? ((ent.moveTarget.y || 0) - curY) : mDy;
+        if (Math.hypot(vecX, vecY) > 0.002) {
+          const sdx = (viewMode === 'iso') ? (vecX - vecY) : vecX;
+          const sdy = (viewMode === 'iso') ? ((vecX + vecY) * 0.5) : vecY;
+          const d8 = vectorToDir8(sdx, sdy);
+          if (d8) { dogDir8 = d8; ent.dir8 = d8; }
+        }
+        const isKiduBusy = movedNow || (ent._petUntil && ent._petUntil > now) || ent.moveTarget || ent.fetchMode;
+        if (isKiduBusy) {
+          ent._kiduRollUntil = 0;
+          ent._kiduNextRollAt = now + 7000 + Math.floor(Math.random() * 6000);
+        } else {
+          if (!ent._kiduNextRollAt) ent._kiduNextRollAt = now + 5000 + Math.floor(Math.random() * 5000);
+          if (now >= ent._kiduNextRollAt) {
+            ent._kiduRollUntil = now + 2600;
+            ent._kiduNextRollAt = now + 10000 + Math.floor(Math.random() * 7000);
+            ent._petRollSeed = Math.random() * 6.28;
+          }
+        }
+        const isKiduRolling = !isKiduBusy && ent._kiduRollUntil && now < ent._kiduRollUntil;
         const dogOptions = {
-          state: (ent._petUntil && ent._petUntil > now) ? 'run' : ((ent.moveTarget || ent.fetchMode) ? 'run' : 'idle'),
-          flip: facingLeft,
+          state: isKiduBusy ? 'run' : (isKiduRolling ? 'roll' : 'idle'),
+          dir8: dogDir8,
+          flip: false,
+          ent,
           now
         };
-        const drawDog = () => drawAnimal(ctx, 'dog', cx, dogBase, baseW * 1.35, dogOptions);
+        const drawDog = () => { if (ent._carried) return { x: cx, y: dogBase, w: 0, h: 0 }; return drawAnimal(ctx, 'dog', cx, dogBase, baseW * 1.35, dogOptions); };
         const dogBox = drawDog();
         _occlusionSprites.set(ent, { ...dogBox, draw: drawDog });
         });
@@ -25396,6 +25505,7 @@ function render(frame = null) {
   // ── RABBITS ──────────────────────────────────────────────
   _mark('entidades');
   rabbits.forEach(rab => {
+    if (!rab || rab._carried) return;
     if (typeof rab.x !== 'number') rab.x = rab.col;
     if (typeof rab.y !== 'number') rab.y = rab.row;
     if (!_playerDrawnEnCola && _entitySortKey(rab) > _playerSortKey) {
@@ -25406,15 +25516,8 @@ function render(frame = null) {
     const { hp, maxHp, size } = rab;
     const { x, y } = entityScreenPos(rab);
     const tileSize = getTileSize();
-    const offPad = viewMode === 'iso' ? Math.max(24, isoSize.w) : Math.max(24, tileSize);
+    const offPad = viewMode === 'iso' ? Math.max(120, isoSize.w * 2) : Math.max(120, tileSize * 2.5);
     if (x < -offPad || x > W + offPad || y < -offPad || y > H + offPad) return;
-    // low-detail marker when camera busy/zoomed out
-    if (lowDetail) {
-      try {
-        ctx.save(); ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.ellipse(x + tileSize*0.5, y + tileSize*0.6, Math.max(0.6, tileSize*0.08), Math.max(0.4, tileSize*0.05), 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
-      } catch (e) {}
-      return;
-    }
     if (downedRab) {
       // Cadáver con descomposición: el cuerpo se apaga, asoman los huesos y
       // acaba en esqueleto (ver engine/corpse-art.js).
@@ -25496,6 +25599,7 @@ function render(frame = null) {
   // ── FOXES ───────────────────────────────────────────────
   try {
     foxes.forEach(fox => {
+      if (!fox || fox._carried) return;
       const downedFox = isDownedEntity(fox, now);
       if (!_playerDrawnEnCola && _entitySortKey(fox) > _playerSortKey) {
         _playerDrawnEnCola = true;
@@ -25506,19 +25610,8 @@ function render(frame = null) {
       const fxPos = (typeof fox.x === 'number' && typeof fox.y === 'number') ? { x: fox.x, y: fox.y } : { x: col, y: row };
       const { x, y } = worldToScreen(fxPos.x, fxPos.y);
       const tileSize = getTileSize();
-      const offPad = viewMode === 'iso' ? Math.max(24, isoSize.w) : Math.max(24, tileSize);
+      const offPad = viewMode === 'iso' ? Math.max(120, isoSize.w * 2) : Math.max(120, tileSize * 2.5);
       if (x < -offPad || x > W + offPad || y < -offPad || y > H + offPad) return;
-      if (lowDetail) {
-        try {
-          ctx.save();
-          ctx.fillStyle = '#D2691E';
-          ctx.beginPath();
-          ctx.ellipse(x + tileSize*0.5, y + tileSize*0.6, Math.max(0.65, tileSize*0.1), Math.max(0.45, tileSize*0.06), 0, 0, Math.PI*2);
-          ctx.fill();
-          ctx.restore();
-        } catch (e) {}
-        return;
-      }
       if (downedFox) {
         try {
           corpseArt.dibujarAnimal({
@@ -25593,6 +25686,7 @@ function render(frame = null) {
   try {
     if (!window.currentInterior && (window._currentEpoch || 'mesopotamia') !== 'urss') {
       updateAndDrawRiverCrocodiles(now);
+      updateAndDrawMesoWildlife(now);
     }
   } catch (e) {}
 
@@ -25604,12 +25698,6 @@ function render(frame = null) {
       const ex = (en.x || en.col) ; const ey = (en.y || en.row);
       const p = worldToScreen(ex, ey);
       const tileSize = getTileSize();
-      if (lowDetail) {
-        ctx.fillStyle = downedEnemy ? '#4D2A2A' : '#8B2E2E';
-        const marker = Math.max(0.6, tileSize * 0.16);
-        ctx.fillRect(p.x + tileSize*0.42, p.y + tileSize*0.45, marker, marker);
-        continue;
-      }
       if (downedEnemy) {
         try {
           corpseArt.dibujarAnimal({
@@ -26927,6 +27015,8 @@ function render(frame = null) {
     try { if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isActive()) window.MESO_PIXI_HUD.sync({ visible: false }); } catch (e) {}
     try { drawWorldMapDashboard(W, H); } catch (e) {}
   }
+  // Aves en vuelo: SIEMPRE por encima de árboles, edificios y sprites del suelo
+  try { if (!window.currentInterior && !worldMapOverlayVisible) { drawFlyingBirdsOverlay(now); updateAndDrawThrownCritters(now); } } catch (e) {}
   // Niebla de guerra: tapa lo no explorado (terreno, edificios y entidades)
   try { drawFogOfWar(now); } catch (e) {}
   // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
@@ -39179,8 +39269,6 @@ canvas.addEventListener('mousedown', e => {
             _setSelectedEntities([clicked], false);
           }
           notify(`Seleccionadas: ${_getSelectedEntities().length}`);
-        } else if (_getSelectedEntities().length > 0) {
-          _issueGroupMoveCommand(pos.x, pos.y, { radius: 0.5 });
         }
       } catch (err) { /* ignore */ }
       return;
@@ -39566,20 +39654,11 @@ canvas.addEventListener('contextmenu', e => {
   const mx = ptr.x;
   const my = ptr.y;
   const pos = screenToWorldFloat(mx, my);
-  if (!editMode && _getSelectedEntities().length > 0) {
-    _issueGroupMoveCommand(pos.x, pos.y, { radius: 0.65 });
-    return;
-  }
   // right-click entity info if clicking on an entity/animal
   try {
     const clicked = findEntityAtWorld(pos.x, pos.y);
     if (clicked && !rightMoved) { showEntityInfo(clicked); return; }
   } catch (errInfo) { /* ignore */ }
-  // right-click movement target disabled (auto-move removed)
-  if (!editMode && !rightMoved) {
-    notify('Movimiento automático deshabilitado; usa WASD o Flechas.');
-    return;
-  }
 });
 canvas.addEventListener('mouseleave', () => {
   hoverCell = null;
@@ -41195,6 +41274,826 @@ function _triggerFreeModeStreetEvent(now) {
   }
 }
 
+// ── AVES Y BANDADAS MESOPOTÁMICAS (8 direcciones: palomas, garzas y halcones) ──
+window._ambientBirds = window._ambientBirds || null;
+window._ambientBirdsLastMs = 0;
+
+function _ensureAmbientBirds() {
+  if (window._ambientBirds) return window._ambientBirds;
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+  const flocks = [];
+
+  // 2 bandadas ágiles de palomas sobre la aldea / campos
+  for (let fi = 0; fi < 2; fi++) {
+    const ang = fi * Math.PI + 0.55;
+    const count = 6 + (fi % 2) * 2;
+    const members = [];
+    for (let i = 0; i < count; i++) {
+      members.push({
+        ox: (Math.random() - 0.5) * 2.4,
+        oy: (Math.random() - 0.5) * 2.0,
+        altOff: (Math.random() - 0.5) * 0.25,
+        phaseOff: Math.random(),
+        glideTimer: Math.random() * 4,
+      });
+    }
+    flocks.push({
+      species: 'dove',
+      x: px + (fi === 0 ? -9 : 11),
+      y: py + (fi === 0 ? -6 : 5),
+      vx: Math.cos(ang) * 2.6,
+      vy: Math.sin(ang) * 2.6,
+      alt: 2.55 + fi * 0.35,
+      speed: 2.7 + fi * 0.35,
+      turnSeed: Math.random() * 100,
+      members,
+    });
+  }
+
+  // 1 formación en V de garzas del Éufrates
+  const heronMembers = [];
+  for (let i = 0; i < 4; i++) {
+    const rank = Math.ceil(i / 2);
+    const side = (i === 0) ? 0 : (i % 2 === 1 ? -1 : 1);
+    heronMembers.push({
+      ox: -rank * 1.15,
+      oy: side * rank * 0.95,
+      altOff: (i % 2) * 0.12,
+      phaseOff: i * 0.18,
+      glideTimer: i * 0.9,
+    });
+  }
+  flocks.push({
+    species: 'heron',
+    x: px + 4,
+    y: py - 14,
+    vx: 1.5,
+    vy: 1.2,
+    alt: 3.1,
+    speed: 1.75,
+    formationV: true,
+    turnSeed: 42.7,
+    members: heronMembers,
+  });
+
+  // 2 halcones solitarios planeando en círculos térmicos
+  const falcons = [0, 1].map(i => ({
+    species: 'falcon',
+    cx: px + (i === 0 ? -6 : 12),
+    cy: py + (i === 0 ? -4 : -9),
+    radius: 5.5 + i * 2.2,
+    angle: i * Math.PI * 0.9,
+    angSpeed: (i === 0 ? 0.32 : -0.26),
+    alt: 3.6 + i * 0.4,
+    phaseOff: i * 0.4,
+  }));
+
+  // Grupo de palomas posadas que echan a volar si te acercas
+  const perched = [];
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.3;
+    const d = 1.6 + (i % 2) * 1.2;
+    perched.push({
+      species: 'dove',
+      x: px + 4 + Math.cos(a) * d,
+      y: py + 2 + Math.sin(a) * d,
+      vx: 0,
+      vy: 0,
+      alt: 0,
+      dir8: ['e', 'se', 's', 'sw', 'w', 'ne'][i % 6],
+      state: 'perched',
+      phaseOff: i * 0.21,
+      scatterAt: 0,
+      respawnAt: 0,
+    });
+  }
+
+  window._ambientBirds = { flocks, falcons, perched };
+  return window._ambientBirds;
+}
+
+function _nearestInteractableBird(px, py, maxDist) {
+  const st = window._ambientBirds;
+  if (!st) return null;
+  let best = null, bestD = maxDist;
+  const check = (x, y, species, ref, kind) => {
+    const d = Math.hypot(x - px, y - py);
+    if (d < bestD) { bestD = d; best = { x, y, species, ref, kind, dist: d }; }
+  };
+  for (const b of (st.perched || [])) {
+    if (b.state === 'perched') check(b.x, b.y, b.species, b, 'solo');
+  }
+  for (const fl of (st.flocks || [])) {
+    if (fl.flightPhase !== 'perched') continue;
+    for (const m of fl.members) {
+      check(fl.x + (m.gx || 0), fl.y + (m.gy || 0), fl.species, { fl, m }, 'flock');
+    }
+  }
+  for (const fc of (st.falcons || [])) {
+    if (fc.flightPhase === 'perched') check(fc.px, fc.py, 'falcon', fc, 'falcon');
+  }
+  return best;
+}
+
+function tryInteractNearbyBird() {
+  if (window.currentInterior || editMode || worldMapOverlayVisible) return false;
+  if ((window._currentEpoch || 'mesopotamia') === 'urss') return false;
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+  const hit = _nearestInteractableBird(px, py, 2.4);
+  if (!hit) return false;
+
+  const now = Date.now();
+  try {
+    player._pose = { name: 'pet', until: now + 900, ms: 900, side: hit.x >= px ? 1 : -1 };
+  } catch (e) {}
+
+  // Si tienes grano/comida, alimentas al ave; si no, la acaricias u observas
+  const hasFood = (() => {
+    try {
+      const inv = player.inventory || [];
+      return inv.some(it => it && it.qty > 0 && /wheat|bread|grain|seed|barley|berry|berries|apple|fish|food|trigo|pan|grano|fruta/i.test(String(it.id || it.name || '')));
+    } catch (e) { return false; }
+  })();
+
+  const label = hit.species === 'heron'
+    ? (hasFood ? '¡Compartes pescado con la garza!' : '¡La garza inclina su cuello!')
+    : hit.species === 'falcon'
+      ? '¡El halcón te observa curioso!'
+      : (hasFood ? '¡Le das grano a la paloma!' : '¡Arrrrú! (Acaricias a la paloma)');
+  try { spawnFloatingText(hit.x, hit.y - 0.55, label, { color: '#FFE8A0', force: true }); } catch (e) {}
+
+  // Marca el ave / bandada como confiada para que se quede más tiempo posada
+  if (hit.kind === 'solo') {
+    hit.ref.tamedUntil = now + 18000;
+    hit.ref.happyUntil = now + 2200;
+  } else if (hit.kind === 'flock') {
+    hit.ref.fl.tamedUntil = now + 18000;
+    hit.ref.fl.phaseUntil = Math.max(hit.ref.fl.phaseUntil || 0, now + 12000);
+    hit.ref.m.happyUntil = now + 2200;
+  } else if (hit.kind === 'falcon') {
+    hit.ref.tamedUntil = now + 15000;
+    hit.ref.phaseUntil = Math.max(hit.ref.phaseUntil || 0, now + 10000);
+    hit.ref.happyUntil = now + 2200;
+  }
+  return true;
+}
+
+function updateAndDrawAmbientBirds(now) {
+  if (window.currentInterior || editMode || worldMapOverlayVisible) return;
+  if ((window._currentEpoch || 'mesopotamia') === 'urss') return;
+  const dt = Math.min(0.08, Math.max(0.008, (now - (window._ambientBirdsLastMs || now)) / 1000));
+  window._ambientBirdsLastMs = now;
+  const st = _ensureAmbientBirds();
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+  const isSprinting = !!(typeof player !== 'undefined' && player && player._isSprinting);
+  const ts = getTileSize();
+  const vw = anchoVista(), vh = altoVista();
+  const toBirdDir = (vx, vy) => {
+    const sdx = (viewMode === 'iso') ? (vx - vy) : vx;
+    const sdy = (viewMode === 'iso') ? (vx + vy) * 0.5 : vy;
+    return vectorToBirdDir8(sdx, sdy);
+  };
+  const flyingQueue = [];
+  const drawOne = (species, wx, wy, alt, vx, vy, state, phase01, baseWidth, happyUntil) => {
+    const g = worldToScreen(wx, wy);
+    const sx = g.x;
+    const sy = g.y - alt * ts;
+    if (sx < -48 || sx > vw + 48 || sy < -48 || sy > vh + 48) return;
+    // Sombra suave en el suelo proporcional a la altura (más pequeña y desplazada cuanto más alto vuela)
+    if (alt > 0.08) {
+      const shAlpha = Math.max(0.06, 0.22 - alt * 0.038);
+      const shScale = Math.max(0.32, 0.82 - alt * 0.11);
+      ctx.save();
+      ctx.fillStyle = `rgba(20,16,10,${shAlpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(Math.round(g.x + alt * ts * 0.28), Math.round(g.y + ts * 0.1), Math.max(2, baseWidth * 0.34 * shScale), Math.max(1.1, baseWidth * 0.14 * shScale), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const dir8 = (state === 'perched') ? (vx || 'e') : toBirdDir(vx, vy);
+    const hopY = (state === 'perched' && happyUntil && now < happyUntil) ? -Math.abs(Math.sin(now * 0.015)) * 4 : 0;
+    const wDraw = Math.max(10, Math.round(baseWidth * (alt > 0.2 ? (1 + Math.min(0.18, alt * 0.04)) : 1)));
+    if (alt > 0.06) {
+      // Se encola para dibujarse en la capa aérea (encima de árboles, casas y NPCs)
+      flyingQueue.push({ species, sx, sy: sy + hopY, wDraw, dir8, state, phase01, now, alt });
+    } else {
+      drawBird(ctx, species, sx, sy + hopY, wDraw, { dir8, state, phase01, now });
+    }
+    // Pequeño corazón cálido tras interactuar
+    if (happyUntil && now < happyUntil) {
+      const hp = (happyUntil - now) / 2200;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, hp * 1.4);
+      ctx.fillStyle = '#E86A6A';
+      ctx.font = `bold ${Math.max(9, Math.round(ts * 0.26))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('♥', Math.round(sx), Math.round(sy - baseWidth * 0.55 - (1 - hp) * 12));
+      ctx.restore();
+    }
+  };
+  window._flyingBirdsQueue = flyingQueue;
+
+  // 1. Bandadas de palomas y garzas en V (con ciclo vuelo -> aterrizaje -> posadas -> despegue)
+  for (const fl of st.flocks) {
+    if (!fl.flightPhase) {
+      fl.flightPhase = 'fly';
+      fl.cruiseAlt = fl.alt;
+      fl.phaseUntil = now + 9000 + Math.random() * 8000;
+    }
+    const dxp = px - fl.x, dyp = py - fl.y;
+    const distP = Math.hypot(dxp, dyp);
+    let ang = Math.atan2(fl.vy, fl.vx);
+    const birdW = fl.species === 'heron' ? ts * 0.72 : ts * 0.44;
+
+    if (fl.flightPhase === 'fly') {
+      ang += Math.sin(now * 0.00055 + fl.turnSeed) * 0.45 * dt;
+      if (distP > 22) {
+        const targetAng = Math.atan2(dyp, dxp);
+        let diff = targetAng - ang;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        ang += diff * 0.7 * dt;
+      }
+      fl.vx = Math.cos(ang) * fl.speed;
+      fl.vy = Math.sin(ang) * fl.speed;
+      fl.x += fl.vx * dt;
+      fl.y += fl.vy * dt;
+      if (now >= fl.phaseUntil && distP < 15) {
+        fl.flightPhase = 'landing';
+        fl.phaseUntil = now + 5000;
+      }
+    } else if (fl.flightPhase === 'landing') {
+      fl.alt = Math.max(0, fl.alt - dt * 1.15);
+      const slow = Math.max(0.18, fl.alt / Math.max(0.5, fl.cruiseAlt));
+      fl.vx = Math.cos(ang) * fl.speed * slow;
+      fl.vy = Math.sin(ang) * fl.speed * slow;
+      fl.x += fl.vx * dt;
+      fl.y += fl.vy * dt;
+      if (fl.alt <= 0.02) {
+        fl.alt = 0;
+        fl.flightPhase = 'perched';
+        fl.phaseUntil = now + 11000 + Math.random() * 6000;
+        fl.members.forEach((m, idx) => {
+          m.gx = m.ox * 1.15 + (Math.random() - 0.5) * 0.7;
+          m.gy = m.oy * 1.15 + (Math.random() - 0.5) * 0.7;
+          m.pDir = ['e', 'se', 's', 'sw', 'w', 'ne'][idx % 6];
+        });
+      }
+    } else if (fl.flightPhase === 'perched') {
+      // Si el jugador corre muy cerca sin haberla confiado, la bandada despega
+      const scared = isSprinting && distP < 2.2 && !(fl.tamedUntil && now < fl.tamedUntil);
+      if (scared || now >= fl.phaseUntil) {
+        fl.flightPhase = 'takeoff';
+        const escAng = scared ? Math.atan2(fl.y - py, fl.x - px) : Math.random() * Math.PI * 2;
+        fl.vx = Math.cos(escAng) * fl.speed;
+        fl.vy = Math.sin(escAng) * fl.speed;
+        fl.phaseUntil = now + 5000;
+      }
+    } else if (fl.flightPhase === 'takeoff') {
+      fl.alt = Math.min(fl.cruiseAlt, fl.alt + dt * 1.35);
+      fl.x += fl.vx * dt;
+      fl.y += fl.vy * dt;
+      if (fl.alt >= fl.cruiseAlt - 0.02) {
+        fl.alt = fl.cruiseAlt;
+        fl.flightPhase = 'fly';
+        fl.phaseUntil = now + 11000 + Math.random() * 9000;
+      }
+    }
+
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    for (const m of fl.members) {
+      if (fl.flightPhase === 'perched') {
+        if (m._carried) continue;
+        const mx = fl.x + (m.gx || 0);
+        const my = fl.y + (m.gy || 0);
+        drawOne(fl.species, mx, my, 0, m.pDir || 'e', 0, 'perched', ((now * 0.0011 + m.phaseOff) % 1), birdW, m.happyUntil);
+      } else {
+        let mx, my;
+        if (fl.formationV) {
+          mx = fl.x + m.ox * ca - m.oy * sa;
+          my = fl.y + m.ox * sa + m.oy * ca;
+        } else {
+          const swirl = now * 0.0011 + m.phaseOff * Math.PI * 2;
+          mx = fl.x + m.ox + Math.cos(swirl) * 0.55;
+          my = fl.y + m.oy + Math.sin(swirl * 1.15) * 0.42;
+        }
+        const flapCycle = ((now * (fl.species === 'heron' ? 0.0012 : 0.0022) + m.phaseOff) % 1);
+        const isGliding = fl.flightPhase === 'landing'
+          ? true
+          : (fl.flightPhase === 'takeoff' ? false : (fl.species === 'heron' ? (flapCycle > 0.58) : (Math.sin(now * 0.0016 + m.glideTimer) > 0.55)));
+        const bobAlt = Math.sin(now * 0.0025 + m.phaseOff * 6) * 0.08 * (fl.alt > 0.2 ? 1 : 0);
+        drawOne(fl.species, mx, my, Math.max(0, fl.alt + m.altOff * Math.min(1, fl.alt) + bobAlt), fl.vx, fl.vy, isGliding ? 'glide' : 'fly', flapCycle, birdW);
+      }
+    }
+  }
+
+  // 2. Halcones planeando en círculos (bajan de vez en cuando a posarse)
+  for (const fc of st.falcons) {
+    if (!fc.flightPhase) {
+      fc.flightPhase = 'fly';
+      fc.cruiseAlt = fc.alt;
+      fc.phaseUntil = now + 15000 + Math.random() * 10000;
+    }
+    if (fc.flightPhase === 'fly') {
+      fc.angle += fc.angSpeed * dt;
+      if (Math.hypot(fc.cx - px, fc.cy - py) > 30) {
+        fc.cx += (px - fc.cx) * 0.15 * dt;
+        fc.cy += (py - fc.cy) * 0.15 * dt;
+      }
+      const fx = fc.cx + Math.cos(fc.angle) * fc.radius;
+      const fy = fc.cy + Math.sin(fc.angle) * fc.radius;
+      const vx = -Math.sin(fc.angle) * fc.angSpeed;
+      const vy = Math.cos(fc.angle) * fc.angSpeed;
+      const gliding = Math.sin(now * 0.0009 + fc.phaseOff * 5) > -0.35;
+      drawOne('falcon', fx, fy, fc.alt, vx, vy, gliding ? 'glide' : 'fly', ((now * 0.0016 + fc.phaseOff) % 1), ts * 0.62);
+      if (now >= fc.phaseUntil && Math.hypot(fx - px, fy - py) < 12) {
+        fc.flightPhase = 'landing';
+        fc.px = fx; fc.py = fy;
+        fc.vx = vx; fc.vy = vy;
+      }
+    } else if (fc.flightPhase === 'landing') {
+      fc.alt = Math.max(0, fc.alt - dt * 1.4);
+      drawOne('falcon', fc.px, fc.py, fc.alt, fc.vx, fc.vy, 'glide', ((now * 0.0014 + fc.phaseOff) % 1), ts * 0.62);
+      if (fc.alt <= 0.02) {
+        fc.alt = 0;
+        fc.flightPhase = 'perched';
+        fc.phaseUntil = now + 9000 + Math.random() * 5000;
+      }
+    } else if (fc.flightPhase === 'perched') {
+      const distF = Math.hypot(fc.px - px, fc.py - py);
+      if ((isSprinting && distF < 2.0 && !(fc.tamedUntil && now < fc.tamedUntil)) || now >= fc.phaseUntil) {
+        fc.flightPhase = 'takeoff';
+      }
+      drawOne('falcon', fc.px, fc.py, 0, fc.px >= px ? 'w' : 'e', 0, 'perched', ((now * 0.001 + fc.phaseOff) % 1), ts * 0.56, fc.happyUntil);
+    } else if (fc.flightPhase === 'takeoff') {
+      fc.alt = Math.min(fc.cruiseAlt, fc.alt + dt * 1.5);
+      drawOne('falcon', fc.px, fc.py, fc.alt, fc.vx, fc.vy, 'fly', ((now * 0.0028 + fc.phaseOff) % 1), ts * 0.62);
+      if (fc.alt >= fc.cruiseAlt - 0.02) {
+        fc.flightPhase = 'fly';
+        fc.phaseUntil = now + 15000 + Math.random() * 10000;
+      }
+    }
+  }
+
+  // 3. Palomas posadas (puedes acercarte despacio e interactuar con E; si corres huyen!)
+  for (const b of st.perched) {
+    if (b.state === 'carried') continue;
+    if (b.state === 'perched') {
+      const dist = Math.hypot(b.x - px, b.y - py);
+      if (isSprinting && dist < 1.55 && !(b.tamedUntil && now < b.tamedUntil)) {
+        const baseA = Math.atan2(b.y - py, b.x - px);
+        for (const o of st.perched) {
+          if (o.state === 'perched' && Math.hypot(o.x - b.x, o.y - b.y) < 4.8) {
+            const a = baseA + (Math.random() - 0.5) * 0.85;
+            o.state = 'fly';
+            o.vx = Math.cos(a) * (3.2 + Math.random() * 0.8);
+            o.vy = Math.sin(a) * (3.2 + Math.random() * 0.8);
+            o.scatterAt = now;
+            o.respawnAt = now + 11000 + Math.random() * 5000;
+          }
+        }
+      }
+      drawOne(b.species, b.x, b.y, 0, b.dir8, 0, 'perched', ((now * 0.0012 + b.phaseOff) % 1), ts * 0.42, b.happyUntil);
+    } else {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.alt = Math.min(2.6, b.alt + dt * 1.45);
+      drawOne(b.species, b.x, b.y, b.alt, b.vx, b.vy, 'fly', ((now * 0.0038 + b.phaseOff) % 1), ts * 0.44);
+      if (now >= b.respawnAt) {
+        const a = Math.random() * Math.PI * 2;
+        const d = 5 + Math.random() * 5;
+        b.x = px + Math.cos(a) * d;
+        b.y = py + Math.sin(a) * d;
+        b.alt = 0;
+        b.vx = 0; b.vy = 0;
+        b.state = 'perched';
+      }
+    }
+  }
+
+  // 4. Aviso discreto [E] sobre el ave posada más cercana
+  const near = _nearestInteractableBird(px, py, 2.4);
+  if (near) {
+    const p = worldToScreen(near.x, near.y);
+    const label = near.species === 'falcon' ? '[E] Observar' : '[E] Alimentar';
+    ctx.save();
+    ctx.font = `bold ${Math.max(10, Math.round(ts * 0.25))}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    const tw = ctx.measureText(label).width;
+    const bx = Math.round(p.x), by = Math.round(p.y - ts * 0.62);
+    ctx.fillStyle = 'rgba(20,16,10,0.78)';
+    ctx.fillRect(Math.round(bx - tw / 2 - 5), by - 11, Math.round(tw + 10), 15);
+    ctx.fillStyle = '#FFE8A0';
+    ctx.fillText(label, bx, by);
+    ctx.restore();
+  }
+}
+
+// ── COGER, LLEVAR Y LANZAR ANIMALES (rueda radial de click derecho) ─────────
+window._carriedCritter = window._carriedCritter || null;
+window._thrownCritters = window._thrownCritters || [];
+
+function _playerDir8Vec() {
+  const d8 = (typeof player !== 'undefined' && player && player.dir8) || (typeof player !== 'undefined' && player && (player.dir === 'left' ? 'w' : player.dir === 'up' ? 'n' : player.dir === 'down' ? 's' : 'e')) || 'e';
+  const map = { e: [1, 0], ne: [0.7, -0.7], n: [0, -1], nw: [-0.7, -0.7], w: [-1, 0], sw: [-0.7, 0.7], s: [0, 1], se: [0.7, 0.7] };
+  return map[d8] || [1, 0];
+}
+
+function findNearestGrabbableCritter(maxDist) {
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+  let best = null, bestD = maxDist;
+  const check = (x, y, info) => {
+    const d = Math.hypot(x - px, y - py);
+    if (d < bestD) { bestD = d; best = Object.assign({ x, y, dist: d }, info); }
+  };
+  // Conejos
+  for (const r of (rabbits || [])) {
+    if (!r || isDownedEntity(r)) continue;
+    check(r.x !== undefined ? r.x : r.col, r.y !== undefined ? r.y : r.row, { kind: 'rabbit', species: 'rabbit', ref: r });
+  }
+  // Zorros
+  for (const f of (foxes || [])) {
+    if (!f || isDownedEntity(f)) continue;
+    check(f.x !== undefined ? f.x : f.col, f.y !== undefined ? f.y : f.row, { kind: 'fox', species: 'fox', ref: f });
+  }
+  // Kidu (perro)
+  try {
+    const dog = getActivePetDog && getActivePetDog();
+    if (dog && !isDownedEntity(dog)) {
+      check(dog.x !== undefined ? dog.x : dog.col, dog.y !== undefined ? dog.y : dog.row, { kind: 'dog', species: 'dog', ref: dog });
+    }
+  } catch (e) {}
+  // Fauna silvestre (tortugas y gacelas)
+  const wl = window._mesoWildlife;
+  if (wl) {
+    for (const t of (wl.turtles || [])) {
+      if (t._carried) continue;
+      check(t.x, t.y, { kind: 'wildlife', species: 'turtle', ref: t });
+    }
+    for (const g of (wl.gazelles || [])) {
+      if (g._carried) continue;
+      check(g.x, g.y, { kind: 'wildlife', species: 'gazelle', ref: g });
+    }
+  }
+  // Aves posadas
+  try {
+    const birdHit = _nearestInteractableBird(px, py, maxDist);
+    if (birdHit && birdHit.dist < bestD) {
+      check(birdHit.x, birdHit.y, { kind: 'bird', species: birdHit.species, ref: birdHit });
+    }
+  } catch (e) {}
+  return best;
+}
+
+function grabCritter(target) {
+  if (!target || window._carriedCritter) return false;
+  const now = Date.now();
+  // Evitar duplicar referencia
+  if (target.ref && target.ref._carried) return false;
+  if (target.kind === 'bird') {
+    const b = target.ref;
+    if (b.kind === 'solo' && b.ref) {
+      b.ref.state = 'carried';
+      b.ref.alt = 0;
+    } else if (b.kind === 'flock' && b.ref && b.ref.m) {
+      b.ref.m._carried = true;
+    } else if (b.kind === 'falcon' && b.ref) {
+      b.ref._carried = true;
+    }
+  } else if (target.ref) {
+    target.ref._carried = true;
+    try { target.ref.moveTarget = null; } catch (e) {}
+  }
+  window._carriedCritter = {
+    kind: target.kind,
+    species: target.species,
+    ref: target.ref,
+    grabbedAt: now,
+  };
+  try { setPlayerPose('lift', 700); } catch (e) {}
+  const nameMap = { rabbit: 'al conejo', fox: 'al zorro', dog: 'a Kidu', turtle: 'a la tortuga', gazelle: 'a la gacela', dove: 'a la paloma', heron: 'a la garza', falcon: 'al halcón' };
+  try { spawnFloatingText(player.x, player.y - 0.8, `¡Coges ${nameMap[target.species] || 'al animal'}!`, { color: '#FFE8A0', force: true }); } catch (e) {}
+  return true;
+}
+
+function _releaseCarriedRef(c, nx, ny, tossed) {
+  if (!c) return;
+  const now = Date.now();
+  if (c.kind === 'bird') {
+    const b = c.ref;
+    if (b.kind === 'solo' && b.ref) {
+      b.ref.x = nx; b.ref.y = ny;
+      b.ref.state = tossed ? 'fly' : 'perched';
+      b.ref.alt = tossed ? 0.6 : 0;
+      if (tossed) {
+        const [dvx, dvy] = _playerDir8Vec();
+        b.ref.vx = dvx * 3.4; b.ref.vy = dvy * 3.4;
+        b.ref.respawnAt = now + 10000;
+      }
+    } else if (b.kind === 'flock' && b.ref && b.ref.m) {
+      b.ref.m._carried = false;
+      b.ref.m.gx = nx - b.ref.fl.x;
+      b.ref.m.gy = ny - b.ref.fl.y;
+    } else if (b.kind === 'falcon' && b.ref) {
+      b.ref._carried = false;
+      b.ref.px = nx; b.ref.py = ny;
+      if (tossed) b.ref.flightPhase = 'takeoff';
+    }
+  } else if (c.ref) {
+    c.ref._carried = false;
+    c.ref.x = nx; c.ref.y = ny;
+    c.ref.col = Math.floor(nx); c.ref.row = Math.floor(ny);
+    if (tossed && c.kind === 'wildlife' && c.species === 'gazelle') {
+      const [dvx, dvy] = _playerDir8Vec();
+      c.ref.vx = dvx * 3.5; c.ref.vy = dvy * 3.5;
+      c.ref.state = 'run';
+      c.ref.nextThinkAt = now + 2200;
+    }
+  }
+}
+
+function dropCarriedCritter() {
+  const c = window._carriedCritter;
+  if (!c) return false;
+  const [dx, dy] = _playerDir8Vec();
+  const nx = Math.max(2, Math.min(COLS - 2, player.x + dx * 0.9));
+  const ny = Math.max(2, Math.min(ROWS - 2, player.y + dy * 0.9));
+  _releaseCarriedRef(c, nx, ny, false);
+  window._carriedCritter = null;
+  try { spawnFloatingText(nx, ny - 0.4, 'Lo dejas en el suelo.', { color: '#D8D0C0', force: true }); } catch (e) {}
+  return true;
+}
+
+function throwCarriedCritter() {
+  const c = window._carriedCritter;
+  if (!c) return false;
+  const [dx, dy] = _playerDir8Vec();
+  const speed = c.species === 'turtle' ? 5.6 : (c.species === 'dog' ? 6.2 : 7.0);
+  window._thrownCritters.push({
+    kind: c.kind,
+    species: c.species,
+    ref: c.ref,
+    x: player.x,
+    y: player.y,
+    z: 1.05,
+    vx: dx * speed,
+    vy: dy * speed,
+    vz: 5.0,
+    rot: 0,
+    spin: (dx >= 0 ? 1 : -1) * 9.5,
+    bounced: false,
+    startedAt: Date.now(),
+  });
+  window._carriedCritter = null;
+  try { setPlayerPose('throw', 450); } catch (e) {}
+  const quips = ['¡A volar!', '¡YEET!', '¡Allá va!', '¡Piuuu!'];
+  try { spawnFloatingText(player.x, player.y - 1.0, quips[Math.floor(Math.random() * quips.length)], { color: '#FFD25A', force: true }); } catch (e) {}
+  return true;
+}
+
+function _drawCritterSprite(species, sx, sy, w, rot, now) {
+  ctx.save();
+  ctx.translate(Math.round(sx), Math.round(sy));
+  if (rot) ctx.rotate(rot);
+  if (species === 'dove' || species === 'heron' || species === 'falcon') {
+    drawBird(ctx, species, 0, 0, Math.max(12, Math.round(w * 0.85)), { dir8: 'e', state: 'fly', now });
+  } else if (species === 'turtle' || species === 'gazelle') {
+    drawWildlife(ctx, species, 0, Math.round(w * 0.4), Math.max(14, Math.round(w)), { dir8: 'e', state: 'run', now });
+  } else {
+    drawAnimal(ctx, species, 0, Math.round(w * 0.4), Math.max(14, Math.round(w)), { state: 'run', now, dir8: 'e' });
+  }
+  ctx.restore();
+}
+
+function updateAndDrawCarriedCritter(now) {
+  const c = window._carriedCritter;
+  if (!c) return;
+  const ts = getTileSize();
+  const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+  const wiggle = Math.sin(now * 0.018) * 0.14;
+  _drawCritterSprite(c.species, p.x, p.y - ts * 1.18 + Math.sin(now * 0.012) * 2.5, ts * 0.78, wiggle, now);
+}
+
+function updateAndDrawThrownCritters(now) {
+  const list = window._thrownCritters;
+  if (!list || !list.length) return;
+  const ts = getTileSize();
+  const dt = 0.016;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const t = list[i];
+    t.x = Math.max(1.5, Math.min(COLS - 1.5, t.x + t.vx * dt));
+    t.y = Math.max(1.5, Math.min(ROWS - 1.5, t.y + t.vy * dt));
+    t.vz -= 14.5 * dt;
+    t.z += t.vz * dt;
+    t.rot += t.spin * dt;
+    const g = worldToScreen(t.x, t.y);
+    // Sombra en el suelo
+    ctx.save();
+    ctx.fillStyle = `rgba(20,14,8,${Math.max(0.08, 0.25 - t.z * 0.06).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(Math.round(g.x), Math.round(g.y + 2), Math.max(4, ts * 0.25), Math.max(2, ts * 0.1), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    _drawCritterSprite(t.species, g.x, g.y - Math.max(0, t.z) * ts, ts * 0.82, t.rot, now);
+    if (t.z <= 0) {
+      if (!t.bounced) {
+        t.z = 0;
+        t.vz = 2.6;
+        t.vx *= 0.45;
+        t.vy *= 0.45;
+        t.spin *= 0.45;
+        t.bounced = true;
+        try { spawnFloatingText(t.x, t.y - 0.3, '¡Plof!', { color: '#F5E0A0', force: true }); } catch (e) {}
+      } else {
+        _releaseCarriedRef(t, t.x, t.y, true);
+        list.splice(i, 1);
+      }
+    }
+  }
+}
+
+function drawFlyingBirdsOverlay(now) {
+  const q = window._flyingBirdsQueue;
+  if (!q || !q.length) return;
+  q.sort((a, b) => a.alt - b.alt);
+  for (let i = 0; i < q.length; i++) {
+    const b = q[i];
+    drawBird(ctx, b.species, b.sx, b.sy, b.wDraw, { dir8: b.dir8, state: b.state, phase01: b.phase01, now: b.now || now });
+  }
+}
+
+// ── FAUNA SILVESTRE DE MESOPOTAMIA (gacelas, tortugas del Éufrates y libélulas) ──
+window._mesoWildlife = window._mesoWildlife || null;
+window._mesoWildlifeLastMs = 0;
+
+function _ensureMesoWildlife() {
+  if (window._mesoWildlife) return window._mesoWildlife;
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+
+  // Buscar celdas de agua/orilla cercanas para tortugas y libélulas
+  const riverSpots = [];
+  try {
+    const rMax = 20;
+    for (let dy = -rMax; dy <= rMax; dy += 2) {
+      for (let dx = -rMax; dx <= rMax; dx += 2) {
+        const cx = Math.floor(px + dx), cy = Math.floor(py + dy);
+        if (cx >= 1 && cy >= 1 && cx < COLS - 1 && cy < ROWS - 1 && typeof isWaterPaintCell === 'function' && isWaterPaintCell(cx, cy)) {
+          riverSpots.push({ x: cx + 0.5, y: cy + 0.5 });
+        }
+      }
+    }
+  } catch (e) {}
+
+  // 1. Manada de 4 gacelas de arena (pastan y huyen en saltos si te acercas)
+  const gazelles = [];
+  const herdCx = px + 9, herdCy = py - 5;
+  for (let i = 0; i < 4; i++) {
+    gazelles.push({
+      x: herdCx + (Math.random() - 0.5) * 4,
+      y: herdCy + (Math.random() - 0.5) * 3.5,
+      homeX: herdCx,
+      homeY: herdCy,
+      vx: 0, vy: 0,
+      dir8: ['e', 'se', 's', 'w'][i % 4],
+      state: i % 2 === 0 ? 'graze' : 'idle',
+      nextThinkAt: Date.now() + 1000 + Math.random() * 2500,
+      phaseOff: Math.random(),
+    });
+  }
+
+  // 2. 3 tortugas del Éufrates
+  const turtles = [];
+  for (let i = 0; i < 3; i++) {
+    const sp = riverSpots.length ? riverSpots[Math.floor((i / 3) * riverSpots.length)] : { x: px - 6 + i * 2, y: py + 4 };
+    turtles.push({
+      x: sp.x + (Math.random() - 0.5) * 1.4,
+      y: sp.y + (Math.random() - 0.5) * 1.4,
+      vx: 0, vy: 0,
+      dir8: ['e', 'sw', 'se'][i % 3],
+      state: 'idle',
+      nextThinkAt: Date.now() + 1500 + Math.random() * 3000,
+      phaseOff: Math.random(),
+    });
+  }
+
+  // 3. 7 libélulas turquesa sobre el río / orillas
+  const dragonflies = [];
+  for (let i = 0; i < 7; i++) {
+    const sp = riverSpots.length ? riverSpots[i % riverSpots.length] : { x: px + (i - 3) * 1.8, y: py + 2 };
+    dragonflies.push({
+      ax: sp.x, ay: sp.y,
+      x: sp.x, y: sp.y,
+      seed: i * 1.7 + Math.random() * 5,
+      rad: 1.2 + Math.random() * 1.8,
+      spd: 1.4 + Math.random() * 0.9,
+      alt: 0.35 + Math.random() * 0.3,
+    });
+  }
+
+  window._mesoWildlife = { gazelles, turtles, dragonflies };
+  return window._mesoWildlife;
+}
+
+function updateAndDrawMesoWildlife(now) {
+  const dt = Math.min(0.08, Math.max(0.008, (now - (window._mesoWildlifeLastMs || now)) / 1000));
+  window._mesoWildlifeLastMs = now;
+  const st = _ensureMesoWildlife();
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+  const ts = getTileSize();
+  const vw = anchoVista(), vh = altoVista();
+  const toWDir = (vx, vy) => {
+    const sdx = (viewMode === 'iso') ? (vx - vy) : vx;
+    const sdy = (viewMode === 'iso') ? (vx + vy) * 0.5 : vy;
+    return vectorToWildlifeDir8(sdx, sdy);
+  };
+
+  // Gacelas de arena
+  for (const g of st.gazelles) {
+    if (g._carried) continue;
+    const dist = Math.hypot(g.x - px, g.y - py);
+    if (dist < 3.4) {
+      const a = Math.atan2(g.y - py, g.x - px) + (Math.random() - 0.5) * 0.15;
+      g.vx = Math.cos(a) * 3.8;
+      g.vy = Math.sin(a) * 3.8;
+      g.state = 'run';
+      g.nextThinkAt = now + 1800;
+    } else if (now >= g.nextThinkAt) {
+      const r = Math.random();
+      if (r < 0.45) {
+        g.vx = 0; g.vy = 0;
+        g.state = Math.random() < 0.65 ? 'graze' : 'idle';
+        g.nextThinkAt = now + 2600 + Math.random() * 2400;
+      } else {
+        const toHome = Math.atan2(g.homeY - g.y, g.homeX - g.x);
+        const a = Math.hypot(g.x - g.homeX, g.y - g.homeY) > 6 ? toHome : (Math.random() * Math.PI * 2);
+        g.vx = Math.cos(a) * 1.15;
+        g.vy = Math.sin(a) * 1.15;
+        g.state = 'walk';
+        g.nextThinkAt = now + 1800 + Math.random() * 1800;
+      }
+    }
+    const nx = g.x + g.vx * dt;
+    const ny = g.y + g.vy * dt;
+    const inBounds = nx >= 2 && ny >= 2 && nx < COLS - 2 && ny < ROWS - 2;
+    const wet = (typeof isWaterPaintCell === 'function') && isWaterPaintCell(Math.floor(nx), Math.floor(ny));
+    if (inBounds && !wet) { g.x = nx; g.y = ny; } else { g.vx = -g.vx * 0.6; g.vy = -g.vy * 0.6; }
+    if (Math.hypot(g.vx, g.vy) > 0.15) g.dir8 = toWDir(g.vx, g.vy);
+    const sc = worldToScreen(g.x, g.y);
+    if (sc.x > -40 && sc.x < vw + 40 && sc.y > -40 && sc.y < vh + 40) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(20,14,8,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(Math.round(sc.x), Math.round(sc.y + 1), Math.max(4, ts * 0.28), Math.max(2, ts * 0.1), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      drawWildlife(ctx, 'gazelle', sc.x, sc.y, ts * 0.85, { dir8: g.dir8, state: g.state, now, phase01: ((now * (g.state === 'run' ? 0.0028 : 0.0011) + g.phaseOff) % 1) });
+    }
+  }
+
+  // Tortugas del Éufrates
+  for (const t of st.turtles) {
+    if (t._carried) continue;
+    if (now >= t.nextThinkAt) {
+      if (Math.random() < 0.55) {
+        t.vx = 0; t.vy = 0; t.state = 'idle';
+        t.nextThinkAt = now + 2800 + Math.random() * 2800;
+      } else {
+        const a = Math.random() * Math.PI * 2;
+        t.vx = Math.cos(a) * 0.45;
+        t.vy = Math.sin(a) * 0.45;
+        t.state = 'swim';
+        t.nextThinkAt = now + 2200 + Math.random() * 2200;
+      }
+    }
+    const nx = t.x + t.vx * dt, ny = t.y + t.vy * dt;
+    if (nx >= 2 && ny >= 2 && nx < COLS - 2 && ny < ROWS - 2) { t.x = nx; t.y = ny; }
+    if (Math.hypot(t.vx, t.vy) > 0.05) t.dir8 = toWDir(t.vx, t.vy);
+    const sc = worldToScreen(t.x, t.y);
+    if (sc.x > -30 && sc.x < vw + 30 && sc.y > -30 && sc.y < vh + 30) {
+      drawWildlife(ctx, 'turtle', sc.x, sc.y, ts * 0.52, { dir8: t.dir8, state: t.state, now, phase01: ((now * 0.0013 + t.phaseOff) % 1) });
+    }
+  }
+
+  // Libélulas turquesa del Éufrates
+  for (const d of st.dragonflies) {
+    const tSec = now * 0.001 * d.spd + d.seed;
+    const nx = d.ax + Math.sin(tSec) * d.rad + Math.cos(tSec * 2.3) * 0.4;
+    const ny = d.ay + Math.cos(tSec * 0.85) * d.rad * 0.8;
+    const vx = nx - d.x, vy = ny - d.y;
+    d.x = nx; d.y = ny;
+    const sc = worldToScreen(d.x, d.y);
+    if (sc.x > -20 && sc.x < vw + 20 && sc.y > -20 && sc.y < vh + 20) {
+      drawWildlife(ctx, 'dragonfly', sc.x, sc.y - d.alt * ts, Math.max(10, ts * 0.3), { dir8: toWDir(vx, vy), state: 'fly', now, phase01: ((now * 0.014 + d.seed) % 1) });
+    }
+  }
+}
+
 function updateAndDrawFreeModeSandbox() {
   if (MODO_HISTORIA || window.currentInterior || editMode || worldMapOverlayVisible) return;
   try {
@@ -41545,6 +42444,12 @@ document.addEventListener('keydown', e => {
 
   // En Modo libre: interactuar con el Tablón de Encargos de la plaza
   if (tryInteractFreeModeBoard()) {
+    e.preventDefault();
+    return;
+  }
+
+  // Interactuar con palomas, garzas o halcones posados en tierra
+  if (tryInteractNearbyBird()) {
     e.preventDefault();
     return;
   }
@@ -43027,7 +43932,9 @@ function drawLocustSwarm(now) {
     const screen = worldToScreen(x, y);
     if (screen.x < -tile || screen.x > anchoVista() + tile ||
         screen.y < -tile * 2 || screen.y > altoVista() + tile) continue;
-    visible.push({ insect, x, y, screen, wobble, moving: Math.cos(angle) * insect.speed });
+    const vx = -Math.sin(angle) * insect.speed * insect.radius;
+    const vy = Math.cos(angle) * insect.speed * insect.radius * 0.58;
+    visible.push({ insect, x, y, screen, wobble, vx, vy });
   }
   visible.sort((a, b) => a.y - b.y);
   ctx.save();
@@ -43043,13 +43950,13 @@ function drawLocustSwarm(now) {
     ctx.ellipse(item.screen.x, item.screen.y + tile * 0.08, width * 0.34, width * 0.11, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    drawLivestockFrame(ctx, 'locust', item.screen.x, baseY, width, {
-      now,
-      dir: item.moving < 0 ? 'left' : 'right',
-      direction: item.moving < 0 ? 'left' : 'right',
-      moving: true,
+    const sdx = (viewMode === 'iso') ? (item.vx - item.vy) : item.vx;
+    const sdy = (viewMode === 'iso') ? (item.vx + item.vy) * 0.5 : item.vy;
+    drawWildlife(ctx, 'locust', item.screen.x, baseY, width, {
+      dir8: vectorToWildlifeDir8(sdx, sdy),
       state: 'fly',
-      phase: item.insect.phase * 0.7
+      now,
+      phase01: ((now * 0.015 + item.insect.phase * 0.7) % 1)
     });
   }
   ctx.restore();
