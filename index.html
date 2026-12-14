@@ -530,6 +530,22 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
               <h4 class="ui-section__title">Vestimenta</h4>
               <div id="menu-char-outfits" class="ui-chiprow"></div>
             </div>
+            <div class="ui-section ui-section--tight" id="menu-var-section-build">
+              <h4 class="ui-section__title">Complexión</h4>
+              <div id="menu-char-build" class="ui-chiprow"></div>
+            </div>
+            <div class="ui-section ui-section--tight" id="menu-var-section-hair">
+              <h4 class="ui-section__title">Peinado / Tocado</h4>
+              <div id="menu-char-hair" class="ui-chiprow"></div>
+            </div>
+            <div class="ui-section ui-section--tight" id="menu-var-section-beard">
+              <h4 class="ui-section__title">Barba</h4>
+              <div id="menu-char-beard" class="ui-chiprow"></div>
+            </div>
+            <div class="ui-section ui-section--tight" id="menu-var-section-acc">
+              <h4 class="ui-section__title">Accesorio</h4>
+              <div id="menu-char-acc" class="ui-chiprow"></div>
+            </div>
             <div class="ui-btnrow">
               <button type="button" id="menu-char-random" class="ui-btn ui-btn--sm">Aleatorizar</button>
               <button type="button" id="menu-char-reset" class="ui-btn ui-btn--sm">Restablecer</button>
@@ -932,11 +948,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   // vista previa del editor dibuja exactamente el mismo sprite que el juego.
   import {
     DEFAULT_PALETTE, PALETTE_OPTIONS, CHARACTER_OUTFITS, CHARACTER_PRESETS,
-    PRESET_ADAPA, drawHumanoid, humanoidSpriteFor, humanoidGridSize,
+    PRESET_ADAPA, VARIANT_OPTIONS, resolveCharacterVariant,
+    drawHumanoid, humanoidSpriteFor, humanoidGridSize,
     humanoidHeadRows, mapDetailedHumanoidColor, shadeHexColor, outfitTokenColor
   } from './engine/character-art.js';
   window.MesoCharacterArt = {
     DEFAULT_PALETTE, PALETTE_OPTIONS, CHARACTER_OUTFITS, CHARACTER_PRESETS, PRESET_ADAPA,
+    VARIANT_OPTIONS, resolveCharacterVariant,
     drawHumanoid, humanoidSpriteFor, humanoidGridSize, humanoidHeadRows,
     mapDetailedHumanoidColor, shadeHexColor, outfitTokenColor
   };
@@ -2679,17 +2697,16 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           if (shared) {
             Object.keys(MENU_OUTFITS).forEach(k => { if (shared.CHARACTER_OUTFITS[k]) MENU_OUTFITS[k] = shared.CHARACTER_OUTFITS[k]; });
             Object.keys(MENU_PALETTE_OPTIONS).forEach(k => { if (shared.PALETTE_OPTIONS[k]) MENU_PALETTE_OPTIONS[k] = shared.PALETTE_OPTIONS[k]; });
-            // El sprite detallado del juego es único: la ropa y la dirección no
-            // cambian su dibujo (sí la paleta). Se ocultan esos controles para no
-            // prometer algo que no se ve en la vista previa ni en el mundo.
+            // Ya tenemos variantes modulares reales y 8 direcciones en vivo:
+            // mostramos vestimenta, complexión, peinado, barba, accesorio y dirección.
             const outfitsBox = document.getElementById('menu-char-outfits');
-            if (outfitsBox && outfitsBox.parentElement) outfitsBox.parentElement.style.display = 'none';
+            if (outfitsBox && outfitsBox.parentElement) outfitsBox.parentElement.style.display = '';
             const outfitLabel = document.getElementById('menu-preview-outfit');
-            if (outfitLabel) outfitLabel.style.display = 'none';
+            if (outfitLabel) outfitLabel.style.display = '';
             const dirBtn = document.querySelector('#menu-panel-character .mpc-dir');
-            if (dirBtn && dirBtn.parentElement) dirBtn.parentElement.style.display = 'none';
+            if (dirBtn && dirBtn.parentElement) dirBtn.parentElement.style.display = '';
           }
-          renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); updateMenuPreview();
+          renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); renderMenuVariants(); updateMenuPreview();
         } catch (e) {}
       });
     } catch (e) {}
@@ -2700,7 +2717,29 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     }
 
     const _defaultPreset = getDefaultMenuPreset();
-    window._menuChar = { preset:_defaultPreset.id, title:_defaultPreset.title, outfit:_defaultPreset.outfit, dir:'down', palette:{ ..._defaultPreset.palette } };
+    const _defaultVariant = { build: 'broad', outfit: 'worker', hairStyle: 'short', beard: 'short', accessory: 'none' };
+    window._menuChar = { preset:_defaultPreset.id, title:_defaultPreset.title, outfit:_defaultPreset.outfit, dir:'down', palette:{ ..._defaultPreset.palette }, variant:{ ...(_defaultPreset.variant || _defaultVariant) } };
+
+    const MENU_VAR_LABELS = {
+      build: { slim:'Esbelto', normal:'Normal', broad:'Fuerte', stout:'Robusto', tall:'Alto' },
+      outfit: { kaunakes:'Kaunakes', robe:'Toga', tunic:'Túnica', shawl:'Manto', worker:'Delantal', armor:'Armadura' },
+      hairStyle: { diadem:'Diadema', long:'Melena', bun:'Moño', short:'Corto', turban:'Turbante', bald:'Rapado', headscarf:'Velo' },
+      beard: { none:'Sin barba', short:'Corta', royal:'Real' },
+      accessory: { none:'Ninguno', sash:'Banda', cape:'Capa', earrings:'Aros', hat_cone:'Mitra' }
+    };
+    const MENU_VAR_OPTIONS = {
+      build: ['slim', 'normal', 'broad', 'stout', 'tall'],
+      outfit: ['kaunakes', 'robe', 'tunic', 'shawl', 'worker', 'armor'],
+      hairStyle: ['diadem', 'long', 'bun', 'short', 'turban', 'bald', 'headscarf'],
+      beard: ['none', 'short', 'royal'],
+      accessory: ['none', 'sash', 'cape', 'earrings', 'hat_cone']
+    };
+    function ensureMenuVariant() {
+      if (!window._menuChar.variant || typeof window._menuChar.variant !== 'object') {
+        window._menuChar.variant = { ..._defaultVariant };
+      }
+      return window._menuChar.variant;
+    }
 
     function drawMenuPixels(ctx, palette, x, y, scale, opts) {
       opts = opts || {};
@@ -2747,7 +2786,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           const scale = Math.max(1, Math.floor(Math.min(w, h) / 26));
           const px = Math.floor((w - grid * scale) / 2);
           const py = Math.floor((h - grid * scale) / 2);
-          shared.drawHumanoid(ctx, palette, px, py, scale, { epoch, flip: epoch === 'mesopotamia' });
+          shared.drawHumanoid(ctx, palette, px, py, scale, {
+            epoch,
+            dir: (opts && opts.dir) || 'down',
+            variant: (opts && opts.variant) || (window._menuChar && window._menuChar.variant) || null
+          });
           return;
         }
         // Reserva (sólo si el módulo no cargó): rejilla simple local.
@@ -2762,11 +2805,12 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const canvas = document.getElementById('menu-char-canvas');
       if (!canvas) return;
       const mc = window._menuChar;
-      drawMenuPortrait(canvas, { outfit: mc.outfit, dir: mc.dir, frame: Math.floor(Date.now() / 220) % 2, palette: mc.palette });
+      drawMenuPortrait(canvas, { outfit: mc.outfit, dir: mc.dir, frame: Math.floor(Date.now() / 220) % 2, palette: mc.palette, variant: mc.variant });
       const titleEl = document.getElementById('menu-preview-title');
       const outfitEl = document.getElementById('menu-preview-outfit');
       if (titleEl) titleEl.textContent = mc.title;
-      if (outfitEl) outfitEl.textContent = (MENU_OUTFITS[mc.outfit] && MENU_OUTFITS[mc.outfit].name) || mc.outfit;
+      const vOutfit = (mc.variant && mc.variant.outfit) || mc.outfit;
+      if (outfitEl) outfitEl.textContent = (MENU_VAR_LABELS.outfit[vOutfit]) || (MENU_OUTFITS[mc.outfit] && MENU_OUTFITS[mc.outfit].name) || vOutfit;
     }
     function renderMenuPresets() {
       const cont = document.getElementById('menu-char-presets');
@@ -2785,8 +2829,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           window._menuChar.title = p.title;
           window._menuChar.outfit = p.outfit;
           window._menuChar.palette = { ...p.palette };
+          if (p.variant) window._menuChar.variant = { ...p.variant };
+          else {
+            const sh = getSharedArt();
+            if (sh && sh.resolveCharacterVariant) window._menuChar.variant = { ...sh.resolveCharacterVariant({ id: p.id, classId: p.id, name: p.name }) };
+          }
           if (window._syncMenuCharacterUiForEpoch) window._syncMenuCharacterUiForEpoch();
-          renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); updateMenuPreview();
+          renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); renderMenuVariants(); updateMenuPreview();
         });
         cont.appendChild(btn);
       });
@@ -2837,21 +2886,51 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const cont = document.getElementById('menu-char-outfits');
       if (!cont) return;
       cont.innerHTML = '';
-      Object.keys(MENU_OUTFITS).forEach(id => {
+      const v = ensureMenuVariant();
+      const ids = MENU_VAR_OPTIONS.outfit;
+      ids.forEach(id => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.textContent = MENU_OUTFITS[id].name;
-        const isActive = window._menuChar.outfit === id;
+        btn.textContent = MENU_VAR_LABELS.outfit[id] || id;
+        const isActive = (v.outfit || window._menuChar.outfit) === id;
         btn.className = 'ui-chip' + (isActive ? ' is-active' : '');
         btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
         btn.addEventListener('click', () => {
           if (getMenuEpoch() === 'urss') return;
-          window._menuChar.outfit = id;
+          window._menuChar.outfit = id === 'kaunakes' ? 'tunic' : id;
+          ensureMenuVariant().outfit = id;
           window._menuChar.preset = 'custom';
           renderMenuPresets(); renderMenuOutfits(); updateMenuPreview();
         });
         cont.appendChild(btn);
       });
+    }
+    function _renderMenuVarRow(contId, key) {
+      const cont = document.getElementById(contId);
+      if (!cont) return;
+      cont.innerHTML = '';
+      const v = ensureMenuVariant();
+      (MENU_VAR_OPTIONS[key] || []).forEach(val => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = (MENU_VAR_LABELS[key] && MENU_VAR_LABELS[key][val]) || val;
+        const isActive = (v[key] || (MENU_VAR_OPTIONS[key] && MENU_VAR_OPTIONS[key][0])) === val;
+        btn.className = 'ui-chip' + (isActive ? ' is-active' : '');
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        btn.addEventListener('click', () => {
+          if (getMenuEpoch() === 'urss') return;
+          ensureMenuVariant()[key] = val;
+          window._menuChar.preset = 'custom';
+          renderMenuPresets(); renderMenuVariants(); updateMenuPreview();
+        });
+        cont.appendChild(btn);
+      });
+    }
+    function renderMenuVariants() {
+      _renderMenuVarRow('menu-char-build', 'build');
+      _renderMenuVarRow('menu-char-hair', 'hairStyle');
+      _renderMenuVarRow('menu-char-beard', 'beard');
+      _renderMenuVarRow('menu-char-acc', 'accessory');
     }
 
     function syncMenuCharacterUiForEpoch() {
@@ -2867,6 +2946,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         if (resetBtn) resetBtn.style.display = isUrss ? 'none' : 'inline-block';
         if (colors) { colors.style.opacity = isUrss ? '0.45' : '1'; colors.style.pointerEvents = isUrss ? 'none' : 'auto'; }
         if (outfits) { outfits.style.opacity = isUrss ? '0.45' : '1'; outfits.style.pointerEvents = isUrss ? 'none' : 'auto'; }
+        ['menu-var-section-build', 'menu-var-section-hair', 'menu-var-section-beard', 'menu-var-section-acc'].forEach(secId => {
+          const el = document.getElementById(secId);
+          if (el) el.style.display = isUrss ? 'none' : '';
+        });
 
         const presets = getMenuPresets();
         const chosen = presets.find(p => p.id === window._menuChar.preset) || presets[0];
@@ -2891,6 +2974,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           const saved = JSON.parse(localStorage.getItem('meso.menuChar') || 'null');
           if (saved) {
             if (saved.outfit) window._menuChar.outfit = saved.outfit;
+            if (saved.variant && typeof saved.variant === 'object') window._menuChar.variant = { ...saved.variant };
             if (saved.palette) window._menuChar.palette = { ...saved.palette };
             if (saved.preset) window._menuChar.preset = saved.preset;
             if (saved.title) window._menuChar.title = saved.title;
@@ -2931,10 +3015,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           window._menuChar.outfit = chosen.outfit;
           window._menuChar.palette = { ...chosen.palette };
         }
-        renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); syncMenuCharacterUiForEpoch(); updateMenuPreview();
+        renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); renderMenuVariants(); syncMenuCharacterUiForEpoch(); updateMenuPreview();
       } catch (e) {}
     };
-    window._renderMenuCharEditor = function() { renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); updateMenuPreview(); };
+    window._renderMenuCharEditor = function() { renderMenuPresets(); renderMenuColorRows(); renderMenuOutfits(); renderMenuVariants(); updateMenuPreview(); };
     window._syncMenuCharacterUiForEpoch = syncMenuCharacterUiForEpoch;
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initMenuCharEditor);
     else initMenuCharEditor();
@@ -3172,9 +3256,17 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         const MTRIMS = epochNow === 'urss'
           ? ['#D7B35E','#F0D2A8','#C29A7A','#E8D5A3']
           : ['#DAA520','#C8A84B','#E8D5A3','#F5ECD7'];
-        const MOUTFITS = ['tunic','robe','shawl','armor','worker'];
+        const MOUTFITS = ['kaunakes','tunic','robe','shawl','armor','worker'];
         const rnd = arr => arr[Math.floor(Math.random() * arr.length)];
-        window._menuChar.outfit = rnd(MOUTFITS);
+        const pickedOutfit = rnd(MOUTFITS);
+        window._menuChar.outfit = pickedOutfit === 'kaunakes' ? 'tunic' : pickedOutfit;
+        window._menuChar.variant = {
+          build: rnd(['slim','normal','broad','stout','tall']),
+          outfit: pickedOutfit,
+          hairStyle: rnd(['diadem','long','bun','short','turban','bald','headscarf']),
+          beard: rnd(['none','none','short','royal']),
+          accessory: rnd(['none','sash','cape','earrings','hat_cone'])
+        };
         window._menuChar.palette = { skin: rnd(MSKINS), hair: rnd(MHAIRS), cloth: rnd(MCLOTHS), trim: rnd(MTRIMS) };
         window._menuChar.preset = 'custom';
         try { if (window._renderMenuCharEditor) window._renderMenuCharEditor(); } catch (e) {}
@@ -3192,6 +3284,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           window._menuChar.preset = p.id;
           window._menuChar.title = p.title;
           window._menuChar.outfit = p.outfit;
+          window._menuChar.variant = { build: 'broad', outfit: 'worker', hairStyle: 'short', beard: 'short', accessory: 'none' };
           window._menuChar.palette = { ...p.palette };
         }
         try { if (window._renderMenuCharEditor) window._renderMenuCharEditor(); } catch (e) {}
@@ -3238,6 +3331,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           preset: mc.preset || 'builder',
           title: mc.title || 'Maestro de obras',
           outfit: mc.outfit || 'tunic',
+          variant: mc.variant ? { ...mc.variant } : null,
           palette: mc.palette || { skin:'#C8956C', hair:'#2C1A0A', cloth:'#8B6914', trim:'#DAA520' }
         };
         // MODO HISTORIA: el protagonista es Adapa, fijo (guion narrativo).
@@ -3248,6 +3342,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             preset: (a && a.id) || 'adapa',
             title: (a && a.title) || 'Cazador de Kidu-Lam',
             outfit: (a && a.outfit) || 'shawl',
+            variant: (a && a.variant) ? { ...a.variant } : { build: 'normal', outfit: 'shawl', hairStyle: 'diadem', beard: 'short', accessory: 'sash' },
             palette: { ...((a && a.palette) || menuCharData.palette) },
             mode: 'story'
           };

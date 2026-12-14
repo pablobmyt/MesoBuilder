@@ -13,18 +13,18 @@ const WATER_SHEET_URL = 'data/sheets/Water/combined.png';
 const WATER_SHEET_TILE = 32;
 const WATER_SHEET_FRAMES = 32;
 const WATER_PART_ROWS = {
-  straight_N: 0,
-  straight_E: 1,
-  straight_S: 2,
-  straight_W: 3,
+  straight_S: 0,
+  straight_W: 1,
+  straight_N: 2,
+  straight_E: 3,
   inner_SE: 4,
   inner_SW: 5,
   inner_NW: 6,
   inner_NE: 7,
-  outer_NW: 8,
-  outer_NE: 9,
-  outer_SE: 10,
-  outer_SW: 11
+  outer_SE: 8,
+  outer_SW: 9,
+  outer_NW: 10,
+  outer_NE: 11
 };
 
 let waterSheet = null;
@@ -58,14 +58,20 @@ export function waterTileParts(n) {
   const wet = direction => n && n[direction] === true;
   const parts = [];
 
-  for (const side of ['N', 'E', 'S', 'W']) {
-    if (!wet(side)) parts.push('straight_' + side);
-  }
+  const outerNE = !wet('N') && !wet('E');
+  const outerSE = !wet('S') && !wet('E');
+  const outerSW = !wet('S') && !wet('W');
+  const outerNW = !wet('N') && !wet('W');
 
-  if (!wet('N') && !wet('E')) parts.push('outer_NE');
-  if (!wet('S') && !wet('E')) parts.push('outer_SE');
-  if (!wet('S') && !wet('W')) parts.push('outer_SW');
-  if (!wet('N') && !wet('W')) parts.push('outer_NW');
+  if (!wet('N') && !outerNE && !outerNW) parts.push('straight_N');
+  if (!wet('E') && !outerNE && !outerSE) parts.push('straight_E');
+  if (!wet('S') && !outerSE && !outerSW) parts.push('straight_S');
+  if (!wet('W') && !outerNW && !outerSW) parts.push('straight_W');
+
+  if (outerNE) parts.push('outer_NE');
+  if (outerSE) parts.push('outer_SE');
+  if (outerSW) parts.push('outer_SW');
+  if (outerNW) parts.push('outer_NW');
 
   if (wet('N') && wet('E') && !wet('NE')) parts.push('inner_NE');
   if (wet('S') && wet('E') && !wet('SE')) parts.push('inner_SE');
@@ -234,17 +240,22 @@ function drawWaterSpriteParts(g, x, y, w, h, neighbours, frame, iso) {
   for (const part of ordered) {
     const row = WATER_PART_ROWS[part];
     if (!Number.isInteger(row)) continue;
-    g.drawImage(
-      waterSheet,
-      frameIndex * WATER_SHEET_TILE,
-      row * WATER_SHEET_TILE,
-      WATER_SHEET_TILE,
-      WATER_SHEET_TILE,
-      dx,
-      y,
-      w,
-      h
-    );
+    const baseSX = frameIndex * WATER_SHEET_TILE;
+    const baseSY = row * WATER_SHEET_TILE;
+    // En ortogonal, las orillas rectas de `combined.png` traen la espuma en el
+    // centro del tile (12..20): recortamos la mitad agua+espuma y la pegamos al
+    // borde exacto para eliminar la franja azul cuadrada fuera de la espuma.
+    if (!iso && part === 'straight_N') {
+      g.drawImage(waterSheet, baseSX, baseSY + 12, WATER_SHEET_TILE, 20, dx, y, w, h * 0.625);
+    } else if (!iso && part === 'straight_S') {
+      g.drawImage(waterSheet, baseSX, baseSY, WATER_SHEET_TILE, 20, dx, y + h * 0.375, w, h * 0.625);
+    } else if (!iso && part === 'straight_W') {
+      g.drawImage(waterSheet, baseSX + 12, baseSY, 20, WATER_SHEET_TILE, dx, y, w * 0.625, h);
+    } else if (!iso && part === 'straight_E') {
+      g.drawImage(waterSheet, baseSX, baseSY, 20, WATER_SHEET_TILE, dx + w * 0.375, y, w * 0.625, h);
+    } else {
+      g.drawImage(waterSheet, baseSX, baseSY, WATER_SHEET_TILE, WATER_SHEET_TILE, dx, y, w, h);
+    }
     drawn = true;
   }
   return drawn;

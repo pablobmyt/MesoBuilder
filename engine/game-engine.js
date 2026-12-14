@@ -71,6 +71,7 @@ import { createTerrainGenerator, TERRAIN_PROFILES } from './terrain-generator.js
 import { buildTreeTemplates, drawTreePixels, treeSwayPhase, treeSwayBitmap, scaleSwayForZoom, TREE_SWAY_BUCKETS } from './tree-art.js';
 import { textureLods } from './texture-lod.js';
 import { drawAnimal, setAnimalArtProvider } from './animal-art.js';
+import { drawCrocodile, vectorToCrocDir8 } from './crocodile-art.js';
 import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
 import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
 import { drawAnimatedWater, drawWaterTile, preloadWaterSheet, waterNeighboursFor } from './water/water-art.js';
@@ -680,7 +681,14 @@ import {
   drawHumanoid,
   drawSoldierKit,
   soldierKitPixels,
-  gateGuardPalette
+  gateGuardPalette,
+  vectorToDir8,
+  dir8ToDir4,
+  resolveDir8,
+  meso8DirPixelColor,
+  characterVariantKey,
+  resolveCharacterVariant,
+  humanoidVariantSprite
 } from './character-art.js';
 try { window.EventManager = EventManager; } catch (e) {}
 const DEFAULT_ENEMY_DEFS = {
@@ -1357,8 +1365,9 @@ let _staticWorldOverviewTimer = 0;
 // lejano se queda con los respaldos (manchas) del arranque.
 let _staticWorldOverviewArtVersion = -1;
 // Tipos que NO se cuecen en el atlas: se mueven y animan, así que se dibujan
-// vivos cada fotograma sobre el atlas. Los recursos sí se cuecen (apenas se
-// mueven); si se recogen, el atlas se rehace (ver `syncStaticOverviewResources`).
+// vivos cada fotograma sobre el atlas. Todo lo demás (árboles, edificios,
+// recursos y ambiente) va cocido; si el mundo cambia, el atlas se rehace (ver
+// `syncStaticOverviewResources`).
 const STATIC_OVERVIEW_LIVE_KINDS = new Set([
   'npc', 'player', 'pet', 'horse', 'livestock', 'rabbit', 'fox'
 ]);
@@ -1372,14 +1381,11 @@ function terrainOverviewCellSize() {
 }
 
 function markStaticWorldOverviewDirty() {
+  // No se reconstruye aquí: el siguiente fotograma lejano llama a
+  // `ensureStaticWorldOverview`, que lo programa. Así, si el jugador está
+  // cerca o dentro de una casa, no se cuece un atlas que no se va a usar.
   _staticWorldOverviewRevision++;
   _staticWorldOverviewReady = false;
-  if (false && zoom < 0.48 && window._gameStarted && typeof _bulkBuildDepth !== 'undefined' && _bulkBuildDepth === 0) {
-    clearTimeout(_staticWorldOverviewTimer);
-    _staticWorldOverviewTimer = setTimeout(() => {
-      try { rebuildStaticWorldOverview(); } catch (e) {}
-    }, 500);
-  }
 }
 
 // El arte de entidades (árboles/edificios) llega en diferido: si el atlas ya
@@ -1390,31 +1396,45 @@ function invalidateStaticOverviewArt() {
   } catch (e) {}
 }
 
-// Los recursos van cocidos en el atlas (son casi todos plantas fijas). Para que
-// recogerlos no deje "fantasmas" se compara de vez en cuando una huella barata
-// de la lista; recorrer 3.000 entidades en cada fotograma costaba más que el
-// propio mapa.
+// El atlas cuece árboles, edificios, recursos y ambiente. Como no se recorren
+// cada fotograma, se compara de vez en cuando una huella barata de todo lo que
+// está cocido: si se tala un árbol, se recoge una planta o se levanta un
+// edificio, el atlas se rehace y no quedan "fantasmas" de lo que ya no está.
 let _staticOverviewResourceStamp = '';
 let _staticOverviewResourceCheckedAt = 0;
-function staticOverviewResourceFingerprint() {
+function staticOverviewFingerprint() {
   let count = 0;
   let hash = 0;
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i];
-    if (!e || e.kind !== 'resource') continue;
+    if (!e || STATIC_OVERVIEW_LIVE_KINDS.has(e.kind)) continue;
+    if (e._flyLoop || e.subtype === 'soviet_fighter_jet') continue;
     count++;
     const x = (typeof e.x === 'number' ? e.x : e.col) | 0;
     const y = (typeof e.y === 'number' ? e.y : e.row) | 0;
     hash = (hash + (Math.imul(x, 73856093) ^ Math.imul(y, 19349663))) | 0;
     if (e.subtype) hash = (hash + e.subtype.length) | 0;
   }
+  // Los edificios no viven en `entities`: sembrar, demoler o ampliar una casa
+  // también tiene que refrescar el mapa lejano.
+  try {
+    const bases = getBuildingRenderIndex();
+    count += bases.length * 31;
+    for (let i = 0; i < bases.length; i++) {
+      const b = bases[i];
+      if (!b) continue;
+      hash = (hash + Math.imul((b.col | 0) + 1, 2654435761) ^ Math.imul((b.row | 0) + 1, 40503)) | 0;
+      const t = b.info && b.info.type;
+      if (t) hash = (hash + t.length) | 0;
+    }
+  } catch (e) {}
   return count + ':' + hash;
 }
 function syncStaticOverviewResources(now) {
   if (zoom >= 0.48 || !_staticWorldOverviewReady) return;
   if (now - _staticOverviewResourceCheckedAt < 900) return;
   _staticOverviewResourceCheckedAt = now;
-  const stamp = staticOverviewResourceFingerprint();
+  const stamp = staticOverviewFingerprint();
   if (_staticOverviewResourceStamp && stamp !== _staticOverviewResourceStamp) {
     markStaticWorldOverviewDirty();
   }
@@ -1857,7 +1877,31 @@ function withAlpha(hexColor, alpha) {
 // suceso en cascada (cosechar 20 parcelas) ametralle el altavoz.
 function sfx(name, opts) {
   try {
-    if (window.SoundManager && typeof SoundManager.playSFX === 'function') return SoundManager.playSFX(name, opts || {});
+    if (!window.SoundManager || typeof SoundManager.playSFX !== 'function') return false;
+    const o = opts ? Object.assign({}, opts) : {};
+    // Atenuación espacial por distancia + panorama estéreo respecto al jugador.
+    const src = o.source || o.ent;
+    let sx = Number.isFinite(o.x) ? o.x : (src && Number.isFinite(src.x) ? src.x : (src && Number.isFinite(src.col) ? src.col + 0.5 : NaN));
+    let sy = Number.isFinite(o.y) ? o.y : (src && Number.isFinite(src.y) ? src.y : (src && Number.isFinite(src.row) ? src.row + 0.5 : NaN));
+    if (Number.isFinite(sx) && Number.isFinite(sy) && typeof player === 'object' && player) {
+      const px = (Number.isFinite(player.x) ? player.x : (player.col || 0)) + 0.5;
+      const py = (Number.isFinite(player.y) ? player.y : (player.row || 0)) + 0.5;
+      const dx = sx - px;
+      const dy = sy - py;
+      const dist = Math.hypot(dx, dy);
+      const nearR = Number.isFinite(o.nearRadius) ? o.nearRadius : 2.5;
+      const maxR = Number.isFinite(o.maxRadius) ? o.maxRadius : 16;
+      if (dist >= maxR) return false;
+      if (dist > nearR) {
+        const t = (dist - nearR) / Math.max(0.01, maxR - nearR);
+        const atten = (1 - t) * (1 - t);
+        o.volume = (Number.isFinite(o.volume) ? o.volume : 1) * atten;
+      }
+      if (!Number.isFinite(o.pan)) {
+        o.pan = Math.max(-0.8, Math.min(0.8, dx / 12));
+      }
+    }
+    return SoundManager.playSFX(name, o);
   } catch (e) {}
   return false;
 }
@@ -4592,6 +4636,7 @@ function loadAppState() {
       player.x = s.player.x; player.y = s.player.y; player.col = Math.floor(s.player.x); player.row = Math.floor(s.player.y);
       try { if (s.player.palette) player.palette = s.player.palette; } catch (e) {}
       try { if (s.player.outfit) player.outfit = s.player.outfit; } catch (e) {}
+      try { if (s.player.variant && typeof s.player.variant === 'object') { player.variant = Object.assign({}, s.player.variant); player._variant = player.variant; } } catch (e) {}
       try { if (s.player.presetId) player.presetId = s.player.presetId; } catch (e) {}
       try { player.equipped = s.player.equipped || null; } catch (e) {}
     }
@@ -5300,11 +5345,15 @@ function opcionesMenuRadial() {
       rope
     ];
   }
-  if (petRadialContext === 'dog') return PET_RADIAL_OPTIONS.map(o => o.id === 'lasso' ? rope : o);
-  return [
-    rope,
-    { id: 'call', label: 'Llamar a Kidu', run: () => callPetDogToPlayer() }
-  ];
+  if (petRadialContext === 'dog') {
+    const haveFood = (inventory.food || 0) > 0;
+    return PET_RADIAL_OPTIONS
+      .filter(o => o.id !== 'feed' || haveFood)
+      .map(o => o.id === 'lasso' ? rope : o);
+  }
+  const out = [rope];
+  if (getActivePetDog()) out.push({ id: 'call', label: 'Llamar a Kidu', run: () => callPetDogToPlayer() });
+  return out;
 }
 
 function iniciarApuntadoDeCuerda() {
@@ -8195,6 +8244,9 @@ const debugTools = createDebugTools({
       // Respaldo del terreno: desactiva el volcado de la caché y pinta por celdas
       // (para equipos donde el drawImage grande falla en silencio).
       noCacheBlit: (v) => { window._noTerrainCacheBlit = (v === undefined) ? !window._noTerrainCacheBlit : !!v; return !!window._noTerrainCacheBlit; },
+      // Reconstruye el mapa general del mundo de una vez (sin repartirlo entre
+      // fotogramas). Útil para diagnosticar y para forzar la vista lejana.
+      overviewSync: () => { try { return rebuildTerrainOverview(); } catch (e) { return String(e); } },
       stats: () => perfStats(),
       info: () => ({
         hud: _perfHudOn,
@@ -8223,6 +8275,18 @@ const debugTools = createDebugTools({
           canvas: _staticWorldOverviewCanvas
             ? { w: _staticWorldOverviewCanvas.width, h: _staticWorldOverviewCanvas.height }
             : null
+        },
+        overviewTerreno: {
+          listo: !!_terrainOverviewCanvas,
+          sucio: _terrainOverviewDirty,
+          construyendo: _terrainOverviewBuilding,
+          revision: _terrainOverviewRevision,
+          revisionLista: _terrainOverviewReadyRevision,
+          canvas: _terrainOverviewCanvas
+            ? { w: _terrainOverviewCanvas.width, h: _terrainOverviewCanvas.height }
+            : null,
+          pixiFrame: _pixiTerrainFrame,
+          pixiBloqueo: window._pixiBeginBlocked || null
         },
         framesConCache: window._terrainCachedFrames || 0,
         mapCacheDirty: !!mapCacheDirty,
@@ -8827,6 +8891,8 @@ const debugTools = createDebugTools({
   spawnPreviewSprite: (key, col, row) => spawnPreviewSprite(key, col, row),
   centerCameraOn: (col, row) => centerCameraOnWorld(col, row),
   teleportPlayer: (x, y) => teleportPlayerTo(x, y),
+  previewFootsteps: (col, row, dir) => { try { if (fx && fx.previewFootsteps) fx.previewFootsteps(col, row, dir); } catch (e) {} },
+  clearFootstepPreview: () => { try { if (fx && fx.clearFootstepPreview) fx.clearFootstepPreview(); } catch (e) {} },
   structures: structureSystem,
   render,
   notify,
@@ -9630,8 +9696,10 @@ function simulateNpcMovers(dt, now) {
       delete ent.moveTarget;
       continue;
     }
-    if (Math.abs(dx) > Math.abs(dy)) ent.dir = dx < 0 ? 'left' : 'right';
-    else ent.dir = dy < 0 ? 'up' : 'down';
+    const sdx = (viewMode === 'iso') ? (dx - dy) : dx;
+    const sdy = (viewMode === 'iso') ? ((dx + dy) * 0.5) : dy;
+    const d8 = vectorToDir8(sdx, sdy);
+    if (d8) { ent.dir8 = d8; ent.dir = dir8ToDir4(d8); }
     ent.x = nextX;
     ent.y = nextY;
     ent.col = nextCol;
@@ -9785,15 +9853,19 @@ function simulatePlayerMovement(dt, now) {
     return;
   }
 
-  if (Math.abs(dxTiles) > Math.abs(dyTiles)) player.dir = dxTiles > 0 ? 'right' : 'left';
-  else player.dir = dyTiles > 0 ? 'down' : 'up';
+  const sdxP = (viewMode === 'iso') ? (dxTiles - dyTiles) : dxTiles;
+  const sdyP = (viewMode === 'iso') ? ((dxTiles + dyTiles) * 0.5) : dyTiles;
+  const d8P = vectorToDir8(sdxP, sdyP);
+  if (d8P) { player.dir8 = d8P; player.dir = dir8ToDir4(d8P); }
   player._walkTime = (player._walkTime || 0) + dt;
   player._walkFrame = Math.floor(player._walkTime * 3) % 4;
   player._movingNow = true;
 
   if (player._walkTime !== _fxLastWalkTime) {
     _fxLastWalkTime = player._walkTime;
-    const gap = sprinting ? 0.15 : 0.24;
+    const fpCfg = window._mesoDbgFootprints;
+    const baseGap = (fpCfg && Number.isFinite(fpCfg.stepGap) && fpCfg.stepGap > 0) ? fpCfg.stepGap : 0.24;
+    const gap = sprinting ? Math.max(0.05, baseGap * 0.625) : baseGap;
     if (!_fxStepAt || player._walkTime - _fxStepAt > gap) {
       _fxStepAt = player._walkTime;
       _fxFootFlip = !_fxFootFlip;
@@ -9982,6 +10054,7 @@ function triggerPlayerLightningStrike({ force = false, chance = LIGHTNING_STRIKE
     const dmg = 22 + Math.floor(Math.random() * 17);
     char.hp = Math.max(0, (char.hp || 0) - dmg);
     char._flashUntil = now + 520;
+    player._stunnedUntil = now + 2200;
     player._shakeUntil = Math.max(player._shakeUntil || 0, now + 420);
     player._shakeDur = Math.max(player._shakeDur || 0, 420);
     player._shakeMag = Math.max(player._shakeMag || 0, 8);
@@ -10220,19 +10293,33 @@ function characterAnimState(ent, now, opts = {}) {
     const moving = (prevStride !== undefined) && (stride !== prevStride);
     ent._animStrideSeen = stride;
     const sprint = !!ent._isSprinting;
+    // Fase continua del paso (radianes) + mezcla suave al arrancar y frenar
+    const lastAnimAt = ent._animClockAt || t;
+    const adt = Math.min(0.1, Math.max(0.001, (t - lastAnimAt) / 1000));
+    ent._animClockAt = t;
+    const targetBlend = moving ? 1 : 0;
+    const curBlend = (typeof ent._walkBlend === 'number') ? ent._walkBlend : (moving ? 1 : 0);
+    const blendRate = moving ? 14 : 11;
+    const nextBlend = curBlend + (targetBlend - curBlend) * Math.min(1, adt * blendRate);
+    ent._walkBlend = nextBlend < 0.02 && !moving ? 0 : (nextBlend > 0.98 && moving ? 1 : nextBlend);
+    out.walkBlend = ent._walkBlend;
     // NOMBRE DE LA ACCIÓN: es lo que el editor de entidades usa para elegir la
     // animación del PNG («andar», «correr», «parado», y las de los verbos).
     out.action = moving ? (sprint ? 'correr' : 'andar') : 'parado';
-    const rate = sprint ? 8.5 : 6;
-    out.frame = moving ? (Math.floor(stride * rate) % 4 + 4) % 4 : 0;
-    if (moving) {
-      // Un rebote por paso: sube en los pasos y baja entre ellos
-      const step = stride * rate;
-      out.bob = sprint ? -Math.round(Math.abs(Math.sin(step * Math.PI * 0.5)) * 2) : -Math.round(Math.abs(Math.sin(step * Math.PI * 0.5)));
-      if (sprint) out.lean = 1;
+    const rate = sprint ? 9.5 : 6.8;
+    const rawPhase = (stride * rate * Math.PI * 0.5) % (Math.PI * 2);
+    out.walkPhase = rawPhase < 0 ? rawPhase + Math.PI * 2 : rawPhase;
+    out.frame = moving ? (Math.floor((stride * rate)) % 4 + 4) % 4 : 0;
+    if (ent._walkBlend > 0.01) {
+      // Rebote sinusoidal doble por ciclo de paso (suave y natural, sin saltos bruscos)
+      const amp = sprint ? 1.15 : 0.72;
+      out.bob = -Math.abs(Math.sin(out.walkPhase)) * amp * ent._walkBlend;
+      const d8 = resolveDir8(ent.dir8, ent.dir);
+      const leanDir = (d8 === 'e' || d8 === 'ne' || d8 === 'se') ? 1 : ((d8 === 'w' || d8 === 'nw' || d8 === 'sw') ? -1 : 0);
+      out.lean = (sprint ? 0.55 : 0.18) * leanDir * ent._walkBlend;
     } else {
-      // Respiración tranquila y asíncrona: cada personaje fija su propio ritmo
-      // (3,0–4,8 s) y fase al nacer. Ya no parecen metronómos sincronizados.
+      // Respiración continua y asíncrona: cada personaje tiene su propio periodo
+      // (3,0–4,8 s) y fase al nacer, con una ola suave en vez de un escalón duro.
       if (!ent._idleAnim) {
         const phase = swayPhaseOf(ent);
         const period = 3000 + ((phase * 997) % 1800);
@@ -10243,10 +10330,14 @@ function characterAnimState(ent, now, opts = {}) {
       }
       const idle = ent._idleAnim;
       const beat = (t + idle.phase) % idle.period;
-      // La mayor parte del ciclo es quietud; sólo hay un pequeño desplazamiento
-      // durante la exhalación. El umbral escalonado mantiene el pixel-art limpio.
       const pulse = Math.sin((beat / idle.period) * Math.PI * 2);
-      out.bob = pulse > 0.72 ? 1 : 0;
+      out.bob = pulse > 0.25 ? (pulse - 0.25) * 0.65 : 0;
+    }
+    // Salto: encoge ligeramente las piernas sin arrancar las columnas del torso.
+    if (ent._jumpUntil && ent._jumpUntil > t) {
+      out.jumping = 1;
+      out.bob = -1;
+      out.action = 'saltar';
     }
     // Nadar: la cabeza asoma y baja con la corriente
     if (ent._swimming) out.bob += Math.round(Math.sin(t * 0.006) * 1);
@@ -10263,21 +10354,24 @@ function characterAnimState(ent, now, opts = {}) {
     }
     // Recibir un golpe: se aplasta un píxel mientras dura la sacudida
     if (ent._fxShake && t - ent._fxShake.born < ent._fxShake.ms) out.squash = 1;
-    // ── Poses de las ACCIONES (saludar, bailar, sentarse, coger algo...) ──────
+    // ── Poses de las ACCIONES (saludar, bailar, sentarse, trabajar, reír...) ──
     // Se marcan con `ent._pose = { name, until, ms, side }` y aquí se traducen a
-    // desplazamientos de banda (subir un brazo, agacharse, mecerse...).
+    // desplazamientos de banda de píxel entero (subir/bajar brazos, inclinarse,
+    // aplaudir, forjar, pensar, bostezar, calentarse...).
     const act = ent._pose;
     if (act && act.name) {
       const left = (act.until || 0) - t;
       if (left <= 0) { try { delete ent._pose; } catch (e) {} }
       else {
         out.pose = act.name;
-        // El nombre del verbo del juego se traduce al nombre de animación del
-        // editor (el que se escribe en «5 · Animaciones» del editor de entidades).
         out.action = ({
           wave: 'saludar', dance: 'bailar', sit: 'sentarse',
-          pick: 'coger', pet: 'acariciar', eat: 'comer', cheer: 'celebrar',
-          pray: 'rezar'
+          pick: 'coger', pet: 'acariciar', eat: 'comer', drink: 'beber',
+          cheer: 'celebrar', pray: 'rezar', think: 'pensar',
+          look: 'mirar', stretch: 'estirar', shrug: 'encoger',
+          clap: 'aplaudir', work: 'trabajar', hammer: 'trabajar',
+          bow: 'reverencia', warm: 'calentar', yawn: 'bostezar',
+          point: 'senalar', laugh: 'reir'
         })[act.name] || act.name;
         const faceRight = (ent.dir === 'left') ? -1 : 1;
         if (act.name === 'wave') {
@@ -10292,18 +10386,96 @@ function characterAnimState(ent, now, opts = {}) {
           out.armRaiseSide = Math.sin(t * 0.0055) > 0 ? 1 : -1;
         } else if (act.name === 'sit' || act.name === 'pray') {
           out.bob = 3; out.frame = 0; out.noStep = 1;
-          if (act.name === 'pray') out.lean = faceRight;
+          if (act.name === 'pray') {
+            out.lean = faceRight;
+            out.armDx = -1; out.armDy = -1; out.armRaiseSide = 0;
+          }
         } else if (act.name === 'pick') {
           out.bob = 2; out.lean = faceRight;
+          out.armDx = faceRight; out.armDy = 2; out.armRaiseSide = 0;
         } else if (act.name === 'cheer') {
           out.armRaise = 1; out.armRaiseSide = 0;
+          out.armWave = Math.sin(t * 0.012) > 0 ? 1 : 0;
           out.bob = -Math.round(Math.abs(Math.sin(t * 0.008)) * 1);
         } else if (act.name === 'pet') {
           out.bob = 2; out.lean = faceRight;
+          out.armDx = faceRight; out.armDy = Math.sin(t * 0.01) > 0 ? 1 : 2; out.armRaiseSide = 0;
         } else if (act.name === 'eat') {
-          out.bob = Math.round(Math.sin(t * 0.008) > 0 ? 1 : 0); out.armRaise = 1; out.armRaiseSide = -1;
+          out.bob = Math.round(Math.sin(t * 0.008) > 0 ? 1 : 0);
+          out.armRaise = 1; out.armRaiseSide = -1;
+        } else if (act.name === 'drink') {
+          out.bob = Math.sin(t * 0.005) > 0 ? 0 : -1;
+          out.lean = -faceRight;
+          out.armDx = 0; out.armDy = -3; out.armRaiseSide = faceRight;
+        } else if (act.name === 'think') {
+          out.bob = 0;
+          out.lean = Math.sin(t * 0.003) > 0.3 ? faceRight : 0;
+          out.armDx = -faceRight; out.armDy = -2; out.armRaiseSide = faceRight;
+        } else if (act.name === 'look') {
+          out.bob = 0;
+          out.lean = Math.round(Math.sin(t * 0.0045));
+          out.noStep = 1;
+        } else if (act.name === 'stretch') {
+          const ph = Math.sin(t * 0.004);
+          out.bob = ph > 0 ? -1 : 0;
+          out.armRaise = 1; out.armRaiseSide = 0;
+          out.armWave = ph > 0.45 ? 1 : 0;
+          out.noStep = 1;
+        } else if (act.name === 'shrug') {
+          const up = Math.sin(t * 0.007) > -0.2 ? 1 : 0;
+          out.bob = up ? 0 : 1;
+          out.armDx = up ? 1 : 0; out.armDy = up ? -1 : 0; out.armRaiseSide = 0;
+          out.noStep = 1;
+        } else if (act.name === 'clap') {
+          const beat = Math.sin(t * 0.018) > 0 ? 1 : 0;
+          out.bob = beat ? -1 : 0;
+          out.armDx = beat ? -1 : 1; out.armDy = -1; out.armRaiseSide = 0;
+          out.noStep = 1;
+        } else if (act.name === 'work' || act.name === 'hammer') {
+          const strike = Math.sin(t * 0.012);
+          out.bob = strike > 0.25 ? 1 : 0;
+          out.lean = strike > 0.25 ? faceRight : 0;
+          out.armDx = faceRight;
+          out.armDy = strike > 0.25 ? 1 : -3;
+          out.armRaiseSide = faceRight;
+          out.noStep = 1;
+        } else if (act.name === 'bow') {
+          const dip = Math.sin(Math.min(1, Math.max(0, 1 - left / Math.max(1, act.ms || 1200))) * Math.PI);
+          out.bob = dip > 0.35 ? 2 : 0;
+          out.lean = dip > 0.35 ? faceRight : 0;
+          out.armDx = faceRight; out.armDy = dip > 0.35 ? 1 : 0; out.armRaiseSide = 0;
+          out.noStep = 1;
+        } else if (act.name === 'warm') {
+          const rub = Math.sin(t * 0.012) > 0 ? 1 : 0;
+          out.bob = 1;
+          out.armDx = -1; out.armDy = rub ? 0 : -1; out.armRaiseSide = 0;
+          out.noStep = 1;
+        } else if (act.name === 'yawn') {
+          const open = Math.sin(t * 0.004) > 0 ? 1 : 0;
+          out.bob = open ? -1 : 1;
+          out.lean = open ? -faceRight : 0;
+          out.armDx = 0; out.armDy = open ? -2 : 0; out.armRaiseSide = 0;
+          out.noStep = 1;
+        } else if (act.name === 'point') {
+          out.bob = 0;
+          out.lean = faceRight;
+          out.armDx = faceRight * 2; out.armDy = -1; out.armRaiseSide = faceRight;
+          out.noStep = 1;
+        } else if (act.name === 'laugh') {
+          const giggle = Math.sin(t * 0.022) > 0 ? 1 : 0;
+          out.bob = giggle ? -1 : 0;
+          out.lean = giggle ? 0 : -faceRight;
+          out.armDx = giggle ? 1 : 0; out.armDy = -1; out.armRaiseSide = 0;
+          out.noStep = 1;
         }
       }
+    }
+    // Pánico / huida: brazos levantados alternando mientras corre
+    if (ent._panicUntil && ent._panicUntil > t && moving && !out.pose) {
+      out.armRaise = 1;
+      out.armRaiseSide = 0;
+      out.armWave = Math.sin(t * 0.018) > 0 ? 1 : 0;
+      out.action = 'correr';
     }
     if (opts.noIdle) out.bob = 0;
   } catch (e) {}
@@ -10341,17 +10513,25 @@ function firmaCuerpoDetallado(palette, scale, opts) {
   // píxeles, así que media décima de píxel no se ve; en cambio con pasos finos la
   // firma casi nunca coincidía y se rehacía el dibujo (79 entradas y ~6 ms por
   // fotograma en isométrico). Con pasos enteros, los NPC que van igual comparten.
-  const q = (v) => String(Math.round(Number(v) || 0));
+  // Cuantización fina (16 fases por ciclo y cuartos de píxel) para que la
+  // animación sea súper fluida sin disparar el tamaño de la caché.
+  const q = (v) => String(Math.round((Number(v) || 0) * 4));
+  const d8 = resolveDir8(o.dir8, o.dir);
+  const wPhaseQ = (a && a.walkBlend > 0.01) ? String(Math.round(((a.walkPhase || 0) / (Math.PI * 2)) * 16) % 16) : '-';
+  const wBlendQ = (a && a.walkBlend > 0.01) ? String(Math.round((a.walkBlend || 0) * 4)) : '0';
   return [
     (p.skin || '') + (p.hair || '') + (p.cloth || '') + (p.trim || ''),
+    characterVariantKey(o.variant),
     Number(scale || 1).toFixed(2),
-    o.dir || 'down',
-    (((o.frame || 0) % 4) + 4) % 4,
+    d8,
+    wPhaseQ, wBlendQ,
     (a && a.pose) || o.pose || '',
     o.headOnly ? 'h' : '',
     q(a && a.bob), q(a && a.lean), q(a && a.swing),
     q(a && a.armRaise), q(a && a.armWave), (a && a.armRaiseSide) || 0,
-    (a && a.squash) ? '1' : '0', (a && a.noStep) ? '1' : '0'
+    q(a && a.armDx), q(a && a.armDy),
+    (a && a.squash) ? '1' : '0', (a && a.noStep) ? '1' : '0',
+    (a && a.jumping) ? 'j' : ''
   ].join('|');
 }
 
@@ -10500,85 +10680,132 @@ function drawCharacterPixels(ctx, palette, x, y, scale, opts) {
   const animSwing = anim ? (anim.swing || 0) : 0;
   const animSquash = anim ? (anim.squash || 0) : 0;
   if (USE_DETAILED_HUMANOID_SPRITE) {
-    const detailedSprite = getActiveDetailedHumanoidSprite();
+    const detailedSprite = opts.variant
+      ? humanoidVariantSprite(opts.variant, window._currentEpoch || 'mesopotamia')
+      : getActiveDetailedHumanoidSprite();
     const dir = opts.dir || 'down';
-    const frame = opts.frame || 0;
-    // El arte de Mesopotamia está dibujado al revés que el soviético (cara y
-    // adorno al otro lado): se espeja para que mire hacia donde camina. Sin
-    // esto el personaje se veía invertido respecto al movimiento.
-    const artMirrored = (detailedSprite === DETAILED_HUMANOID_SPRITE_MESOPOTAMIA);
-    const flip = artMirrored ? (dir !== 'left') : (dir === 'left');
+    const dir8 = resolveDir8(opts.dir8, dir);
+    const faceRight = dir8 === 'e' || dir8 === 'ne' || dir8 === 'se';
+    const faceLeft = dir8 === 'w' || dir8 === 'nw' || dir8 === 'sw';
+    const isSide = dir8 === 'e' || dir8 === 'w';
+    const isBack = dir8 === 'n';
+    const artMirrored = (detailedSprite === DETAILED_HUMANOID_SPRITE_MESOPOTAMIA || (detailedSprite && detailedSprite.epoch === 'mesopotamia'));
+    const flip = artMirrored ? faceRight : faceLeft;
     const maxRow = opts.headOnly ? getHumanoidHeadRows() : detailedSprite.grid;
-    // ── Bandas del cuerpo (rejilla 24×24) ──────────────────────────────────
-    // Cabeza 0-8 · torso y brazos 9-15 · sayo 16-20 · piernas 21-23. Cada banda
-    // reacciona distinto al paso: las piernas quedan clavadas en el suelo y
-    // alternan, el sayo sigue a medias y el torso se inclina y balancea los
-    // brazos. Es animación de píxel ENTERO (nada de rotar ni reescalar: el pixel
-    // art se emborrona en cuanto se remuestrea).
+    // ── Bandas fluidas del cuerpo (rejilla 24×24, 8 direcciones) ─────────────
+    // Cabeza 0-8 · torso y hombros 9-15 · sayo/kaunakes 16-20 · piernas 21-23.
+    // Los brazos móviles se anclan en las filas 10-13 para que los hombros no se
+    // separen nunca del torso; la cintura comparte el `bob` con la fila 16 para
+    // evitar cualquier grieta horizontal, y las extremidades se ordenan por Z.
     const BAND_TORSO0 = 9, BAND_SKIRT0 = 16, BAND_LEGS0 = 21;
     const pose = (anim && anim.pose) || opts.pose || null;
     const armRaise = anim ? (anim.armRaise || 0) : 0;
     const armSide = anim ? (anim.armRaiseSide || 0) : 0;
     const armWave = anim ? (anim.armWave || 0) : 0;
+    const armDx = anim ? (anim.armDx || 0) : 0;
+    const armDy = anim ? (anim.armDy || 0) : 0;
     const noStep = !!(anim && anim.noStep);
+    const isJumping = !!(anim && anim.jumping);
+    const sprintBoost = (anim && anim.action === 'correr') ? 1 : 0;
+    const sAmp = sprintBoost ? 1.32 : 1.0;
+    const walkBlend = (anim && typeof anim.walkBlend === 'number') ? anim.walkBlend : ((anim && anim.frame) ? 1 : 0);
+    const walkPhase = (anim && typeof anim.walkPhase === 'number') ? anim.walkPhase : (((opts.frame || 0) % 4) * Math.PI * 0.5);
+    const drawList = [];
     for (let i = 0; i < detailedSprite.pixels.length; i++) {
       const pixel = detailedSprite.pixels[i];
       const row = pixel[1];
       if (row >= maxRow) continue;
-      const rawColor = pixel[2];
+      let rawColor = pixel[2];
       let col = pixel[0];
       if (flip) col = detailedSprite.grid - 1 - col;
       let dx = 0;
       let dy = animBob;
-      // DE ESPALDAS (andando hacia arriba): la cara no se ve, asi que la piel y
-      // los ojos del craneo se pintan con el color del PELO. Antes el personaje
-      // miraba de frente aunque caminara hacia arriba, y quedaba rarisimo.
-      let colorPixel = null;
-      if (dir === 'up' && row <= 9) {
+      let depth = 0;
+      let shadeMul = 1;
+      // Esculpido de cabeza/rostro en las 8 direcciones
+      if (artMirrored && row <= 8) {
+        rawColor = meso8DirPixelColor(rawColor, col, row, dir8);
+      } else if (!artMirrored && (isBack || dir8 === 'ne' || dir8 === 'nw') && row <= 9) {
         const cru = String(rawColor).toUpperCase();
-        if (cru === '#D9AE8C') colorPixel = mapDetailedHumanoidColor('#1A1A1A', palette || DEFAULT_PALETTE, detailedSprite);
-        else if (cru === '#B88A68') colorPixel = mapDetailedHumanoidColor('#222222', palette || DEFAULT_PALETTE, detailedSprite);
-        else if (cru === '#8E6B4B') colorPixel = mapDetailedHumanoidColor('#111111', palette || DEFAULT_PALETTE, detailedSprite);
-        else if (cru === '#000000') colorPixel = mapDetailedHumanoidColor('#111111', palette || DEFAULT_PALETTE, detailedSprite);
+        const isDiagKeep = (dir8 === 'ne' && col >= 13) || (dir8 === 'nw' && col <= 10);
+        if (!isDiagKeep && (cru === '#FFAC75' || cru === '#000000')) rawColor = '#98551B';
       }
-      // Brazos: las columnas laterales del torso (se suben al saludar/bailar)
-      const isArm = (row >= BAND_TORSO0 && row < BAND_SKIRT0) && (pixel[0] <= 9 || pixel[0] >= 14);
+      const isLeft = col < detailedSprite.grid / 2;
+      const side = isLeft ? -1 : 1;
+      // Brazos: para gestos movemos 9-15; al caminar sólo 10-13 para no abrir hombros
+      const isPoseArm = (row >= BAND_TORSO0 && row < BAND_SKIRT0) && (pixel[0] <= 8 || pixel[0] >= 15);
+      const isWalkArm = (row >= 10 && row <= 13) && (col <= 8 || col >= 15);
       if (row >= BAND_LEGS0) {
-        dy = 0;                                  // el pie no se despega al respirar
-        if (!noStep) {
-          const side = (pixel[0] < detailedSprite.grid / 2) ? -1 : 1;
-          if (frame === 1) { dx += side; if (side === 1) dy = -1; }
-          else if (frame === 3) { dx -= side; if (side === -1) dy = -1; }
+        dy = isJumping ? -1 : 0;
+        if (isJumping) {
+          dx += side * 0.8;
+        } else if (!noStep && walkBlend > 0.01) {
+          const legWave = Math.sin(walkPhase + (isLeft ? 0 : Math.PI));
+          const lift = Math.max(0, legWave) * (1.2 * sAmp) * walkBlend;
+          dy -= lift;
+          if (isSide) {
+            const strideX = Math.cos(walkPhase + (isLeft ? 0 : Math.PI)) * (0.95 * sAmp) * walkBlend;
+            dx += strideX;
+            depth = (strideX * (faceRight ? 1 : -1) > 0) ? 1 : -1;
+          } else {
+            const strideX = Math.cos(walkPhase + (isLeft ? 0 : Math.PI)) * (0.3 * sAmp) * walkBlend;
+            dx += strideX;
+            depth = legWave > 0 ? 1 : -1;
+          }
+          if (legWave < -0.35) shadeMul = 0.87;
         }
         if (pose === 'sit') { dx -= (flip ? -1 : 1) * 1; dy = 1; }
       } else if (row >= BAND_SKIRT0) {
-        dy = Math.round(animBob * 0.5) + (pose === 'sit' ? 2 : 0);
-        dx = Math.round(animLean * 0.5);
+        // Fila 16 pegada al `bob` de la cintura: cero grietas horizontales
+        const hem = Math.max(0, (row - 16) / 4);
+        dy = animBob * (1 - hem * 0.35) + (pose === 'sit' ? 2 : 0);
+        if (!noStep && !isJumping && walkBlend > 0.01) {
+          const clothSway = Math.sin(walkPhase - 0.55) * (0.65 * sAmp) * hem * walkBlend;
+          dx = clothSway + animLean * (0.85 - hem * 0.3);
+        } else {
+          dx = animLean * 0.6;
+        }
+        if (isJumping && row >= 19) dx += side * 0.8;
       } else if (row >= BAND_TORSO0) {
         dy = animBob + (pose === 'sit' ? 3 : 0);
-        dx = animLean + Math.round(animSwing) * (dir === 'left' ? -1 : 1);
-        if (isArm) {
+        dx = animLean + animSwing * 1.15 * (faceLeft ? -1 : 1);
+        if (isPoseArm && (armRaise || armDx || armDy)) {
           if (armRaise) {
-            const side = (pixel[0] <= 9) ? -1 : 1;
             if (armSide === 0 || side === armSide) {
-              dx += side * (2 + armWave);
-              dy -= 3 + armWave;
+              dx += side * (isJumping ? 1 : (2 + armWave));
+              dy -= isJumping ? 2 : (3 + armWave);
             }
-          } else if (!noStep) {
-            if (frame === 1 && pixel[0] >= 14) dy -= 1;
-            else if (frame === 3 && pixel[0] <= 9) dy -= 1;
+          } else if (armSide === 0 || side === armSide) {
+            dx += (armSide === 0 ? side * armDx : armDx);
+            dy += armDy;
           }
+        } else if (isWalkArm && !noStep && walkBlend > 0.01) {
+          // Balanceo pendular opuesto anclado al hombro
+          const armW = (row - 9) / 4;
+          const aWave = Math.sin(walkPhase + (isLeft ? Math.PI : 0));
+          dy += aWave * (0.85 * sAmp) * armW * walkBlend;
+          if (isSide) dx += aWave * (0.35 * sAmp) * armW * walkBlend * (faceRight ? 1 : -1);
+          depth = aWave > 0 ? 2 : -1;
         }
       } else {
-        // cabeza: sigue el rebote y, al agacharse, se adelanta
-        if (pose === 'pick' || pose === 'pet') dx += animLean;
+        // Cabeza: sigue el rebote y acompaña con suavidad la inclinación
+        if (pose === 'pick' || pose === 'pet' || pose === 'bow' || pose === 'work' || pose === 'hammer') dx += animLean;
+        else dx += animLean * 0.55;
+        if (isSide) dx += (faceRight ? 0.4 : -0.4);
       }
       if (animSquash && row < BAND_LEGS0) dy += 1;
-      ctx.fillStyle = colorPixel || mapDetailedHumanoidColor(rawColor, palette || DEFAULT_PALETTE, detailedSprite);
-      const rx0 = Math.floor(x + (col + dx) * scale);
-      const ry0 = Math.floor(y + (row + dy) * scale);
-      const rx1 = Math.ceil(x + (col + dx + 1) * scale);
-      const ry1 = Math.ceil(y + (row + dy + 1) * scale);
+      let finalCol = mapDetailedHumanoidColor(rawColor, palette || DEFAULT_PALETTE, detailedSprite);
+      if (shadeMul !== 1) finalCol = shadeHexColor(finalCol, shadeMul);
+      drawList.push([depth, col + dx, row + dy, finalCol]);
+    }
+    drawList.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < drawList.length; i++) {
+      const it = drawList[i];
+      ctx.fillStyle = it[3];
+      const rx0 = Math.floor(x + it[1] * scale);
+      const ry0 = Math.floor(y + it[2] * scale);
+      const rx1 = Math.ceil(x + (it[1] + 1) * scale);
+      const ry1 = Math.ceil(y + (it[2] + 1) * scale);
       ctx.fillRect(rx0, ry0, Math.max(1, rx1 - rx0), Math.max(1, ry1 - ry0));
     }
     return;
@@ -10934,6 +11161,279 @@ function applyPlayerDeathConsequences() {
     maybeSubtleProtagonistComment('death');
   } catch (e) {}
 }
+
+function findPlayerHomeDoorRef() {
+  try {
+    if (Array.isArray(window.INTERIOR_DOORS)) {
+      const door = window.INTERIOR_DOORS.find(d => d && d.interiorId === 'house_player_home');
+      if (door && typeof door.col === 'number' && typeof door.row === 'number') return door;
+    }
+    const hp = window._homePrologue;
+    if (hp && typeof hp.homeDoorCol === 'number' && typeof hp.homeDoorRow === 'number') {
+      return {
+        col: hp.homeDoorCol,
+        row: hp.homeDoorRow,
+        interiorId: 'house_player_home',
+        buildingType: 'house_isolated',
+        buildingBase: { col: hp.homeCol, row: hp.homeRow }
+      };
+    }
+  } catch (e) {}
+  return null;
+}
+
+function buildRomanReprimandLines(deathCount, reasonText) {
+  const cleanReason = String(reasonText || '').replace(/[¡!]+/g, '').trim();
+  const reasonLine = cleanReason
+    ? `Centurión Marco: Te encontramos hecho un desastre. «${cleanReason}», según dijeron.`
+    : null;
+  if (deathCount <= 1) {
+    const lines = [
+      'Centurión Marco: Despierta, ciudadano. Te encontramos sin sentido y te trajimos a casa.',
+    ];
+    if (reasonLine) lines.push(reasonLine);
+    lines.push(
+      'Legionario Lucio: Por poco no la cuentas. ¡La guardia de Roma no es tu niñera!',
+      'Centurión Marco: Por el rescate y las molestias, confiscamos parte de tus provisiones y tu munición.',
+      'Legionario Lucio: Descansa y ándate con ojo. La próxima vez no seremos tan amables.'
+    );
+    return lines;
+  }
+  if (deathCount <= 3) {
+    const lines = [
+      `Legionario Lucio: ¿Otra vez tú? Ya van ${deathCount} veces que te arrastramos hasta tu propia cama.`,
+    ];
+    if (reasonLine) lines.push(reasonLine);
+    lines.push(
+      'Centurión Marco: Te advertimos la última vez. Aplicamos de nuevo la tasa de rescate sobre tus suministros.',
+      'Legionario Lucio: Hazte un favor y aprende a sobrevivir antes de volver a salir.'
+    );
+    return lines;
+  }
+  const lines = [
+    `Centurión Marco: ${deathCount} veces ya… Empiezo a pensar que deberías pagarnos un sueldo fijo.`,
+  ];
+  if (reasonLine) lines.push(reasonLine);
+  lines.push(
+    'Legionario Lucio: A este paso te dejamos un camastro reservado en el cuartel.',
+    'Centurión Marco: Tasa cobrada. Quédate en casa un rato y deja de darle trabajo extra a Roma.'
+  );
+  return lines;
+}
+
+function dismissRomanRescueGuards(soldiers, doorCol, doorRow) {
+  try {
+    const list = (Array.isArray(soldiers) ? soldiers : []).filter(Boolean);
+    if (!list.length) return;
+    const exitCol = (typeof doorCol === 'number') ? doorCol : 5;
+    const exitRow = (typeof doorRow === 'number') ? doorRow : 7;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      try {
+        if (!window.currentInterior || window.currentInterior._interiorId !== 'house_player_home') {
+          clearInterval(timer);
+          return;
+        }
+        let activeCount = 0;
+        const speed = 0.14;
+        for (const s of list) {
+          const idx = entities.indexOf(s);
+          if (idx === -1) continue;
+          const sx = (typeof s.x === 'number') ? s.x : (s.col || 0);
+          const sy = (typeof s.y === 'number') ? s.y : (s.row || 0);
+          const dx = exitCol - sx;
+          const dy = exitRow - sy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 0.35 || (Date.now() - startedAt) > 4500) {
+            entities.splice(idx, 1);
+            continue;
+          }
+          const step = Math.min(speed, dist);
+          s.x = sx + (dx / dist) * step;
+          s.y = sy + (dy / dist) * step;
+          s.col = Math.round(s.x);
+          s.row = Math.round(s.y);
+          s.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+          activeCount++;
+        }
+        if (activeCount === 0) {
+          clearInterval(timer);
+        }
+      } catch (e) {
+        clearInterval(timer);
+      }
+    }, 60);
+  } catch (e) {}
+}
+
+function triggerRomanHomeRespawn(reasonText) {
+  try {
+    if (window._romanRespawnActive) return false;
+    window._romanRespawnActive = true;
+    window._playerDeathCount = (Number(window._playerDeathCount) || 0) + 1;
+    const deathCount = window._playerDeathCount;
+
+    const loadHomeData = (callback) => {
+      fetch('data/interiors/house_player_home.json?v=' + Date.now(), { cache: 'no-store' })
+        .then(r => { if (!r.ok) throw new Error('missing'); return r.json(); })
+        .then(data => callback(null, data))
+        .catch(err => {
+          try {
+            if (window.__mesoPreload && window.__mesoPreload.interiors && window.__mesoPreload.interiors.house_player_home) {
+              callback(null, window.__mesoPreload.interiors.house_player_home);
+              return;
+            }
+          } catch (e) {}
+          callback(err);
+        });
+    };
+
+    loadHomeData((err, data) => {
+      try {
+        if (err || !data) {
+          window._romanRespawnActive = false;
+          notify('Despiertas en casa tras perder el conocimiento.');
+          addLog('Los soldados romanos te han traído de vuelta (no se pudo cargar el interior de casa).');
+          return;
+        }
+
+        // Cerrar cualquier diálogo o bloqueo previo para que la reprimenda se muestre limpia.
+        try {
+          window._activeDialogue = null;
+          document.body.classList.remove('dialogue-active');
+          if (typeof syncDialoguePresentation === 'function') syncDialoguePresentation();
+        } catch (e) {}
+        try { player._gateCheckLock = false; movePath = null; moveTarget = null; } catch (e) {}
+
+        const doorRef = findPlayerHomeDoorRef();
+        let exitCol = Math.floor(player.x || 0);
+        let exitRow = Math.floor(player.y || 0);
+        if (doorRef) {
+          try {
+            const safeExit = (typeof findNearestWalkable === 'function')
+              ? findNearestWalkable(doorRef.col, doorRef.row + 1, 6)
+              : { col: doorRef.col, row: doorRef.row + 1 };
+            exitCol = safeExit.col;
+            exitRow = safeExit.row;
+          } catch (e) {
+            exitCol = doorRef.col;
+            exitRow = doorRef.row + 1;
+          }
+        }
+
+        // Preservar entidades exteriores si ya estábamos en otro interior.
+        if (window.currentInterior && window._savedExterior) {
+          if (doorRef) {
+            window._savedExterior.col = exitCol;
+            window._savedExterior.row = exitRow;
+            window._savedExterior.doorRef = doorRef;
+          }
+        } else {
+          window._savedExterior = {
+            col: exitCol,
+            row: exitRow,
+            entities: entities.map(e => Object.assign({}, e)),
+            rabbits: rabbits.map(r => Object.assign({}, r)),
+            foxes: foxes.map(f => Object.assign({}, f)),
+            doorRef: doorRef || null
+          };
+        }
+
+        entities.length = 0;
+        rabbits.length = 0;
+        foxes.length = 0;
+
+        applyInteriorFloor(data, (typeof data.defaultFloor === 'number') ? data.defaultFloor : 0);
+        buildInteriorFurniture(data);
+        spawnInteriorNpcsForCurrentFloor(data);
+        data._chestItems = Array.isArray(data.chestItems) ? data.chestItems.slice() : ['wheat'];
+        data._interiorId = 'house_player_home';
+        window.currentInterior = data;
+
+        // Colocar al jugador junto a la cama (3,3) mirando hacia los soldados.
+        const maxC = Math.max(1, (data.width || 11) - 2);
+        const maxR = Math.max(1, (data.height || 9) - 2);
+        player.col = Math.min(maxC, 3);
+        player.row = Math.min(maxR, 3);
+        player.x = player.col;
+        player.y = player.row;
+        player.dir = 'right';
+
+        // Generar los 2 soldados romanos armados frente al jugador.
+        const reprimandLines = buildRomanReprimandLines(deathCount, reasonText);
+        const soldiers = [];
+        const soldierDefs = [
+          { name: 'Centurión Marco', col: Math.min(maxC, 5), row: Math.min(maxR, 3) },
+          { name: 'Legionario Lucio', col: Math.min(maxC, 5), row: Math.min(maxR, 4) }
+        ];
+        for (const sd of soldierDefs) {
+          try {
+            const s = spawnNPC(sd.name, sd.col, sd.row);
+            if (s) {
+              s._interiorNpc = true;
+              s._romanRescueGuard = true;
+              s.npcType = 'guard';
+              s.armored = true;
+              s.isStoryNPC = true;
+              s._storyLines = reprimandLines.slice();
+              s._keepPost = true;
+              s.behavior = 'stay';
+              s.dir = 'left';
+              s.patrolRoute = [{ c: sd.col, r: sd.row }];
+              s.patrolLoop = false;
+              s.nextMove = Date.now() + 600000;
+              s._interiorBounds = { minC: 1, maxC, minR: 1, maxR };
+              soldiers.push(s);
+            }
+          } catch (e) {}
+        }
+
+        // Fundido desde negro al despertar en casa.
+        window._interiorFadeIn = { start: Date.now(), dur: 900 };
+        try { targetCam = null; centerCameraOnPlayer(); } catch (e) {}
+        addLog('Has perdido el conocimiento y despiertas en casa custodiado por dos soldados romanos.');
+
+        const doorCol = (typeof data.entryCol === 'number') ? data.entryCol : 5;
+        const doorRow = (typeof data.entryRow === 'number') ? data.entryRow : 7;
+
+        setTimeout(() => {
+          try {
+            if (!window.currentInterior || window.currentInterior._interiorId !== 'house_player_home') {
+              window._romanRespawnActive = false;
+              return;
+            }
+            window._activeDialogue = {
+              lines: reprimandLines,
+              idx: 0,
+              npcName: 'Soldados romanos',
+              npcType: 'guard',
+              npcRef: soldiers[0] || null,
+              onComplete: () => {
+                try {
+                  dismissRomanRescueGuards(soldiers, doorCol, doorRow);
+                  addLog('Los soldados romanos se retiran tras la reprimenda.');
+                  notify('Recuperas el control. Procura no acabar otra vez así.');
+                } catch (e) {}
+                window._romanRespawnActive = false;
+              }
+            };
+            document.body.classList.add('dialogue-active');
+            try { if (typeof syncDialoguePresentation === 'function') syncDialoguePresentation(); } catch (e) {}
+          } catch (e) {
+            window._romanRespawnActive = false;
+          }
+        }, 550);
+      } catch (e) {
+        window._romanRespawnActive = false;
+      }
+    });
+    return true;
+  } catch (e) {
+    window._romanRespawnActive = false;
+    return false;
+  }
+}
+try { window.triggerRomanHomeRespawn = triggerRomanHomeRespawn; } catch (e) {}
 
 function handleNpcReactionToShot(npc, severity = 1) {
   try {
@@ -11369,6 +11869,7 @@ function cleanupExpiredCorpses(now = Date.now(), force = false) {
     if (graves.length > 48) graves.splice(0, graves.length - 48);
     if (window._playerDownedUntil && now >= window._playerDownedUntil) {
       window._playerDownedUntil = 0;
+      const deathReason = player._downedReason || '';
       // El jugador no muere del todo (se reincorpora): sólo deja tumba si cayó
       // DENTRO de una estructura. Al raso no se deja nada suyo.
       if (esMuerteEnEstructura(player)) {
@@ -11380,9 +11881,10 @@ function cleanupExpiredCorpses(now = Date.now(), force = false) {
       } else {
         try { addLog('Te reincorporas: no queda nada tuyo en el sitio donde caíste.'); } catch (e) {}
       }
-      if ((char.hp || 0) <= 0) char.hp = Math.max(1, Math.floor((char.maxHp || 12) * 0.25));
+      if ((char.hp || 0) <= 0) char.hp = Math.max(1, Math.floor((char.maxHp || 12) * 0.5));
       if ((player.hp || 0) <= 0) player.hp = char.hp;
       try { applyPlayerDeathConsequences(); } catch (e) {}
+      try { triggerRomanHomeRespawn(deathReason); } catch (e) {}
     }
   } catch (e) {}
 }
@@ -13199,7 +13701,7 @@ async function cargarVistasDeEntidades() {
     return rutas;
   };
   const rutasCriticas = new Set();
-  for (const candidate of [mapa.PERSONAJE, mapa.house, mapa.farm, mapa.granary, mapa.statue]) {
+  for (const candidate of [mapa.PERSONAJE, mapa.house, mapa.farm, mapa.granary, mapa.statue, mapa.tree0, mapa.tree1, mapa.tree2, mapa.tree3, mapa.tree4, mapa.weed]) {
     const route = hojaDe(candidate);
     if (route) rutasCriticas.add(route);
   }
@@ -13753,19 +14255,28 @@ function toggleCraftingPanel() { const p = document.getElementById('crafting-pan
 // (Explorar, Recolectar, Construir...) se anade arriba automaticamente desde el
 // sistema que ya existia, asi que no se duplica nada.
 const PLAYER_GESTURES = [
-  { id: 'recoger',   icon: 'hand',      label: 'Coger del suelo', hint: 'Coge el recurso que tengas al lado (como la tecla E).' },
-  { id: 'hablar',    icon: 'hablar',    label: 'Hablar',     hint: 'Habla con la persona que tengas mas cerca.' },
-  { id: 'saludar',   icon: 'saludo',    label: 'Saludar',    pose: 'wave',  ms: 1400 },
-  { id: 'festejar',  icon: 'destello',  label: 'Festejar',   pose: 'cheer', ms: 1800 },
-  { id: 'bailar',    icon: 'nota',      label: 'Bailar',     pose: 'dance', ms: 3200 },
-  { id: 'sentarse',  icon: 'silla',     label: 'Sentarse',   pose: 'sit',   ms: 5200 },
-  { id: 'pensar',    icon: 'bombilla',  label: 'Pensar',     pose: 'sit',   ms: 2200 },
-  { id: 'acariciar', icon: 'perro',     label: 'Acariciar',  pose: 'pet',   ms: 1800 },
-  { id: 'llamar',    icon: 'altavoz',   label: 'Llamar al perro' },
-  { id: 'comer',     icon: 'comida',    label: 'Comer',      pose: 'eat',   ms: 1600 },
-  { id: 'beber',     icon: 'agua',      label: 'Beber',      pose: 'eat',   ms: 1400 },
-  { id: 'montar',    icon: 'herradura', label: 'Montar / bajar' },
-  { id: 'amarrar',   icon: 'cuerda',    label: 'Amarrar caballo' }
+  { id: 'recoger',    icon: 'hand',      label: 'Coger del suelo', hint: 'Coge el recurso que tengas al lado (como la tecla E).' },
+  { id: 'hablar',     icon: 'hablar',    label: 'Hablar',     hint: 'Habla con la persona que tengas mas cerca.' },
+  { id: 'saludar',    icon: 'saludo',    label: 'Saludar',    pose: 'wave',    ms: 1600 },
+  { id: 'reverencia', icon: 'saludo',    label: 'Reverencia', pose: 'bow',     ms: 1300 },
+  { id: 'festejar',   icon: 'destello',  label: 'Festejar',   pose: 'cheer',   ms: 2000 },
+  { id: 'aplaudir',   icon: 'nota',      label: 'Aplaudir',   pose: 'clap',    ms: 1900 },
+  { id: 'reir',       icon: 'destello',  label: 'Reír',       pose: 'laugh',   ms: 1700 },
+  { id: 'bailar',     icon: 'nota',      label: 'Bailar',     pose: 'dance',   ms: 3400 },
+  { id: 'sentarse',   icon: 'silla',     label: 'Sentarse',   pose: 'sit',     ms: 5200 },
+  { id: 'pensar',     icon: 'bombilla',  label: 'Pensar',     pose: 'think',   ms: 2400 },
+  { id: 'mirar',      icon: 'ojo',       label: 'Mirar',      pose: 'look',    ms: 2200 },
+  { id: 'senalar',    icon: 'hand',      label: 'Señalar',    pose: 'point',   ms: 1500 },
+  { id: 'estirar',    icon: 'destello',  label: 'Estirarse',  pose: 'stretch', ms: 1900 },
+  { id: 'bostezar',   icon: 'nota',      label: 'Bostezar',   pose: 'yawn',    ms: 1800 },
+  { id: 'trabajar',   icon: 'hand',      label: 'Trabajar',   pose: 'work',    ms: 2600 },
+  { id: 'calentar',   icon: 'fuego',     label: 'Calentarse', pose: 'warm',    ms: 2600 },
+  { id: 'acariciar',  icon: 'perro',     label: 'Acariciar',  pose: 'pet',     ms: 1800 },
+  { id: 'llamar',     icon: 'altavoz',   label: 'Llamar al perro' },
+  { id: 'comer',      icon: 'comida',    label: 'Comer',      pose: 'eat',     ms: 1600 },
+  { id: 'beber',      icon: 'agua',      label: 'Beber',      pose: 'drink',   ms: 1400 },
+  { id: 'montar',     icon: 'herradura', label: 'Montar / bajar' },
+  { id: 'amarrar',    icon: 'cuerda',    label: 'Amarrar caballo' }
 ];
 
 const PLAYER_ACTIONS_KEY = 'meso.playerActions';
@@ -13864,9 +14375,50 @@ function playerRadialRadii() {
     : { inner: 38, outer: 118, hitOuter: 128 };
 }
 
+function canRunPlayerGesture(id) {
+  try {
+    const px = player.x || 0, py = player.y || 0;
+    if (id === 'recoger') {
+      const t = window._interactionTarget;
+      if (t && (t.kind === 'resource' || t.kind === 'tree')) return true;
+      for (const ent of (window.entities || [])) {
+        if (!ent || ent.kind !== 'resource') continue;
+        const ex = ent.x !== undefined ? ent.x : ent.col;
+        const ey = ent.y !== undefined ? ent.y : ent.row;
+        if (Math.hypot(ex - px, ey - py) < 1.9) return true;
+      }
+      return false;
+    }
+    if (id === 'hablar') {
+      const t = window._interactionTarget;
+      if (t && (t.kind === 'player' || t.kind === 'grave' || t.kind === 'door' || t.kind === 'map-scene')) return true;
+      for (const ent of (window.entities || [])) {
+        if (!ent || ent.kind !== 'player' || ent.col === -999) continue;
+        const ex = ent.x !== undefined ? ent.x : ent.col;
+        const ey = ent.y !== undefined ? ent.y : ent.row;
+        if (Math.hypot(ex - px, ey - py) <= 2.4) return true;
+      }
+      return false;
+    }
+    if (id === 'acariciar') {
+      const dog = getActivePetDog();
+      if (!dog) return false;
+      const dx = dog.x !== undefined ? dog.x : dog.col;
+      const dy = dog.y !== undefined ? dog.y : dog.row;
+      return Math.hypot(dx - px, dy - py) <= 3.0;
+    }
+    if (id === 'llamar') return !!getActivePetDog();
+    if (id === 'comer') return (inventory.food || 0) > 0;
+    if (id === 'beber') return (typeof isNearRiver === 'function') ? isNearRiver(Math.floor(px), Math.floor(py)) : false;
+    if (id === 'montar') return estaMontado() || !!nearestHorse(3.5);
+    if (id === 'amarrar') return estaMontado() && !!nearestHitchingPost(2.4);
+    return true;
+  } catch (e) { return true; }
+}
+
 function playerRadialOptions() {
   const cfg = loadPlayerActionsConfig();
-  const visible = playerGestureList(cfg).filter(g => cfg.hidden.indexOf(g.id) < 0);
+  const visible = playerGestureList(cfg).filter(g => cfg.hidden.indexOf(g.id) < 0 && canRunPlayerGesture(g.id));
   const asOption = g => ({ id: g.id, label: g.label, icon: g.icon, run: () => runPlayerGesture(g.id) });
   if (playerRadialMode === 'turn') {
     return ACTIONS.map(a => ({
@@ -13893,10 +14445,12 @@ function playerRadialOptions() {
     options.push({ id: 'back', label: 'Volver', icon: 'volver', run: () => { playerRadialMode = 'main'; } });
     return options;
   }
-  return visible.slice(0, 6).map(asOption).concat([
-    { id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') },
-    { id: 'more', label: 'Más', icon: 'lista', run: () => { playerRadialMode = 'more'; } }
-  ]);
+  const main = visible.slice(0, 6).map(asOption);
+  if (estaMontado() || nearestHorse(3.5)) {
+    main.push({ id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') });
+  }
+  main.push({ id: 'more', label: 'Más', icon: 'lista', run: () => { playerRadialMode = 'more'; } });
+  return main;
 }
 
 function getPlayerRadialCenterScreen() {
@@ -13998,7 +14552,7 @@ function runPlayerGesture(id) {
       const nearWater = (typeof isNearRiver === 'function') ? isNearRiver(Math.floor(player.x), Math.floor(player.y)) : false;
       if (!nearWater) { notify('Necesitas estar junto al agua.'); return false; }
       try { char.thirst = Math.min(char.maxThirst || 100, (char.thirst || 0) + 35); } catch (e) {}
-      setPlayerPose('eat', 1400);
+      setPlayerPose('drink', 1400);
       notify('Bebes agua fresca.');
       return true;
     }
@@ -17903,7 +18457,12 @@ function indiceCeldasBloqueantes(minC, minR, maxC, maxR) {
 
 function isStaticEntityBlockingTile(col, row) {
   try {
-    const list = Array.isArray(entities) ? entities : [];
+    let list;
+    if (window.SceneManager && typeof window.SceneManager.queryNearby === 'function') {
+      list = window.SceneManager.queryNearby(col + 0.5, row + 0.5, 1);
+    } else {
+      list = Array.isArray(entities) ? entities : [];
+    }
     for (let i = 0; i < list.length; i++) {
       const ent = list[i];
       if (!ent) continue;
@@ -17911,17 +18470,6 @@ function isStaticEntityBlockingTile(col, row) {
       const er = (typeof ent.row === 'number') ? ent.row : (typeof ent.y === 'number' ? Math.floor(ent.y) : null);
       if (ec === null || er === null || ec !== col || er !== row) continue;
       if (!entidadBloqueaVista(ent)) continue;
-      // Cuando el sprite ya fue dibujado, su rectángulo real sustituye a la caja
-      // cuadrada completa de la entidad. Así sólo bloquea donde hay píxeles
-      // visibles; huecos, transparencia y márgenes dejan pasar al jugador.
-      const rect = ent._dbgRect;
-      if (rect && Date.now() - (ent._dbgRectAt || 0) < 400 &&
-          Number.isFinite(rect.x) && Number.isFinite(rect.y) &&
-          Number.isFinite(rect.w) && Number.isFinite(rect.h)) {
-        const p = worldToScreen(col + 0.5, row + 0.5);
-        if (!(p.x >= rect.x && p.x <= rect.x + rect.w &&
-              p.y >= rect.y && p.y <= rect.y + rect.h)) continue;
-      }
       return true;
     }
   } catch (e) {}
@@ -18739,6 +19287,85 @@ function plantaTechoCanvas(useKey, mat, w, h) {
 }
 
 // Draw a single building on the canvas
+const ORNAMENTAL_FLAME_PALETTES = {
+  fire:   { glow: 'rgba(255,140,30,',  outer: 'rgba(220,55,8,',   mid: 'rgba(255,165,12,', core: 'rgba(255,245,190,' },
+  blue:   { glow: 'rgba(80,170,255,',  outer: 'rgba(25,95,220,',  mid: 'rgba(90,195,255,', core: 'rgba(220,248,255,' },
+  green:  { glow: 'rgba(70,220,120,',  outer: 'rgba(20,150,70,',  mid: 'rgba(90,235,130,', core: 'rgba(225,255,230,' },
+  purple: { glow: 'rgba(180,90,255,',  outer: 'rgba(115,30,195,', mid: 'rgba(195,110,255,',core: 'rgba(245,225,255,' },
+  white:  { glow: 'rgba(230,235,255,', outer: 'rgba(170,185,220,',mid: 'rgba(225,235,255,',core: 'rgba(255,255,255,' }
+};
+
+function drawBuildingFlames(ctx, x, y, W, H, badj, col, row) {
+  if (!badj || !Array.isArray(badj.flames) || !badj.flames.length) return;
+  const now = Date.now();
+  const baseUnit = Math.max(4, Math.min(W, H));
+  for (let i = 0; i < badj.flames.length; i++) {
+    const fl = badj.flames[i];
+    if (!fl || typeof fl !== 'object') continue;
+    const fxX = x + (Number.isFinite(fl.offsetX) ? fl.offsetX : 0.5) * W;
+    const fxY = y + (Number.isFinite(fl.offsetY) ? fl.offsetY : 0.25) * H;
+    const scale = Number.isFinite(fl.scale) ? Math.max(0.15, Math.min(5, fl.scale)) : 1;
+    const intensity = Number.isFinite(fl.intensity) ? Math.max(0.1, Math.min(1.5, fl.intensity)) : 1;
+    const speed = Number.isFinite(fl.speed) ? Math.max(0.2, Math.min(4, fl.speed)) : 1;
+    const pal = ORNAMENTAL_FLAME_PALETTES[fl.color] || ORNAMENTAL_FLAME_PALETTES.fire;
+    const phase = (col || 0) * 5 + (row || 0) * 3 + i * 2.1;
+    const fa = Math.sin((now / 130) * speed + phase);
+    const fb = Math.cos((now / 95) * speed + phase * 1.3);
+    const fw = Math.max(2.5, baseUnit * 0.085 * scale);
+    const fh = Math.max(4, baseUnit * 0.145 * scale);
+    const sway = fb * fw * 0.18;
+
+    ctx.save();
+    if (fl.brazier) {
+      ctx.fillStyle = '#3a322c';
+      ctx.beginPath();
+      ctx.ellipse(fxX, fxY + fh * 0.18, fw * 1.25, Math.max(2, fw * 0.45), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6c5a44';
+      ctx.lineWidth = Math.max(1, fw * 0.18);
+      ctx.stroke();
+    }
+    if (fl.glow !== false) {
+      const gr = Math.max(6, fh * 2.6 * (0.92 + fa * 0.08));
+      const g = ctx.createRadialGradient(fxX, fxY - fh * 0.35, 0, fxX, fxY - fh * 0.35, gr);
+      g.addColorStop(0, pal.glow + (0.34 * intensity).toFixed(3) + ')');
+      g.addColorStop(1, pal.glow + '0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(fxX, fxY - fh * 0.35, gr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // outer flame
+    ctx.fillStyle = pal.outer + Math.min(1, 0.9 * intensity).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.ellipse(fxX + sway * 0.35, fxY - fh * 0.35, fw * (0.95 + fa * 0.08), fh * (0.78 + fa * 0.12), 0, 0, Math.PI * 2);
+    ctx.fill();
+    // mid flame
+    ctx.fillStyle = pal.mid + Math.min(1, 0.92 * intensity).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.ellipse(fxX + sway * 0.55, fxY - fh * 0.48, fw * 0.58, fh * (0.48 + fb * 0.1), 0, 0, Math.PI * 2);
+    ctx.fill();
+    // bright core
+    ctx.fillStyle = pal.core + Math.min(1, 0.85 * intensity).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.ellipse(fxX + sway * 0.25, fxY - fh * 0.28, fw * 0.28, fh * 0.24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (fl.smoke !== false && zoom >= 0.48 && window.smokeParticles && window.smokeParticles.length < FX_MAX_SMOKE && Math.random() < 0.08) {
+      const smoke = smokeParticlePool.acquire();
+      smoke.x = fxX + (Math.random() - 0.5) * fw * 0.8;
+      smoke.y = fxY - fh * 1.15;
+      smoke.vx = (Math.random() - 0.5) * 0.18;
+      smoke.vy = -(0.28 + Math.random() * 0.36);
+      smoke.r = Math.max(2, fw * 0.55);
+      smoke.life = 1300 + Math.random() * 900;
+      smoke.born = now;
+      window.smokeParticles.push(smoke);
+    }
+  }
+}
+
 function drawBuilding(col, row, type, alpha) {
   const b = getBuildingDef(type);
   if (!b) return;
@@ -18941,6 +19568,7 @@ function drawBuilding(col, row, type, alpha) {
             const planta = plantaTechoCanvas(useKey, mat, pw, ph);
             if (planta) ctx.drawImage(planta, px, py);
             else drawPlantaTecho(ctx, px, py, pw, ph, mat);
+            drawBuildingFlames(ctx, x, y, W, H, buildingAdjust, col, row);
             ctx.restore();
             return;
           } catch (e) { /* si algo falla, sigue con el sprite de siempre */ }
@@ -18961,6 +19589,7 @@ function drawBuilding(col, row, type, alpha) {
         ? _SPRITE_OPTS_BUILDING_NOSHADOW
         : _SPRITE_OPTS_BUILDING;
       drawEntitySpriteAt(useKey, x + W * 0.5, spriteAnchorY, spriteW, spriteH, spriteOptions);
+      drawBuildingFlames(ctx, x, y, W, H, buildingAdjust, col, row);
       ctx.restore();
       return;
     }
@@ -19456,6 +20085,7 @@ function drawBuilding(col, row, type, alpha) {
     });
   }
 
+  drawBuildingFlames(ctx, x, y, W, H, buildingAdjust, col, row);
   ctx.restore();
 }
 
@@ -20294,6 +20924,7 @@ function drawWorldMapDashboard(W, H) {
 }
 
 function drawPlayer() {
+  try { window._playerDrawCalls = (window._playerDrawCalls || 0) + 1; } catch (e) {}
   if (zoom < 0.30 && !pixiTerrainRenderer.isEnabled()) {
     const p = worldToScreen(player.x + 0.5, player.y + 0.5);
     const tile = getTileSize();
@@ -20368,7 +20999,7 @@ function drawPlayer() {
       drawPlayerCharacter(ctx, player.palette, -spriteW * 0.5, -spriteH * 0.65, scale, { dir: 'right', frame: 0, outfit: player.outfit || 'tunic' });
       ctx.restore();
     } else {
-      drawPlayerCharacter(ctx, player.palette, px, _pyIso, scale, { dir, frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayerIso });
+      drawPlayerCharacter(ctx, player.palette, px, _pyIso, scale, { dir, dir8: player.dir8, variant: player._variant || (player._variant = resolveCharacterVariant(player)), frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayerIso });
     }
     // Nombre del jugador sobre la cabeza: sin recuadro, con contorno negro (el
     // mismo estilo que las etiquetas de los NPC, ver `dibujarEtiquetaMundo`).
@@ -20395,6 +21026,14 @@ function drawPlayer() {
           ctx.fillStyle = '#9a9a9a'; ctx.fillRect(-2, -3, 4, 2); ctx.fillStyle='#7a4a2a'; ctx.fillRect(0,-1,1,5);
         } else if (it === 'plank' || it === 'stick') {
           ctx.fillStyle = '#8B5A38'; ctx.fillRect(-3, -1, 6, 2);
+        } else if (it === 'bow') {
+          // Mockup pixel-art de arco (curva de madera + cuerda tensa)
+          ctx.fillStyle = '#7A4A24';
+          ctx.fillRect(0, -4, 1, 2);
+          ctx.fillRect(1, -2, 1, 4);
+          ctx.fillRect(0, 2, 1, 2);
+          ctx.fillStyle = '#EDE2C4';
+          ctx.fillRect(-1, -3, 1, 6);
         } else if (it === 'campfire' || it === 'furnace') {
           ctx.fillStyle = '#6f6f6f'; ctx.fillRect(-3,-2,6,4); ctx.fillStyle='#c85'; ctx.fillRect(-1,0,2,2);
         } else {
@@ -20462,7 +21101,7 @@ function drawPlayer() {
       drawPlayerCharacter(ctx, player.palette, -spriteW * 0.5, -spriteH * 0.65, scale, { dir: 'right', frame: 0, outfit: player.outfit || 'tunic' });
       ctx.restore();
     } else {
-      drawPlayerCharacter(ctx, player.palette, px, _pyRide, scale, { dir, frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayer });
+      drawPlayerCharacter(ctx, player.palette, px, _pyRide, scale, { dir, dir8: player.dir8, variant: player._variant || (player._variant = resolveCharacterVariant(player)), frame: walkFrame, headOnly: inWater, outfit: player.outfit || 'tunic', anim: _animPlayer });
     }
     // draw equipped item on player (orthographic)
     try {
@@ -20481,6 +21120,14 @@ function drawPlayer() {
           ctx.fillStyle = '#9a9a9a'; ctx.fillRect(-2, -3, 4, 2); ctx.fillStyle='#7a4a2a'; ctx.fillRect(0,-1,1,5);
         } else if (it === 'plank' || it === 'stick') {
           ctx.fillStyle = '#8B5A38'; ctx.fillRect(-3, -1, 6, 2);
+        } else if (it === 'bow') {
+          // Mockup pixel-art de arco (curva de madera + cuerda tensa)
+          ctx.fillStyle = '#7A4A24';
+          ctx.fillRect(0, -4, 1, 2);
+          ctx.fillRect(1, -2, 1, 4);
+          ctx.fillRect(0, 2, 1, 2);
+          ctx.fillStyle = '#EDE2C4';
+          ctx.fillRect(-1, -3, 1, 6);
         } else if (it === 'campfire' || it === 'furnace') {
           ctx.fillStyle = '#6f6f6f'; ctx.fillRect(-3,-2,6,4); ctx.fillStyle='#c85'; ctx.fillRect(-1,0,2,2);
         } else {
@@ -20509,6 +21156,117 @@ function drawPlayerCharacter(ctx, palette, x, y, scale, opts) {
   } finally {
     ctx.restore();
   }
+}
+
+function drawNpcStatusIcon(targetCtx, ent, cx, headY, tileSize, now) {
+  if (!ent || !targetCtx) return;
+  if (zoom < 0.45) return;
+  try {
+    const t = now || Date.now();
+    const stunned = !!((ent._stunnedUntil && t < ent._stunnedUntil) ||
+      ent.isDrunk ||
+      (ent._fxShake && (t - ent._fxShake.born) < 1100));
+    const angry = !!(ent._hostile || ent._angry);
+    const alert = !angry && !!((ent._alertedAt && (t - ent._alertedAt) < 4800) ||
+      (typeof ent._suspicion === 'number' && ent._suspicion > 0.3));
+    const pose = ent._pose && ent._pose.until > t ? ent._pose.name : null;
+
+    if (stunned) {
+      // 3 estrellas doradas girando alrededor de la cabeza (estilo pixel-art / bronce).
+      const rx = Math.max(8, tileSize * 0.28);
+      const ry = Math.max(3, tileSize * 0.10);
+      const sz = Math.max(2, Math.round(tileSize * 0.08));
+      targetCtx.save();
+      for (let i = 0; i < 3; i++) {
+        const ang = t * 0.0048 + (i * Math.PI * 2) / 3;
+        const sx = cx + Math.cos(ang) * rx;
+        const sy = headY - 4 + Math.sin(ang) * ry;
+        targetCtx.fillStyle = '#5b3f16';
+        targetCtx.fillRect(Math.round(sx - sz), Math.round(sy - sz * 0.5), sz * 2, sz);
+        targetCtx.fillRect(Math.round(sx - sz * 0.5), Math.round(sy - sz), sz, sz * 2);
+        targetCtx.fillStyle = i === 0 ? '#fff2b2' : '#ffd25a';
+        targetCtx.fillRect(Math.round(sx - sz * 0.65), Math.round(sy - sz * 0.65), Math.max(2, Math.round(sz * 1.3)), Math.max(2, Math.round(sz * 1.3)));
+      }
+      targetCtx.restore();
+    }
+
+    if (angry || alert) {
+      const pulse = 1 + Math.sin(t * 0.011) * 0.08;
+      const r = Math.max(7, Math.min(13, tileSize * 0.20)) * pulse;
+      const by = headY - (stunned ? 16 : 9) + Math.sin(t * 0.007) * 1.8;
+      targetCtx.save();
+      targetCtx.fillStyle = 'rgba(11, 8, 6, 0.88)';
+      targetCtx.beginPath();
+      targetCtx.arc(cx, by, r, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.strokeStyle = angry ? '#d6534f' : '#dfc286';
+      targetCtx.lineWidth = 1.6;
+      targetCtx.stroke();
+      targetCtx.fillStyle = angry ? '#ff7b74' : '#ffe399';
+      targetCtx.font = `700 ${Math.max(10, Math.round(r * 1.35))}px 'Palatino Linotype', Georgia, serif`;
+      targetCtx.textAlign = 'center';
+      targetCtx.textBaseline = 'middle';
+      targetCtx.fillText(angry ? '!' : '?', cx, by + 0.5);
+      targetCtx.restore();
+    } else if (pose === 'dance' || pose === 'cheer' || pose === 'clap') {
+      const rise = ((t * 0.02 + (cx * 0.3)) % 14);
+      targetCtx.save();
+      targetCtx.globalAlpha = Math.max(0, 1 - rise / 14);
+      targetCtx.fillStyle = pose === 'clap' ? '#ffe599' : '#f7e6be';
+      targetCtx.font = `700 ${Math.max(10, Math.round(tileSize * 0.26))}px Georgia, serif`;
+      targetCtx.textAlign = 'center';
+      targetCtx.fillText(pose === 'clap' ? '✦' : '♪', cx + Math.sin(t * 0.006 + cx) * 5, headY - 6 - rise);
+      targetCtx.restore();
+    } else if (pose === 'laugh') {
+      const bounce = Math.abs(Math.sin(t * 0.015)) * 4;
+      targetCtx.save();
+      targetCtx.globalAlpha = 0.85;
+      targetCtx.fillStyle = '#ffe599';
+      targetCtx.font = `700 ${Math.max(9, Math.round(tileSize * 0.22))}px Georgia, serif`;
+      targetCtx.textAlign = 'center';
+      targetCtx.fillText('ja', cx + Math.sin(t * 0.009) * 3, headY - 8 - bounce);
+      targetCtx.restore();
+    } else if (pose === 'think') {
+      const step = Math.floor(t / 350) % 3;
+      const dots = step === 0 ? '·' : (step === 1 ? '··' : '···');
+      targetCtx.save();
+      targetCtx.fillStyle = '#f7e6be';
+      targetCtx.font = `700 ${Math.max(11, Math.round(tileSize * 0.28))}px Georgia, serif`;
+      targetCtx.textAlign = 'center';
+      targetCtx.fillText(dots, cx + 6, headY - 8);
+      targetCtx.restore();
+    } else if (pose === 'work' || pose === 'hammer') {
+      const flash = Math.sin(t * 0.012);
+      if (flash > 0.35) {
+        const sz = Math.max(2, Math.round(tileSize * 0.09));
+        targetCtx.save();
+        targetCtx.globalAlpha = Math.min(1, flash);
+        targetCtx.fillStyle = '#ffd25a';
+        targetCtx.fillRect(Math.round(cx + tileSize * 0.22), Math.round(headY - 4), sz, sz);
+        targetCtx.fillRect(Math.round(cx + tileSize * 0.28), Math.round(headY - 8), Math.max(1, sz - 1), Math.max(1, sz - 1));
+        targetCtx.restore();
+      }
+    } else if (pose === 'yawn') {
+      const rise = ((t * 0.012 + (cx * 0.2)) % 14);
+      targetCtx.save();
+      targetCtx.globalAlpha = Math.max(0, 1 - rise / 14);
+      targetCtx.fillStyle = '#e8dcc2';
+      targetCtx.font = `700 ${Math.max(9, Math.round(tileSize * 0.22))}px Georgia, serif`;
+      targetCtx.textAlign = 'center';
+      targetCtx.fillText('z', cx + 5 + Math.sin(t * 0.005) * 2, headY - 6 - rise);
+      targetCtx.restore();
+    } else if (pose === 'pray') {
+      const glow = 0.5 + 0.5 * Math.sin(t * 0.005 + cx);
+      const sz = Math.max(2, Math.round(tileSize * 0.07));
+      targetCtx.save();
+      targetCtx.globalAlpha = 0.45 + glow * 0.45;
+      targetCtx.fillStyle = '#f7e6be';
+      targetCtx.translate(cx, headY - 8 - glow * 4);
+      targetCtx.rotate(Math.PI / 4);
+      targetCtx.fillRect(-sz / 2, -sz / 2, sz, sz);
+      targetCtx.restore();
+    }
+  } catch (e) {}
 }
 
 function drawPlayerHealth() {
@@ -22096,7 +22854,7 @@ function render(frame = null) {
   if (_ptOn) _pt.pre += _ptLast - _ptStart;
   try { window._drawCalls = 0; } catch (e) {}
   try { window._drawImageCalls = 0; } catch (e) {}
-  try { window._entitiesDrawn = 0; } catch (e) {}
+  try { window._entitiesDrawn = 0; window._playerDrawCalls = 0; } catch (e) {}
   const isoSize = getIsoTileSize();
   const cameraBusy = isPanning || isZooming || zoomAnimating || (now - lastCameraInputAt) < 220;
   if (_zoomCacheCleanupPending && !cameraBusy && _zoomCacheSettledAt && (now - _zoomCacheSettledAt) > 750) {
@@ -22281,6 +23039,9 @@ function render(frame = null) {
       if (keyState['ArrowLeft'] || keyState['KeyA']) screenMvx -= 1;
       if (keyState['ArrowRight'] || keyState['KeyD']) screenMvx += 1;
       if (screenMvx !== 0 || screenMvy !== 0) {
+        if (window._crocGrab) { screenMvx = 0; screenMvy = 0; }
+      }
+      if (screenMvx !== 0 || screenMvy !== 0) {
         // cancel auto path/target when player takes direct control
         moveTarget = null; movePath = null;
         // map screen axes to world axes depending on view mode
@@ -22311,9 +23072,9 @@ function render(frame = null) {
           const moved = applyPlayerMoveTiles(dxTiles, dyTiles);
           if (moved) {
             try {
-              // determine facing from screen input so facing matches what player sees
-              if (Math.abs(screenMvx) > Math.abs(screenMvy)) player.dir = screenMvx > 0 ? 'right' : 'left';
-              else player.dir = screenMvy > 0 ? 'down' : 'up';
+              // Rumbo en 8 direcciones directamente desde la entrada de pantalla
+              const d8k = vectorToDir8(screenMvx, screenMvy);
+              if (d8k) { player.dir8 = d8k; player.dir = dir8ToDir4(d8k); }
             } catch (e) {}
             player._walkTime = (player._walkTime || 0) + gdt;
             player._walkFrame = Math.floor(player._walkTime * 3) % 4;
@@ -22325,7 +23086,9 @@ function render(frame = null) {
     try {
       if (player._walkTime !== _fxLastWalkTime) {
         _fxLastWalkTime = player._walkTime;
-        const gap = player._isSprinting ? 0.15 : 0.24;
+        const fpCfg = window._mesoDbgFootprints;
+        const baseGap = (fpCfg && Number.isFinite(fpCfg.stepGap) && fpCfg.stepGap > 0) ? fpCfg.stepGap : 0.24;
+        const gap = player._isSprinting ? Math.max(0.05, baseGap * 0.625) : baseGap;
         if (!_fxStepAt || player._walkTime - _fxStepAt > gap) {
           _fxStepAt = player._walkTime;
           _fxFootFlip = !_fxFootFlip;
@@ -23514,10 +24277,17 @@ function render(frame = null) {
       if (!isWaterPaintCell(c, r)) drawRainFloodCell(c, r, now, { x, y });
     }
   }
-  // El atlas estático no sustituye el mundo: omitía actores y variantes reales.
-  // Se conserva el renderer normal; sólo las texturas usan LOD automáticos.
-  const _staticOverviewActive = false;
-  if (_staticOverviewActive) { try { syncStaticOverviewResources(now); } catch (e) {} }
+  // ── MAPA LEJANO (Pixi) ──────────────────────────────────────────────────
+  // A zoom lejano el terreno general y los objetos fijos (árboles, edificios,
+  // recursos y ambiente) están cocidos en dos capas de Pixi: dos draw calls para
+  // miles de objetos. Sólo los actores vivos (aldeanos, animales, jugador) se
+  // siguen dibujando en Canvas 2D encima. Si el atlas aún no está listo se pinta
+  // el mundo completo como siempre, así que nunca hay un fotograma vacío.
+  let _staticOverviewActive = false;
+  if (_pixiTerrainFrame && !window.currentInterior && viewMode === 'ortho' && zoom < 0.48) {
+    try { _staticOverviewActive = stageStaticWorldOverviewInPixi(); } catch (e) { _staticOverviewActive = false; }
+    if (_staticOverviewActive) { try { syncStaticOverviewResources(now); } catch (e) {} }
+  }
   if (_pixiTerrainFrame) {
     ctx = pixiTerrainRenderer.beginSprites(ctx, W, H, {
       zoom,
@@ -23637,9 +24407,9 @@ function render(frame = null) {
     const out = _entityVisibleScratch;
     out.length = 0;
     if (_staticOverviewActive) {
-      // A zoom lejano el atlas ya trae árboles y edificios cocidos. Los actores,
-      // animales y recursos NO se cuecen (se mueven/recogen), así que se dibujan
-      // vivos en TODO el encuadre: antes sólo se veían los que estaban a 10-14
+      // A zoom lejano el atlas ya trae árboles, edificios, recursos y ambiente
+      // cocidos. Sólo se recorren y ordenan los actores vivos y animados (y el
+      // avión), en TODO el encuadre: antes sólo se veían los que estaban a 10-14
       // celdas del jugador y el resto del mundo parecía vacío.
       const c0 = minC - 2, c1 = maxC + 2, r0 = minR - 2, r1 = maxR + 2;
       for (let i = 0; i < _entitySource.length; i++) {
@@ -23647,7 +24417,10 @@ function render(frame = null) {
         if (!e || npcOcultoEnRefugio(e)) continue;
         // Lo que ya está cocido en el atlas (árboles, recursos, ambiente) no se
         // recorre ni se ordena cada fotograma: sólo los actores vivos y animados.
-        if (!STATIC_OVERVIEW_LIVE_KINDS.has(e.kind)) continue;
+        // El avión de combate es `ambient` pero vuela, así que no está en el
+        // atlas y se dibuja vivo.
+        if (!STATIC_OVERVIEW_LIVE_KINDS.has(e.kind) &&
+            !(e.kind === 'ambient' && (e._flyLoop || e.subtype === 'soviet_fighter_jet'))) continue;
         const ex = (typeof e.x === 'number') ? e.x : (e.col || 0);
         const ey = (typeof e.y === 'number') ? e.y : (e.row || 0);
         if (ex < c0 || ex > c1 || ey < r0 || ey > r1) continue;
@@ -23683,9 +24456,10 @@ function render(frame = null) {
   // El JUGADOR (con su caballo, si va montado, y su ropa/herramienta) NO se
   // filtra: se apunta a la cola de sprites nítidos con su clave de profundidad,
   // así que al vaciarla cae en el mismo sitio del orden pero sin pixelar.
-  const _pintarJugador = () => { try { drawPlayer(); drawPlayerHealth(); } catch (e) {} };
+  const _pintarJugador = () => { try { drawPlayer(); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); } catch (e) {} };
   _entityList.forEach(ent => {
-    if (!ent || npcOcultoEnRefugio(ent)) return;
+    if (!ent || ent === player || npcOcultoEnRefugio(ent)) return;
+    if (ent.kind === 'player' && !ent.id) return;
     // El JUGADOR se dibuja en su turno dentro de esta misma lista ordenada por
     // profundidad: así un aldeano o un animal que va DELANTE lo tapa y uno que va
     // detrás queda tapado. Antes se pintaba siempre después, así que nada podía
@@ -24033,6 +24807,7 @@ function render(frame = null) {
       }
       if (canAnimatePickup) ctx.restore();
     } else if (ent.kind === 'player') {
+      if (ent === player || !ent.id) return;
       // draw NPC using character pixels if a palette is present so NPCs look like the player
         const tileSize = getTileSize();
       if (isOffscreen) return;
@@ -24103,13 +24878,14 @@ function render(frame = null) {
                 // animar cada uno obliga a rehacer su lienzo de muñeco todo el
                 // rato. Se congela la pose base y la caché acierta siempre.
                 const _animNpc = _staticOverviewActive ? null : characterAnimState(ent, now);
+                const _npcVariant = ent._variant || (ent._variant = resolveCharacterVariant(ent));
                 drawCharacterPixels(ctx, palette, px, py, scale, _staticOverviewActive
-                  ? { dir, frame: 0 }
-                  : { dir, frame: walkFrame, anim: _animNpc });
+                  ? { dir, dir8: ent.dir8, variant: _npcVariant, frame: 0 }
+                  : { dir, dir8: ent.dir8, variant: _npcVariant, frame: walkFrame, anim: _animNpc });
                 // Guardia de puerta: la armadura (casco, coraza y arma) se pinta
                 // ENCIMA del mismo sprite del personaje, en las mismas coordenadas.
                 if (ent.armored) {
-                  try { drawSoldierKit(ctx, px, py, scale, { dir, epoch: window._currentEpoch || 'mesopotamia', anim: _animNpc }); } catch (e) {}
+                  try { drawSoldierKit(ctx, px, py, scale, { dir, dir8: ent.dir8, epoch: window._currentEpoch || 'mesopotamia', anim: _animNpc }); } catch (e) {}
                 }
                 // Pescador: la caña y el corcho van encima, apuntando al agua.
                 if (ent.isFisher) {
@@ -24149,6 +24925,9 @@ function render(frame = null) {
           ctx.fillStyle = 'rgba(220,40,40,0.25)'; ctx.fillRect(x + tileSize*0.15, y + tileSize*0.15, tileSize*0.7, tileSize*0.7);
         }
         const missionMarkerType = !downedEnt ? getNpcMissionMarkerType(ent) : null;
+        if (!downedEnt && !missionMarkerType) {
+          drawNpcStatusIcon(ctx, ent, px + spriteW * 0.5, py, tileSize, now);
+        }
         if (missionMarkerType) {
           try { // Draw mission marker for NPCs
             const isPrimaryMarker = missionMarkerType === 'primary';
@@ -24482,6 +25261,7 @@ function render(frame = null) {
         }
       } catch (e) {}
     } else if (ent.kind === 'tree') {
+      if (advanceTreeChopAndFall(ent, nowEnt)) return;
       if (isOffscreen) return;
       try { fx.onAmbientTree(ent, nowEnt); } catch (e) {}
       // Y-depth sort: los árboles que estén a la altura del jugador o por debajo
@@ -24499,6 +25279,17 @@ function render(frame = null) {
       // variant-aware pixel-art tree/vegetation drawing
       const tileSize = getTileSize();
       const variant = (ent.variant || 'oak');
+      const _chopTf = getTreeChopTransform(ent, nowEnt);
+      const _pivotX = x + tileSize * 0.5;
+      const _pivotY = y + tileSize - 2;
+      if (_chopTf) {
+        ctx.save();
+        if (_chopTf.alpha < 1) ctx.globalAlpha *= _chopTf.alpha;
+        ctx.translate(_pivotX + (_chopTf.jitterX || 0), _pivotY);
+        ctx.rotate(_chopTf.angle || 0);
+        ctx.translate(-_pivotX, -_pivotY);
+      }
+      try {
       // very low-detail fallback when zoomed far out
       if (zoom < 0.5 && !fullSpriteDetail) {
         try {
@@ -24572,10 +25363,13 @@ function render(frame = null) {
         drawTreeTemplateSway(tpl, scale, cx, cy, bend);
         } // end else !hasRegisteredSprite
       } // end else !tallgrass/hedge
+      } finally {
+        if (_chopTf) ctx.restore();
+      }
 
       // interaction hint: comic bubble with 'E' when player is near
       const dist = Math.hypot(ent.col - player.x, ent.row - player.y);
-      if (dist < 1.5 && !ent._chopUntil) {
+      if (dist < 1.5 && !ent._chopUntil && !ent._fallUntil) {
         const bx = x + tileSize*0.5; const by = y - 12;
         textoMundo(() => {
           ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.strokeStyle = '#222';
@@ -24585,41 +25379,15 @@ function render(frame = null) {
         });
       }
 
-      // chopping in progress: draw circular progress and finish when done
+      // chopping in progress: draw circular progress arc
       if (ent._chopUntil) {
         const total = Math.max(1, ent._chopUntil - (ent._chopStart || (ent._chopUntil - 2000)));
         const elapsed = Math.max(0, nowEnt - (ent._chopStart || (ent._chopUntil - 2000)));
         const pct = Math.min(1, elapsed / total);
-        // draw progress arc
         const cx = x + tileSize*0.5, cy = y + tileSize*0.15, r = Math.max(6, Math.floor(tileSize*0.12));
-        ctx.beginPath(); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(200,200,50,0.95)';
+        ctx.beginPath(); ctx.lineWidth = 3;
+        ctx.strokeStyle = ent._chopBareHands ? 'rgba(240,120,90,0.95)' : 'rgba(200,200,50,0.95)';
         ctx.arc(cx, cy, r, -Math.PI/2, -Math.PI/2 + pct * Math.PI * 2); ctx.stroke();
-        // finish chopping
-        if (nowEnt >= ent._chopUntil) {
-          // Partículas del estallido (virutas/hojas o briznas verdes) antes de quitar la entidad
-          try { fx.onChopped(ent); } catch (e) {}
-          try {
-            // remove the tree entity
-            const idx = entities.findIndex(e => e && e.id === ent.id);
-            if (idx >= 0) entities.splice(idx, 1);
-          } catch (e) {}
-          try {
-            // drop food sometimes from shrubs/bushes instead of wood
-            let drop = 'wood';
-            try {
-              const variant = ent.variant || '';
-              if (variant === 'weed') {
-                const roll = Math.random();
-                drop = roll < 0.82 ? 'seed' : (roll < 0.92 ? 'food' : 'wood');
-              } else if (variant === 'bush' || variant === 'shrub' || variant === 'tallgrass') {
-                // 50% chance to drop food
-                if (Math.random() < 0.5) drop = 'food';
-                else drop = 'wood';
-              }
-            } catch (e) {}
-            placeResource(ent.col, ent.row, drop, { pickupAnimated: true });
-          } catch (e) {}
-        }
       }
     }
   });
@@ -24819,6 +25587,13 @@ function render(frame = null) {
         }
       } catch (e) {}
     });
+  } catch (e) {}
+
+  // ── COCODRILOS DE RÍO (8 direcciones, sólo en Mesopotamia) ──
+  try {
+    if (!window.currentInterior && (window._currentEpoch || 'mesopotamia') !== 'urss') {
+      updateAndDrawRiverCrocodiles(now);
+    }
   } catch (e) {}
 
   // ── ENEMIES (tower-defense) render
@@ -25133,16 +25908,16 @@ function render(frame = null) {
           dog._nextSoundAt = now + 4200 + Math.floor(Math.random() * 9000);
           if (distToPlayer < 4.5) {
             const r = Math.random();
-            if (r < 0.42) sfx('dogBark', { volume: 0.75 });
-            else if (r < 0.62) sfx('dogBark3', { volume: 0.6 });
-            else if (r < 0.80) sfx('dogSniff', { volume: 0.7 });
-            else if (r < 0.92) sfx('dogPant', { volume: 0.6 });
-            else sfx('dogHowl', { volume: 0.5 });
+            if (r < 0.42) sfx('dogBark', { volume: 0.75, source: dog });
+            else if (r < 0.62) sfx('dogBark3', { volume: 0.6, source: dog });
+            else if (r < 0.80) sfx('dogSniff', { volume: 0.7, source: dog });
+            else if (r < 0.92) sfx('dogPant', { volume: 0.6, source: dog });
+            else sfx('dogHowl', { volume: 0.5, source: dog });
           }
         }
         // Si le bajan la vida, gimotea (y jadea si va herido).
         if (typeof dog.hp === 'number') {
-          if (dog._lastHp !== undefined && dog.hp < dog._lastHp - 0.5) sfx('dogWhimper', { volume: 0.9 });
+          if (dog._lastHp !== undefined && dog.hp < dog._lastHp - 0.5) sfx('dogWhimper', { volume: 0.9, source: dog });
           dog._lastHp = dog.hp;
         }
         if ((!dog.nextMove || now >= dog.nextMove) && distToPlayer > 1.25) {
@@ -25159,7 +25934,7 @@ function render(frame = null) {
             dog.speed = Math.max(baseSpd, 3.1);
             dog._recallSprintUntil = now + 2500;
             // Ladra al dueño cuando se queda atrás (una vez por recall).
-            if (!dog._recallBarkAt || now > dog._recallBarkAt) { dog._recallBarkAt = now + 3000; sfx('dogBark2', { volume: 0.85 }); }
+            if (!dog._recallBarkAt || now > dog._recallBarkAt) { dog._recallBarkAt = now + 3000; sfx('dogBark2', { volume: 0.85, source: dog }); }
           }
         }
       } else if (dog.behavior === 'stay' && dog.moveTarget) {
@@ -25208,8 +25983,8 @@ function render(frame = null) {
             const dmg = 4;
             best.hp = Math.max(0, (best.hp || best.maxHp || 1) - dmg);
             best._flashUntil = now + 280;
-            try { sfx('dogGrowl', { volume: 0.95 }); } catch (e) {}
-            try { setTimeout(() => { try { sfx('dogBark2', { volume: 0.8 }); } catch (e) {} }, 160); } catch (e) {}
+            try { sfx('dogGrowl', { volume: 0.95, source: dog }); } catch (e) {}
+            try { setTimeout(() => { try { sfx('dogBark2', { volume: 0.8, source: dog }); } catch (e) {} }, 160); } catch (e) {}
             try { if (window.spawnFloatingText) window.spawnFloatingText((best.x || best.col) + 0.2, (best.y || best.row) - 0.2, `-${dmg}`, { color: '#FF5C5C', force: true }); } catch (e) {}
             try { if (window.spawnFloatingText) window.spawnFloatingText((dog.x || dog.col) + 0.2, (dog.y || dog.row) - 0.35, 'Grr!', { color: '#FFD27A', force: true }); } catch (e) {}
             if ((best.hp || 0) <= 0) {
@@ -25934,9 +26709,10 @@ function render(frame = null) {
           en.nextMove = nowNpc + 300;
           continue;
         }
-        if (distToPlayer > 2.2 && isNPCWeaponized(en) && nowNpc >= (en._nextAttack || 0)) {
+        if (distToPlayer > 2.2 && distToPlayer <= 6.5 && isNPCWeaponized(en) && nowNpc >= (en._nextAttack || 0)) {
           // ranged / armed counter-attack
           en._nextAttack = nowNpc + 1200 + Math.floor(Math.random() * 900);
+          try { triggerCharacterSwing(en, 2.5); } catch (e) {}
           try {
             const damage = Math.max(1, 2 + Math.floor(Math.random() * 4));
             char.hp = Math.max(0, (char.hp || 0) - damage);
@@ -25957,8 +26733,9 @@ function render(frame = null) {
         }
         en.moveTarget = { x: player.x + 0.5, y: player.y + 0.5 };
         en.nextMove = nowNpc + 350;
-        if (distToPlayer < 1.6 && nowNpc >= (en._nextAttack || 0)) {
+        if (distToPlayer < 1.35 && nowNpc >= (en._nextAttack || 0)) {
           en._nextAttack = nowNpc + 1000 + Math.floor(Math.random() * 800);
+          try { triggerCharacterSwing(en, 3); } catch (e) {}
           const npcDmg = Math.max(1, 2 + Math.floor(Math.random() * 5));
           char.hp = Math.max(0, (char.hp || 0) - npcDmg);
           // Cuerpo a cuerpo: casi siempre deja marca.
@@ -26002,7 +26779,45 @@ function render(frame = null) {
         // interior NPC ─ roam only within interior cell bounds
         if (en._interiorNpc && en._interiorBounds) {
           const ib = en._interiorBounds;
-          for (let t = 0; t < 8; t++) {
+          // Animaciones ambientales espontáneas: cuando el NPC no se mueve o hace
+        // una pausa, realiza gestos acordes a su oficio o al vecino que tenga al lado.
+        if (!en._pose && !en._keepPost && Math.random() < 0.42) {
+          const role = String(en.role || en.npcType || en.classId || '').toLowerCase();
+          const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+          const ey = (typeof en.y === 'number' ? en.y : en.row) + 0.5;
+          let nearPeer = null;
+          for (const other of entities) {
+            if (!other || other === en || other.kind !== 'player' || other.col === -999) continue;
+            const ox = (typeof other.x === 'number' ? other.x : other.col) + 0.5;
+            const oy = (typeof other.y === 'number' ? other.y : other.row) + 0.5;
+            if (Math.hypot(ox - ex, oy - ey) <= 2.4) { nearPeer = other; break; }
+          }
+          let pool;
+          if (nearPeer) {
+            const ox = (typeof nearPeer.x === 'number' ? nearPeer.x : nearPeer.col) + 0.5;
+            const oy = (typeof nearPeer.y === 'number' ? nearPeer.y : nearPeer.row) + 0.5;
+            if (Math.abs(ox - ex) > Math.abs(oy - ey)) en.dir = ox < ex ? 'left' : 'right';
+            else en.dir = oy < ey ? 'up' : 'down';
+            pool = ['wave', 'laugh', 'shrug', 'point', 'clap', 'bow'];
+          } else if (role.includes('builder') || role.includes('smith') || role.includes('worker') || role.includes('potter') || role.includes('craft')) {
+            pool = ['work', 'hammer', 'stretch', 'look', 'drink'];
+          } else if (role.includes('priest') || role.includes('scribe') || role.includes('elder')) {
+            pool = ['pray', 'think', 'bow', 'look'];
+          } else if (role.includes('guard') || role.includes('soldier') || role.includes('scout')) {
+            pool = ['look', 'point', 'stretch'];
+          } else {
+            pool = ['look', 'stretch', 'yawn', 'shrug', 'think', 'warm', 'drink', 'work'];
+          }
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          const dur = 1600 + Math.floor(Math.random() * 1900);
+          en._pose = { name: pick, until: nowNpc + dur, ms: dur, side: Math.random() < 0.5 ? 1 : -1 };
+          if (nearPeer && !nearPeer._pose && Math.random() < 0.45 && (pick === 'wave' || pick === 'bow' || pick === 'laugh')) {
+            nearPeer._pose = { name: pick === 'laugh' ? 'laugh' : 'wave', until: nowNpc + 1400, ms: 1400, side: 1 };
+          }
+          en.nextMove = nowNpc + dur + 600 + Math.floor(Math.random() * 1400);
+          continue;
+        }
+        for (let t = 0; t < 8; t++) {
             const dcol = Math.floor(Math.random() * 3) - 1;
             const drow = Math.floor(Math.random() * 3) - 1;
             const nc = en.col + dcol; const nr = en.row + drow;
@@ -26052,6 +26867,44 @@ function render(frame = null) {
             if (en.moveTarget) delete en.moveTarget;
             continue;
           }
+        }
+        // Animaciones ambientales espontáneas: cuando el NPC no se mueve o hace
+        // una pausa, realiza gestos acordes a su oficio o al vecino que tenga al lado.
+        if (!en._pose && !en._keepPost && Math.random() < 0.42) {
+          const role = String(en.role || en.npcType || en.classId || '').toLowerCase();
+          const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+          const ey = (typeof en.y === 'number' ? en.y : en.row) + 0.5;
+          let nearPeer = null;
+          for (const other of entities) {
+            if (!other || other === en || other.kind !== 'player' || other.col === -999) continue;
+            const ox = (typeof other.x === 'number' ? other.x : other.col) + 0.5;
+            const oy = (typeof other.y === 'number' ? other.y : other.row) + 0.5;
+            if (Math.hypot(ox - ex, oy - ey) <= 2.4) { nearPeer = other; break; }
+          }
+          let pool;
+          if (nearPeer) {
+            const ox = (typeof nearPeer.x === 'number' ? nearPeer.x : nearPeer.col) + 0.5;
+            const oy = (typeof nearPeer.y === 'number' ? nearPeer.y : nearPeer.row) + 0.5;
+            if (Math.abs(ox - ex) > Math.abs(oy - ey)) en.dir = ox < ex ? 'left' : 'right';
+            else en.dir = oy < ey ? 'up' : 'down';
+            pool = ['wave', 'laugh', 'shrug', 'point', 'clap', 'bow'];
+          } else if (role.includes('builder') || role.includes('smith') || role.includes('worker') || role.includes('potter') || role.includes('craft')) {
+            pool = ['work', 'hammer', 'stretch', 'look', 'drink'];
+          } else if (role.includes('priest') || role.includes('scribe') || role.includes('elder')) {
+            pool = ['pray', 'think', 'bow', 'look'];
+          } else if (role.includes('guard') || role.includes('soldier') || role.includes('scout')) {
+            pool = ['look', 'point', 'stretch'];
+          } else {
+            pool = ['look', 'stretch', 'yawn', 'shrug', 'think', 'warm', 'drink', 'work'];
+          }
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          const dur = 1600 + Math.floor(Math.random() * 1900);
+          en._pose = { name: pick, until: nowNpc + dur, ms: dur, side: Math.random() < 0.5 ? 1 : -1 };
+          if (nearPeer && !nearPeer._pose && Math.random() < 0.45 && (pick === 'wave' || pick === 'bow' || pick === 'laugh')) {
+            nearPeer._pose = { name: pick === 'laugh' ? 'laugh' : 'wave', until: nowNpc + 1400, ms: 1400, side: 1 };
+          }
+          en.nextMove = nowNpc + dur + 600 + Math.floor(Math.random() * 1400);
+          continue;
         }
         for (let t = 0; t < 8; t++) {
           const dcol = Math.floor(Math.random() * 3) - 1;
@@ -26281,13 +27134,14 @@ function render(frame = null) {
   // Draw makarov crosshair when equipped
   try {
     const _eqW = player && player.equipped;
-    if (_eqW === 'makarov_pm') {
+    if (_eqW === 'makarov_pm' || _eqW === 'bow') {
       document.body.style.cursor = 'none';
       const _cx = window._mouseCanvasX || W / 2;
       const _cy = window._mouseCanvasY || H / 2;
-      const _ammo = (inventory && inventory['makarov_ammo']) || 0;
+      const _isBow = (_eqW === 'bow');
+      const _ammo = (inventory && inventory[_isBow ? 'arrow' : 'makarov_ammo']) || 0;
       ctx.save();
-      ctx.strokeStyle = _ammo > 0 ? 'rgba(220,30,30,0.92)' : 'rgba(120,120,120,0.7)';
+      ctx.strokeStyle = _ammo > 0 ? (_isBow ? 'rgba(235,190,90,0.94)' : 'rgba(220,30,30,0.92)') : 'rgba(120,120,120,0.7)';
       ctx.lineWidth = 1.5;
       // Outer circle
       ctx.beginPath(); ctx.arc(_cx, _cy, 14, 0, Math.PI * 2); ctx.stroke();
@@ -26297,13 +27151,13 @@ function render(frame = null) {
       ctx.beginPath(); ctx.moveTo(_cx, _cy - 20); ctx.lineTo(_cx, _cy - 16); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(_cx, _cy + 16); ctx.lineTo(_cx, _cy + 20); ctx.stroke();
       // Center dot
-      ctx.fillStyle = _ammo > 0 ? 'rgba(220,30,30,0.85)' : 'rgba(120,120,120,0.7)';
+      ctx.fillStyle = _ammo > 0 ? (_isBow ? 'rgba(245,215,120,0.9)' : 'rgba(220,30,30,0.85)') : 'rgba(120,120,120,0.7)';
       ctx.beginPath(); ctx.arc(_cx, _cy, 2, 0, Math.PI * 2); ctx.fill();
       // Ammo counter
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
       ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'left';
-      ctx.fillText(_ammo + ' bala' + (_ammo !== 1 ? 's' : ''), _cx + 18, _cy + 4);
+      ctx.fillText(_isBow ? (_ammo + ' flecha' + (_ammo !== 1 ? 's' : '')) : (_ammo + ' bala' + (_ammo !== 1 ? 's' : '')), _cx + 18, _cy + 4);
       ctx.restore();
     } else {
       document.body.style.cursor = '';
@@ -27043,6 +27897,8 @@ const RECIPES = {
   'stone-hoe': { requires: { wood: 2, stone: 2 }, output: { 'stone-hoe': 1 } },
   'stone-axe': { requires: { wood: 2, stone: 2 }, output: { 'stone-axe': 1 } },
   'stone-sword': { requires: { wood: 1, stone: 4 }, output: { 'stone-sword': 1 } },
+  'bow': { requires: { wood: 3, stick: 1 }, output: { bow: 1, arrow: 8 } },
+  'arrow': { requires: { wood: 1, stone: 1 }, output: { arrow: 6 } },
   'campfire': { requires: { wood: 3, stone: 2 }, output: { campfire: 1 } },
   'furnace': { requires: { stone: 8, wood: 2 }, output: { furnace: 1 } },
   'brick-block': { requires: { brick: 4 }, output: { 'brick-block': 1 } }
@@ -27088,7 +27944,7 @@ function craftItem(recipeId, qty = 1) {
   return true;
 }
 
-const EQUIPPABLE_ITEMS = new Set(['stone-axe','stone-pick','stone-hoe','stone-sword','plank','stick','campfire','furnace','brick-block','beacon','axe','sword','spear','club','makarov_pm']);
+const EQUIPPABLE_ITEMS = new Set(['stone-axe','stone-pick','stone-hoe','stone-sword','bow','plank','stick','campfire','furnace','brick-block','beacon','axe','sword','spear','club','makarov_pm']);
 const INVENTORY_ITEM_LABELS = Object.freeze({
   wheat: 'Cebada',
   brick: 'Adobe',
@@ -27108,7 +27964,9 @@ const INVENTORY_ITEM_LABELS = Object.freeze({
   furnace: 'Horno',
   beacon: 'Baliza',
   makarov_pm: 'Makarov PM',
-  makarov_ammo: 'Munición 9 mm'
+  makarov_ammo: 'Munición 9 mm',
+  bow: 'Arco',
+  arrow: 'Flechas'
 });
 const INVENTORY_CATEGORIES = Object.freeze([
   { id: 'all', label: 'Todo' },
@@ -27317,11 +28175,14 @@ function updateInventory() {
       drawItemIcon(cv.getContext('2d'), equipped, 48, 48);
       iconContainer.appendChild(cv);
       
-      // Add ammo counter if equipped is makarov_pm
-      if (equipped === 'makarov_pm') {
-        const ammoCount = (inventory && inventory['makarov_ammo']) || 0;
+      // Add ammo counter if equipped is makarov_pm or bow
+      if (equipped === 'makarov_pm' || equipped === 'bow') {
+        const isBow = equipped === 'bow';
+        const ammoCount = (inventory && inventory[isBow ? 'arrow' : 'makarov_ammo']) || 0;
         const counter = document.createElement('div');
-        counter.textContent = ammoCount + ' bala' + (ammoCount !== 1 ? 's' : '');
+        counter.textContent = isBow
+          ? (ammoCount + ' flecha' + (ammoCount !== 1 ? 's' : ''))
+          : (ammoCount + ' bala' + (ammoCount !== 1 ? 's' : ''));
         counter.style.fontSize = '11px';
         counter.style.color = ammoCount > 0 ? '#63FF63' : '#FF6363';
         counter.style.fontWeight = 'bold';
@@ -29463,6 +30324,72 @@ function createMenuBar() {
   });
   devMenu.appendChild(devPortalBtn);
 
+  const devCrocBtn = document.createElement('button');
+  devCrocBtn.id = 'btn-dev-test-crocodile';
+  devCrocBtn.textContent = 'Probar ataque de cocodrilo';
+  devCrocBtn.className = 'tool-btn';
+  devCrocBtn.title = 'Te lleva a un cocodrilo y activa inmediatamente el mordisco con sacudida y escape con E';
+  devCrocBtn.style.cssText = 'display:block;width:100%;margin:4px 0 6px;text-align:left;background:#264423;color:#e6f7d9;border-color:#6f9355;';
+  devCrocBtn.addEventListener('click', () => {
+    try {
+      devMenu.style.display = 'none';
+      const now = Date.now();
+      const crocs = ensureRiverCrocodiles();
+      let cr = null;
+      if (crocs && crocs.length) {
+        let bestD = Infinity;
+        for (const c of crocs) {
+          const d = Math.hypot((c.x || 0) - (player.x || 0), (c.y || 0) - (player.y || 0));
+          if (d < bestD) { bestD = d; cr = c; }
+        }
+      }
+      if (!cr) {
+        cr = {
+          id: 'croc_dev',
+          habitat: 'land',
+          x: (player.x || 0) + 0.5,
+          y: (player.y || 0),
+          tx: (player.x || 0) + 0.5,
+          ty: (player.y || 0),
+          dir8: 'e',
+          speed: 0.55,
+          chaseSpeed: 2.15,
+          phaseOffset: 0,
+          state: 'attack',
+          nextPickAt: now + 99999,
+          biteCooldownAt: 0,
+          size: 1.25
+        };
+        window._riverCrocodiles = window._riverCrocodiles || [];
+        window._riverCrocodiles.push(cr);
+      }
+      cr.biteCooldownAt = 0;
+      cr.state = 'attack';
+      player._crocSafeUntil = 0;
+      player.x = cr.x;
+      player.y = cr.y + 0.1;
+      player.col = Math.floor(player.x);
+      player.row = Math.floor(player.y);
+      if ((char.hp || 0) < 40) char.hp = 40;
+      try { if (typeof centerCameraOnPlayer === 'function') centerCameraOnPlayer(); } catch (e) {}
+      window._crocGrab = {
+        croc: cr,
+        progress: 0,
+        startAt: now,
+        lastPressAt: 0,
+        nextBiteAt: now + 380,
+        savedZoom: zoom
+      };
+      char._flashUntil = now + 360;
+      notify('¡PRUEBA DEV! ¡Un cocodrilo te ha atrapado! Pulsa E repetidamente para liberarte.');
+      try { spawnFloatingText(player.x, player.y - 0.55, '¡ATRAPADO!', { color: '#FF4B3A', force: true }); } catch (e) {}
+    } catch (error) {
+      console.error('DEV crocodile', error);
+      notify('No se pudo iniciar la prueba del cocodrilo.');
+    }
+  });
+  devMenu.appendChild(devCrocBtn);
+
   const devWeatherButton = document.createElement('button');
   devWeatherButton.id = 'btn-dev-weather-tester';
   devWeatherButton.textContent = 'Probar condiciones climatológicas';
@@ -29563,7 +30490,13 @@ function createMenuBar() {
     { id: 'drought', label: 'Sequía' },
     { id: 'locusts', label: 'Langostas' },
     { id: 'raiders', label: 'Saqueadores' },
-    { id: 'festival', label: 'Festival' }
+    { id: 'festival', label: 'Festival' },
+    { id: 'caravan_windfall', label: 'Caravana perdida' },
+    { id: 'goat_coup', label: 'Rebelión cabras' },
+    { id: 'drunk_prophet', label: 'Profeta borracho' },
+    { id: 'meteor_clay', label: 'Lluvia de adobes' },
+    { id: 'frog_chorus', label: 'Concierto ranas' },
+    { id: 'lost_sandal', label: 'Sandalia sagrada' }
   ];
   devEvents.forEach(eventDef => {
     const button = document.createElement('button');
@@ -30481,30 +31414,29 @@ function getAdjustedEntityHitbox(ent) {
 }
 
 function findEntityAtWorld(x, y) {
-  // Prefer buildings (check footprint first so clicking roof selects building)
+  // Prefer buildings (check footprint via index instead of scanning all ROWS × COLS)
   try {
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const info = getCellInfo(c, r);
-        if (!info || !info.isBase) continue;
-        const sz = getBuildingSize(info.type || '');
-        let left = info.baseCol;
-        let top = info.baseRow;
-        let right = info.baseCol + sz.w;
-        let bottom = info.baseRow + sz.h;
-        try {
-          const adj = window._mesoDbgBuilding && window._mesoDbgBuilding[info.type];
-          const hb = adj && adj.hitbox;
-          if (hb) {
-            left = info.baseCol + sz.w * hb.x;
-            top = info.baseRow + sz.h * hb.y;
-            right = left + sz.w * hb.w;
-            bottom = top + sz.h * hb.h;
-          }
-        } catch (e) {}
-        if (x >= left && x <= right && y >= top && y <= bottom) {
-          return { kind: 'building', type: info.type, baseCol: info.baseCol, baseRow: info.baseRow, size: sz };
+    const bList = getBuildingRenderIndex();
+    for (let i = 0; i < bList.length; i++) {
+      const info = bList[i].info;
+      if (!info || !info.isBase) continue;
+      const sz = getBuildingSize(info.type || '');
+      let left = info.baseCol;
+      let top = info.baseRow;
+      let right = info.baseCol + sz.w;
+      let bottom = info.baseRow + sz.h;
+      try {
+        const adj = window._mesoDbgBuilding && window._mesoDbgBuilding[info.type];
+        const hb = adj && adj.hitbox;
+        if (hb && Number.isFinite(hb.x) && Number.isFinite(hb.y) && Number.isFinite(hb.w) && Number.isFinite(hb.h)) {
+          left = info.baseCol + sz.w * hb.x;
+          top = info.baseRow + sz.h * hb.y;
+          right = left + sz.w * hb.w;
+          bottom = top + sz.h * hb.h;
         }
+      } catch (e) {}
+      if (x >= left && x <= right && y >= top && y <= bottom) {
+        return { kind: 'building', type: info.type, baseCol: info.baseCol, baseRow: info.baseRow, size: sz };
       }
     }
   } catch (e) {}
@@ -30558,6 +31490,15 @@ function findEntityAtWorld(x, y) {
     const ry = (typeof rab.y === 'number') ? (rab.y + 0.55) : (rab.row + 0.55);
     const clickRadius = Math.max(0.3, (rab.size || 0.45) * 0.55);
     updateNearest(rab, rx, ry, clickRadius);
+  }
+  // check foxes
+  for (let i = foxes.length - 1; i >= 0; i--) {
+    const fox = foxes[i];
+    if (isDownedEntity(fox)) continue;
+    const fx = (typeof fox.x === 'number') ? (fox.x + 0.5) : (fox.col + 0.5);
+    const fy = (typeof fox.y === 'number') ? (fox.y + 0.55) : (fox.row + 0.55);
+    const clickRadius = Math.max(0.32, (fox.size || 0.7) * 0.55);
+    updateNearest(fox, fx, fy, clickRadius);
   }
   // check player
   const pdx = (player.x) - x; const pdy = (player.y) - y;
@@ -31059,14 +32000,17 @@ function iniciarFocoEntidad(ent, abrirDialogo = false) {
   targetCam = null;
   // Zoom progresivo (lo aplica `_actualizarFoco`): la cámara se centra con el
   // zoom de cada fotograma, así que la entidad no se mueve de sitio.
-  const startCenter = screenToWorldFloat(anchoVista() / 2, altoVista() / 2);
+  zoomAnchor = null;
+  fitTransition = null;
+  const _startW = screenToWorldFloat(anchoVista() / 2, altoVista() / 2);
+  const _entPos0 = _posDeEntidad(ent);
   _focoAnim = {
-    t0: Date.now(),
-    dur: 680,
-    zoom0: Math.max(0.05, zoom),
+    t0: performance.now(),
+    dur: 750,
+    zoom0: Math.max(0.15, zoom),
     zoom1: FOCO_ZOOM,
-    wx0: Number.isFinite(startCenter.x) ? startCenter.x : _posDeEntidad(ent).x,
-    wy0: Number.isFinite(startCenter.y) ? startCenter.y : _posDeEntidad(ent).y
+    wx0: Number.isFinite(_startW.x) ? _startW.x : _entPos0.x,
+    wy0: Number.isFinite(_startW.y) ? _startW.y : _entPos0.y
   };
   targetZoom = FOCO_ZOOM;
   markCameraInput();
@@ -31245,18 +32189,21 @@ function _actualizarFoco(now) {
     let z = FOCO_ZOOM;
     const pEnt = _posDeEntidad(ent);
     let focusWX = pEnt.x, focusWY = pEnt.y;
+    const perfNow = performance.now();
     if (_focoAnim) {
-      const t = Math.max(0, Math.min(1, (now - _focoAnim.t0) / _focoAnim.dur));
-      // easeInOutCubic + zoom logarítmico: movimiento recto, continuo y sin tirones laterales.
-      const suave = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      z = _focoAnim.zoom0 * Math.pow(_focoAnim.zoom1 / Math.max(0.05, _focoAnim.zoom0), suave);
-      focusWX = _focoAnim.wx0 + (pEnt.x - _focoAnim.wx0) * suave;
-      focusWY = _focoAnim.wy0 + (pEnt.y - _focoAnim.wy0) * suave;
+      const t = Math.max(0, Math.min(1, (perfNow - _focoAnim.t0) / _focoAnim.dur));
+      // Transición lineal y progresiva: evita acelerones y que la cámara pierda el foco.
+      z = lerp(_focoAnim.zoom0, _focoAnim.zoom1, t);
+      focusWX = lerp(_focoAnim.wx0, pEnt.x, t);
+      focusWY = lerp(_focoAnim.wy0, pEnt.y, t);
       if (t >= 1) _focoAnim = null;
     }
     zoom = z;
     targetZoom = z;
     zoomAnimating = false;
+    fitTransition = null;
+    zoomAnchor = null;
+    followPlayer = false;
     camVX = 0; camVY = 0;
     targetCam = null;
     if (viewMode === 'iso') {
@@ -31811,16 +32758,18 @@ function drawTreesVisible() {
   if (!window._forestCellMetaCache ||
       window._forestCellMetaCols !== COLS ||
       window._forestCellMetaRows !== ROWS ||
-      window._forestCellMetaLibCount !== _forestLibCount) {
+      window._forestCellMetaLibCount !== _forestLibCount ||
+      window._forestCellMetaArtVersion !== _versionArteEntidades) {
     window._forestCellMetaCache = new Map();
     window._forestCellMetaCols = COLS;
     window._forestCellMetaRows = ROWS;
     window._forestCellMetaLibCount = _forestLibCount;
+    window._forestCellMetaArtVersion = _versionArteEntidades;
   }
   const _forestMetaCache = window._forestCellMetaCache;
 
   if (viewMode === 'ortho' && zoom < 0.78) {
-    const chunkVer = COLS + '|' + ROWS + '|' + _forestLibCount + '|' + _tinteSequiaPaso + '|' + entityTreeCells.size;
+    const chunkVer = COLS + '|' + ROWS + '|' + _forestLibCount + '|' + _versionArteEntidades + '|' + _tinteSequiaPaso + '|' + entityTreeCells.size;
     if (!window._forestChunkCache || window._forestChunkCacheVer !== chunkVer) {
       window._forestChunkCache = new Map();
       window._forestChunkCacheVer = chunkVer;
@@ -31916,6 +32865,7 @@ function drawTreesVisible() {
         const def = _forestLib && _forestLib[claveArteBosque];
         if (def && def.lazyCrop && !def.sourceImage) {
           try { ensureLazyViewCrop(def); } catch (e) {}
+          continue;
         }
         const materializado = !!(def && (def.sourceImage || (Array.isArray(def.pixels) && def.pixels.length)));
         if (materializado) {
@@ -31942,6 +32892,17 @@ function drawTreesVisible() {
             });
             continue;
           }
+          continue;
+        }
+      } else {
+        // Si hay un recorte PNG de árbol pendiente de materializar, esperamos
+        // en lugar de pintar el árbol antiguo procedural con contorno negro.
+        const sufijoPend = (viewMode === 'iso') ? '_iso' : '_sup';
+        const otraPend = (sufijoPend === '_iso') ? '_sup' : '_iso';
+        const candKey = 'tree' + ((tplIndex >= 0 && tplIndex <= 4) ? tplIndex : 0);
+        const pendDef = _forestLib && (_forestLib[candKey + sufijoPend] || _forestLib[candKey + otraPend]);
+        if (pendDef && pendDef.lazyCrop && !pendDef.sourceImage) {
+          try { ensureLazyViewCrop(pendDef); } catch (e) {}
           continue;
         }
       }
@@ -33651,14 +34612,20 @@ function syncDialoguePresentation() {
     followPlayer = false;
     zoomAnchor = null;
     targetCam = null;
-    targetZoom = DIALOGUE_CAMERA_ZOOM;
-    const focus = dialogueWorldTarget(dlg);
-    const pFocus = worldToScreen(focus.x, focus.y);
-    if (Number.isFinite(pFocus.x) && Number.isFinite(pFocus.y)) {
-      const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
-      camX += (anchoVista() * 0.5 - pFocus.x) * 0.22;
-      camY += (goalY - pFocus.y) * 0.22;
-      clampCamera();
+    // Si el foco de entidad ya controla la cámara, no peleamos contra él.
+    if (!_focoEntidad) {
+      const startW = screenToWorldFloat(anchoVista() * 0.5, altoVista() * 0.5);
+      const focus0 = dialogueWorldTarget(dlg);
+      _dialoguePresentation._camAnim = {
+        t0: performance.now(),
+        dur: 650,
+        zoom0: zoom,
+        zoom1: DIALOGUE_CAMERA_ZOOM,
+        wx0: Number.isFinite(startW.x) ? startW.x : focus0.x,
+        wy0: Number.isFinite(startW.y) ? startW.y : focus0.y
+      };
+    } else {
+      _dialoguePresentation._camAnim = null;
     }
     window._hudVisible = false;
     document.body.classList.add('dialogue-active', 'meso-dialogue-camera');
@@ -33666,14 +34633,39 @@ function syncDialoguePresentation() {
     followPlayer = false;
     zoomAnchor = null;
     targetCam = null;
-    targetZoom = DIALOGUE_CAMERA_ZOOM;
-    const focus = dialogueWorldTarget(dlg);
-    const pFocus = worldToScreen(focus.x, focus.y);
-    if (Number.isFinite(pFocus.x) && Number.isFinite(pFocus.y)) {
-      const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
-      camX += (anchoVista() * 0.5 - pFocus.x) * 0.22;
-      camY += (goalY - pFocus.y) * 0.22;
-      clampCamera();
+    // Si el foco de entidad está activo, él manda sobre zoom y cámara.
+    if (!_focoEntidad) {
+      let anim = _dialoguePresentation._camAnim;
+      const focus = dialogueWorldTarget(dlg);
+      let z = DIALOGUE_CAMERA_ZOOM;
+      let focusWX = focus.x;
+      let focusWY = focus.y;
+      if (anim) {
+        const t = Math.max(0, Math.min(1, (performance.now() - anim.t0) / anim.dur));
+        z = lerp(anim.zoom0, anim.zoom1, t);
+        focusWX = lerp(anim.wx0, focus.x, t);
+        focusWY = lerp(anim.wy0, focus.y, t);
+        if (t >= 1) _dialoguePresentation._camAnim = null;
+      }
+      zoom = z;
+      targetZoom = z;
+      zoomAnimating = false;
+      fitTransition = null;
+      if (!window.currentInterior) {
+        const goalX = anchoVista() * 0.5;
+        const goalY = altoVista() * 0.5 + Math.max(24, altoVista() * 0.16);
+        if (viewMode === 'iso') {
+          const pr = projectIso(focusWX, focusWY);
+          camX = goalX - pr.x;
+          camY = goalY - pr.y;
+        } else {
+          const ts = getTileSize();
+          camX = goalX - focusWX * ts;
+          camY = goalY - focusWY * ts;
+        }
+        clampCamera();
+      }
+      try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(z); } catch (e) {}
     }
     window._hudVisible = false;
   } else if (!dlg && _dialoguePresentation) {
@@ -33684,8 +34676,10 @@ function syncDialoguePresentation() {
     window._hudVisible = prev.hudVisible;
     followPlayer = prev.followPlayer;
     zoomAnchor = null;
-    targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, prev.zoom));
-    targetCam = followPlayer ? null : { x: prev.camX, y: prev.camY };
+    if (!_focoEntidad) {
+      targetZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, prev.zoom));
+      targetCam = followPlayer ? null : { x: prev.camX, y: prev.camY };
+    }
     markCameraInput();
   }
 }
@@ -35857,8 +36851,24 @@ function speakNpcOnPlayerPass(npc, now) {
 window.frasesDeNpc = frasesDeNpc;
 window.fraseAleatoriaDeNpc = fraseAleatoriaDeNpc;
 
-function openNpcDialogue(npc) {
+function openNpcDialogue(npc, opts = {}) {
   if (!npc) return;
+
+  // Distancia real para hablar: evita abrir diálogos con NPCs al otro lado del mapa.
+  if (!opts.force && typeof player === 'object' && player) {
+    const nx = (typeof npc.x === 'number' ? npc.x : (npc.col || 0)) + 0.5;
+    const ny = (typeof npc.y === 'number' ? npc.y : (npc.row || 0)) + 0.5;
+    const px = (typeof player.x === 'number' ? player.x : (player.col || 0)) + 0.5;
+    const py = (typeof player.y === 'number' ? player.y : (player.row || 0)) + 0.5;
+    const distNpc = Math.hypot(nx - px, ny - py);
+    if (distNpc > 4.2) {
+      notify(`Acércate para hablar con ${npc.name || 'este personaje'}.`);
+      try {
+        if (window.spawnFloatingText) window.spawnFloatingText(nx, ny - 0.5, 'Demasiado lejos', { color: '#F0DEC0', force: true });
+      } catch (e) {}
+      return;
+    }
+  }
 
   // If player is viewing from far away (or zoomed out), do not open the full
   // dialogue panel — instead show a short floating phrase to avoid UI freezes.
@@ -37919,13 +38929,12 @@ canvas.addEventListener('mousemove', e => {
     return;
   }
 
-  // detect right-button drag (for zoom) vs click
+  // detect right-button drag vs click (no zoom / no camera movement)
   if (rightDown) {
     const dx = e.clientX - rightDownX;
     const dy = e.clientY - rightDownY;
     if (Math.hypot(dx, dy) > 6) {
       rightMoved = true;
-      // Arrastrar es zoom, no enfocar: se cancela la espera del foco.
       cancelarEsperaDeFoco();
     }
   }
@@ -38061,14 +39070,9 @@ canvas.addEventListener('mousedown', e => {
     lastMouseX = e.clientX; lastMouseY = e.clientY; lastMouseTime = Date.now();
     e.preventDefault();
   } else if (e.button === 2) {
-    markCameraInput();
-    zoomAnchor = null;   // el zoom por arrastre recalcula la cámara él mismo
-    isZooming = true;
+    // El clic derecho no hace zoom ni mueve la cámara.
     rightDown = true; rightDownX = e.clientX; rightDownY = e.clientY; rightMoved = false;
-    zoomStartY = e.clientY;
-    zoomStart = zoom;
-    canvas.style.cursor = 'ns-resize';
-    // Mantener pulsado sobre una entidad enfoca; soltar rápido la ficha de siempre.
+    // Mantener pulsado sobre una entidad enfoca/abre rueda; soltar rápido abre la ficha.
     try { iniciarEsperaDeFoco(e); } catch (err) {}
     e.preventDefault();
   } else if (e.button === 0) {
@@ -38419,6 +39423,10 @@ canvas.addEventListener('click', e => {
     if (player && player.equipped === 'makarov_pm' && window._gameStarted && !startLocked) {
       const ptr = getCanvasPointerPosition(e);
       fireMakarov(ptr.x, ptr.y);
+      e.stopPropagation();
+    } else if (player && player.equipped === 'bow' && window._gameStarted && !startLocked) {
+      const ptr = getCanvasPointerPosition(e);
+      fireBow(ptr.x, ptr.y);
       e.stopPropagation();
     }
   } catch (ex) {}
@@ -38872,24 +39880,30 @@ function centerCameraOnPlayer() {
 // Hace 3 ciclos automáticos de zoom in/out ocultos tras la pantalla de carga
 // para materializar y cachear sprites, recortes lazy y chunks en todas las distancias.
 window._playSpriteWarmupZooms = function(onComplete) {
+  let finished = false;
+  let safetyTimer = null;
   const done = () => {
+    if (finished) return;
+    finished = true;
+    if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
     loadingRevealZoomActive = false;
     fitTransition = null;
-    targetZoom = zoom;
+    zoomAnchor = null;
+    const startZ = Math.min(1.5, ZOOM_MAX);
+    zoom = startZ;
+    targetZoom = startZ;
+    try { centerCameraOnPlayer(); } catch (e) {}
     if (typeof onComplete === 'function') {
       try { onComplete(); } catch (e) {}
     }
   };
   try {
-    const minZ = Math.max(0.40, getEffectiveMinZoom());
+    safetyTimer = setTimeout(done, 3000);
+    const minZ = Math.max(0.45, getEffectiveMinZoom());
     const maxZ = Math.min(1.65, ZOOM_MAX);
     const focusX = (player.x || 0) + 0.5;
     const focusY = (player.y || 0) + 0.5;
-    const steps = [
-      maxZ, minZ,
-      maxZ, minZ,
-      maxZ, minZ
-    ];
+    const steps = [maxZ, minZ, maxZ, minZ, maxZ, Math.min(1.5, maxZ)];
     let idx = 0;
     zoomAnchor = { sx: anchoVista() / 2, sy: altoVista() / 2, wx: focusX, wy: focusY };
     loadingRevealZoomActive = true;
@@ -38898,6 +39912,7 @@ window._playSpriteWarmupZooms = function(onComplete) {
     centerCameraOnPlayer();
 
     const runNext = () => {
+      if (finished) return;
       if (idx >= steps.length) {
         done();
         return;
@@ -38907,7 +39922,7 @@ window._playSpriteWarmupZooms = function(onComplete) {
         startZoom: zoom,
         targetZoom: nextZoom,
         startTime: Date.now(),
-        duration: 380,
+        duration: 320,
         onDone: runNext
       };
     };
@@ -38919,16 +39934,23 @@ window._playSpriteWarmupZooms = function(onComplete) {
 
 window._playLoadingRevealZoom = function() {
   prepareLoadingReveal();
-
+  const minZ = Math.max(0.45, getEffectiveMinZoom());
+  zoom = minZ;
+  targetZoom = minZ;
   const focusX = player.x + 0.5;
   const focusY = player.y + 0.5;
   zoomAnchor = { sx: anchoVista() / 2, sy: altoVista() / 2, wx: focusX, wy: focusY };
   loadingRevealZoomActive = true;
   fitTransition = {
-    startZoom: zoom,
-    targetZoom: Math.min(1.65, ZOOM_MAX),
+    startZoom: minZ,
+    targetZoom: Math.min(1.5, ZOOM_MAX),
     startTime: Date.now(),
-    duration: 2400
+    duration: 1600,
+    onDone: () => {
+      loadingRevealZoomActive = false;
+      zoomAnchor = null;
+      targetZoom = zoom;
+    }
   };
 };
 
@@ -39560,6 +40582,748 @@ document.addEventListener('keydown', e => {
   }
 });
 
+function getTreeChopProfile() {
+  const it = (player && player.equipped) || '';
+  if (it === 'axe' || it === 'stone-axe') {
+    return { ms: 1400, strikeMs: 360, bareHands: false, label: it === 'axe' ? 'hacha' : 'hacha de piedra' };
+  }
+  if (it === 'sword' || it === 'stone-sword' || it === 'spear') {
+    return { ms: 2400, strikeMs: 460, bareHands: false, label: ITEM_NAMES[it] || 'arma' };
+  }
+  if (it === 'stone-pick' || it === 'stone-hoe' || it === 'club' || it === 'plank' || it === 'stick') {
+    return { ms: 3600, strikeMs: 560, bareHands: false, label: ITEM_NAMES[it] || 'herramienta' };
+  }
+  return { ms: 6000, strikeMs: 650, bareHands: true, label: 'manos' };
+}
+
+function getTreeChopTransform(ent, nowEnt) {
+  if (!ent) return null;
+  // Árbol cayendo al suelo: aceleración por gravedad hasta 90° + pequeño rebote + desvanecimiento
+  if (ent._fallUntil) {
+    const dur = Math.max(1, ent._fallDur || 900);
+    const p = Math.max(0, Math.min(1, (nowEnt - (ent._fallStart || nowEnt)) / dur));
+    const dir = ent._fallDir || 1;
+    let angle = 0;
+    if (p < 0.72) {
+      const t = p / 0.72;
+      angle = dir * (Math.PI * 0.5) * (t * t);
+    } else {
+      const tb = (p - 0.72) / 0.28;
+      // Pequeño rebote elástico al golpear el suelo
+      const bounce = Math.sin(tb * Math.PI) * 0.14 * (1 - tb);
+      angle = dir * (Math.PI * 0.5 - bounce);
+    }
+    const alpha = p < 0.76 ? 1 : Math.max(0, 1 - (p - 0.76) / 0.24);
+    return { angle, jitterX: 0, alpha };
+  }
+  // Árbol siendo talado: sacudida rítmica de un lado a otro en cada golpe
+  if (ent._chopUntil && nowEnt < ent._chopUntil) {
+    const total = Math.max(1, ent._chopUntil - (ent._chopStart || nowEnt));
+    const elapsed = Math.max(0, nowEnt - (ent._chopStart || nowEnt));
+    const pct = Math.min(1, elapsed / total);
+    const strikeMs = Math.max(260, ent._chopStrikeMs || 500);
+    const beatPos = (elapsed % strikeMs) / strikeMs;
+    const hitEnv = Math.exp(-beatPos * 5.2);
+    const osc = Math.sin(beatPos * Math.PI * 6);
+    const strength = 0.045 + pct * 0.085;
+    const angle = osc * hitEnv * strength * ((ent._fallDir || 1));
+    const jitterX = Math.round(osc * hitEnv * (1.8 + pct * 2.2));
+    return { angle, jitterX, alpha: 1 };
+  }
+  return null;
+}
+
+function advanceTreeChopAndFall(ent, nowEnt) {
+  if (!ent || ent.kind !== 'tree') return false;
+  // Golpes periódicos mientras dura la tala (sacude personaje y suelta virutas)
+  if (ent._chopUntil && nowEnt < ent._chopUntil) {
+    const strikeMs = Math.max(260, ent._chopStrikeMs || 500);
+    if (!ent._chopNextStrike || nowEnt >= ent._chopNextStrike) {
+      ent._chopNextStrike = nowEnt + strikeMs;
+      try { triggerCharacterSwing(player, 2.2); } catch (e) {}
+      try { fx.onChopStart(ent); } catch (e) {}
+      try { sfx && sfx('chop'); } catch (e) {}
+    }
+    return false;
+  }
+  // Al terminar la tala: empieza la caída al suelo
+  if (ent._chopUntil && nowEnt >= ent._chopUntil) {
+    const wasBareHands = !!ent._chopBareHands;
+    delete ent._chopUntil;
+    delete ent._chopStart;
+    delete ent._chopNextStrike;
+    delete ent._chopStrikeMs;
+    delete ent._chopBareHands;
+    ent._fallStart = nowEnt;
+    ent._fallDur = 900;
+    ent._fallUntil = nowEnt + 900;
+    ent._fallDir = ((player.x || 0) <= (ent.col || 0) + 0.5) ? 1 : -1;
+    ent._fallImpacted = false;
+    // Daño superficial en las manos si se taló sin herramienta
+    if (wasBareHands) {
+      try {
+        const w = ensureWoundsState();
+        const hand = (w.rArm || 0) <= (w.lArm || 0) ? 'rArm' : 'lArm';
+        // Siempre daño superficial (máximo nivel 1 si estaba sana)
+        if ((w[hand] || 0) === 0) applyPlayerWound(hand, 1);
+        else {
+          try { spawnFloatingText(player.x, (player.y || 0) - 0.4, 'Manos doloridas', { color: '#FFAE88', force: true }); } catch (e) {}
+        }
+        notify('Te haces un daño superficial en las manos por talar sin herramienta.');
+      } catch (e) {}
+    }
+    return false;
+  }
+  // Impacto contra el suelo y drop de recursos
+  if (ent._fallUntil) {
+    const dur = Math.max(1, ent._fallDur || 900);
+    const p = Math.max(0, Math.min(1, (nowEnt - (ent._fallStart || nowEnt)) / dur));
+    if (p >= 0.72 && !ent._fallImpacted) {
+      ent._fallImpacted = true;
+      try { fx.onChopped(ent); } catch (e) {}
+      try {
+        let drop = 'wood';
+        const variant = ent.variant || '';
+        if (variant === 'weed') {
+          const roll = Math.random();
+          drop = roll < 0.82 ? 'seed' : (roll < 0.92 ? 'food' : 'wood');
+        } else if (variant === 'bush' || variant === 'shrub' || variant === 'tallgrass') {
+          drop = Math.random() < 0.5 ? 'food' : 'wood';
+        }
+        placeResource(ent.col, ent.row, drop, { pickupAnimated: true });
+      } catch (e) {}
+    }
+    if (nowEnt >= ent._fallUntil) {
+      try {
+        const idx = entities.findIndex(e => e && e.id === ent.id);
+        if (idx >= 0) entities.splice(idx, 1);
+      } catch (e) {}
+      return true;
+    }
+  }
+  return false;
+}
+
+// ── COCODRILOS DE RÍO Y ORILLA (Mesopotamia) ────────────────────────────────
+// Mayoría dentro del agua ('water') y algunos en la orilla ('land', aún más
+// agresivos). Al atraparte te sacuden violentamente, hacen mucho daño, acercan
+// la cámara y tienes que pulsar 'E' repetidamente para llenar la barra y huir.
+window._riverCrocodiles = window._riverCrocodiles || [];
+window._crocGrab = window._crocGrab || null;
+let _crocLastTickAt = 0;
+let _crocZoomRestore = null;
+
+function isNearRiverBank(c, r) {
+  if (isRiver(c, r)) return false;
+  for (let dr = -2; dr <= 2; dr++) {
+    for (let dc = -2; dc <= 2; dc++) {
+      if (isRiver(c + dc, r + dr)) return true;
+    }
+  }
+  return false;
+}
+
+function ensureRiverCrocodiles() {
+  if (Array.isArray(window._riverCrocodiles) && window._riverCrocodiles.length > 0) return window._riverCrocodiles;
+  const list = [];
+  try {
+    const waterCands = [];
+    const landCands = [];
+    const stepC = Math.max(1, Math.floor(COLS / 90));
+    const stepR = Math.max(1, Math.floor(ROWS / 90));
+    for (let r = 2; r < ROWS - 2; r += stepR) {
+      for (let c = 2; c < COLS - 2; c += stepC) {
+        if (isRiver(c, r) && isRiver(c - 1, r) && isRiver(c + 1, r)) {
+          waterCands.push([c + 0.5, r + 0.5]);
+        } else if (isNearRiverBank(c, r) && !(grid[r] && grid[r][c])) {
+          landCands.push([c + 0.5, r + 0.5]);
+        }
+      }
+    }
+    const waterTarget = Math.min(14, Math.max(5, Math.floor(waterCands.length / 30)));
+    if (waterCands.length > 0) {
+      const stride = Math.max(1, Math.floor(waterCands.length / waterTarget));
+      for (let i = 0; i < waterCands.length && list.length < waterTarget; i += stride) {
+        const [x, y] = waterCands[i];
+        list.push({
+          id: 'croc_w_' + list.length,
+          habitat: 'water',
+          x, y, tx: x, ty: y,
+          dir8: (list.length % 2 === 0) ? 's' : 'n',
+          speed: 0.5 + (list.length % 3) * 0.1,
+          chaseSpeed: 1.65,
+          phaseOffset: (list.length * 0.27) % 1,
+          state: 'swim',
+          nextPickAt: 0,
+          biteCooldownAt: 0,
+          size: 0.95 + (list.length % 3) * 0.14
+        });
+      }
+    }
+    const landTarget = Math.min(6, Math.max(2, Math.floor(landCands.length / 55)));
+    if (landCands.length > 0) {
+      const stride = Math.max(1, Math.floor(landCands.length / landTarget));
+      for (let i = 0, n = 0; i < landCands.length && n < landTarget; i += stride, n++) {
+        const [x, y] = landCands[i];
+        list.push({
+          id: 'croc_l_' + n,
+          habitat: 'land',
+          x, y, tx: x, ty: y,
+          dir8: (n % 2 === 0) ? 'e' : 'w',
+          speed: 0.55 + (n % 2) * 0.1,
+          chaseSpeed: 2.15,
+          phaseOffset: (n * 0.37) % 1,
+          state: 'swim',
+          nextPickAt: 0,
+          biteCooldownAt: 0,
+          size: 1.05 + (n % 2) * 0.16
+        });
+      }
+    }
+  } catch (e) {}
+  window._riverCrocodiles = list;
+  return list;
+}
+
+function releaseCrocGrab(escaped, now) {
+  const grab = window._crocGrab;
+  if (!grab) return;
+  const cr = grab.croc;
+  _crocZoomRestore = { to: grab.savedZoom, at: now, active: true };
+  if (cr) {
+    cr.biteCooldownAt = now + (escaped ? 5200 : 3000);
+    cr.state = 'swim';
+    cr._retreatUntil = now + 4500;
+    cr._emergeUntil = now + 900;
+    // Elegir punto de retirada claro para que el cocodrilo se vaya nadando (no desaparezca)
+    const awayAng = Math.atan2(cr.y - (player.y || 0), cr.x - (player.x || 0));
+    let picked = false;
+    for (let t = 0; t < 12; t++) {
+      const ang = awayAng + (t === 0 ? 0 : (Math.random() - 0.5) * 1.4);
+      const rad = 5.0 + Math.random() * 3.5;
+      const nx = cr.x + Math.cos(ang) * rad;
+      const ny = cr.y + Math.sin(ang) * rad;
+      const nc = Math.floor(nx), nr = Math.floor(ny);
+      if (nc >= 1 && nr >= 1 && nc < COLS - 1 && nr < ROWS - 1 && isRiver(nc, nr)) {
+        cr.tx = nc + 0.5;
+        cr.ty = nr + 0.5;
+        picked = true;
+        break;
+      }
+    }
+    if (!picked) {
+      cr.tx = Math.max(1.5, Math.min(COLS - 1.5, cr.x + Math.cos(awayAng) * 6));
+      cr.ty = Math.max(1.5, Math.min(ROWS - 1.5, cr.y + Math.sin(awayAng) * 6));
+    }
+    cr.nextPickAt = now + 4800;
+  }
+  if (escaped && cr) {
+    const dx = (player.x || 0) - cr.x;
+    const dy = (player.y || 0) - cr.y;
+    const len = Math.hypot(dx, dy) || 1;
+    player.x = (player.x || 0) + (dx / len) * 1.1;
+    player.y = (player.y || 0) + (dy / len) * 1.1;
+    player.col = Math.floor(player.x);
+    player.row = Math.floor(player.y);
+    player._crocSafeUntil = now + 1800;
+    try { spawnFloatingText(player.x, player.y - 0.5, '¡TE LIBERASTE!', { color: '#7EFF9A', force: true }); } catch (e) {}
+    notify('¡Logras zafarte de las fauces del cocodrilo!');
+    try { triggerCharacterSwing(player, 3); } catch (e) {}
+  }
+  window._crocGrab = null;
+}
+
+function mashCrocodileEscape() {
+  const grab = window._crocGrab;
+  if (!grab) return false;
+  const now = Date.now();
+  grab.progress = Math.min(100, (grab.progress || 0) + 12);
+  grab.lastPressAt = now;
+  player._shakeUntil = Math.max(player._shakeUntil || 0, now + 180);
+  player._shakeDur = 180;
+  player._shakeMag = 8;
+  try { triggerCharacterSwing(player, 3); } catch (e) {}
+  if (grab.progress >= 100) {
+    releaseCrocGrab(true, now);
+  }
+  return true;
+}
+
+function drawCrocodileEscapeHUD() {
+  const grab = window._crocGrab;
+  if (!grab) return;
+  try {
+    const now = Date.now();
+    const W = anchoVista(), H = altoVista();
+    const pct = Math.max(0, Math.min(1, (grab.progress || 0) / 100));
+    const pressPop = (now - (grab.lastPressAt || 0) < 120) ? 1.0 : 0.0;
+    const jitX = Math.sin(now * 0.085) * (3.5 + pressPop * 3);
+    const jitY = Math.cos(now * 0.11) * 2.2;
+
+    // Viñeta roja frenética en los bordes
+    const vAlpha = 0.22 + 0.14 * Math.sin(now * 0.02);
+    ctx.save();
+    const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.28, W * 0.5, H * 0.5, Math.max(W, H) * 0.65);
+    grad.addColorStop(0, 'rgba(180,20,20,0)');
+    grad.addColorStop(1, `rgba(180,15,15,${vAlpha.toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Panel central de escape bajo el personaje
+    const bw = Math.min(340, Math.max(220, W * 0.34));
+    const bh = 22;
+    const bx = Math.round((W - bw) * 0.5 + jitX);
+    const by = Math.round(H * 0.68 + jitY);
+
+    ctx.fillStyle = 'rgba(14,8,6,0.88)';
+    ctx.fillRect(bx - 14, by - 36, bw + 28, bh + 50);
+    ctx.strokeStyle = pressPop > 0 ? '#FFE27A' : '#D9483B';
+    ctx.lineWidth = pressPop > 0 ? 3 : 2;
+    ctx.strokeRect(bx - 14, by - 36, bw + 28, bh + 50);
+
+    // Texto de instrucción + tecla [E]
+    ctx.fillStyle = '#FFE9B8';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PULSA [E] PARA LIBERARTE', bx + bw * 0.5, by - 16);
+
+    // Barra de progreso (rojo -> ámbar -> verde brillante)
+    ctx.fillStyle = '#2A1412';
+    ctx.fillRect(bx, by, bw, bh);
+    const fillCol = pct < 0.4 ? '#D93B32' : (pct < 0.78 ? '#F0A830' : '#5FD96E');
+    ctx.fillStyle = fillCol;
+    ctx.fillRect(bx + 2, by + 2, Math.max(0, Math.round((bw - 4) * pct)), bh - 4);
+    ctx.strokeStyle = '#6E3A30';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(`${Math.round(pct * 100)}%`, bx + bw * 0.5, by + bh * 0.5 + 0.5);
+    ctx.restore();
+  } catch (e) {}
+}
+
+function updateAndDrawRiverCrocodiles(now) {
+  const crocs = ensureRiverCrocodiles();
+  if (!crocs || !crocs.length) return;
+  const dt = _crocLastTickAt ? Math.min(0.1, Math.max(0.001, (now - _crocLastTickAt) / 1000)) : 0.016;
+  _crocLastTickAt = now;
+  const tileSize = getTileSize();
+  const pxW = anchoVista(), pxH = altoVista();
+  const inIso = (viewMode === 'iso');
+
+  // Restauración suave del zoom tras liberarse
+  if (_crocZoomRestore && _crocZoomRestore.active && !window._crocGrab) {
+    const diff = _crocZoomRestore.to - zoom;
+    if (Math.abs(diff) < 0.01) {
+      zoom = _crocZoomRestore.to;
+      _crocZoomRestore.active = false;
+    } else {
+      zoom += diff * Math.min(1, dt * 4.5);
+    }
+  }
+
+  // ── AGARRE ACTIVO: sacudidas, daño fuerte y zoom progresivo ──────────────
+  const grab = window._crocGrab;
+  if (grab && grab.croc) {
+    const cr = grab.croc;
+    // Zoom progresivo hacia el cocodrilo y jugador
+    const targetZ = Math.min(2.6, Math.max((grab.savedZoom || 1) + 0.6, (grab.savedZoom || 1) * 1.48));
+    zoom += (targetZ - zoom) * Math.min(1, dt * 1.8);
+
+    // Drenaje continuo y creciente (se pierde progreso aunque pulses E, para que sea un reto real)
+    const heldSec = Math.max(0, (now - (grab.startAt || now)) / 1000);
+    const drainRate = 16 + Math.min(8, heldSec * 1.6);
+    grab.progress = Math.max(0, (grab.progress || 0) - drainRate * dt);
+
+    // Mantener fila de Y-sort estable (evita que árboles/edificios parpadeen entre capas)
+    // mientras la sacudida violenta se aplica en pantalla y en el sprite.
+    const roll = Math.sin(now * 0.036);
+    player.x = cr.x + roll * 0.14;
+    player.y = cr.y + 0.08;
+    player.col = Math.floor(cr.x);
+    player.row = Math.floor(cr.y);
+    player._shakeUntil = now + 160;
+    player._shakeDur = 160;
+    player._shakeMag = 8;
+    cr.state = 'attack';
+
+    // Daño fuerte periódico
+    if (now >= (grab.nextBiteAt || 0)) {
+      grab.nextBiteAt = now + 620;
+      const dmg = 5 + Math.floor(Math.random() * 5);
+      char.hp = Math.max(0, (char.hp || 0) - dmg);
+      char._flashUntil = now + 260;
+      try { spawnFloatingText(player.x, player.y - 0.5, '-' + dmg, { color: '#FF4B3A', force: true }); } catch (e) {}
+      if (Math.random() < 0.45) {
+        try { applyPlayerWound(Math.random() < 0.6 ? (Math.random() < 0.5 ? 'lLeg' : 'rLeg') : 'torso', 1); } catch (e) {}
+      }
+      if (char.hp <= 0) {
+        releaseCrocGrab(false, now);
+        try { markPlayerDowned('¡Un cocodrilo te ha destrozado!'); } catch (e) {}
+      }
+    }
+  }
+
+  for (let i = 0; i < crocs.length; i++) {
+    const cr = crocs[i];
+    if (!cr) continue;
+    const isGrabber = !!(window._crocGrab && window._crocGrab.croc === cr);
+    const isLand = cr.habitat === 'land';
+    const px = player.x || 0, py = player.y || 0;
+    const pd = Math.hypot(px - cr.x, py - cr.y);
+    const playerInWater = isWaterCell(Math.floor(px), Math.floor(py));
+    const aggroRange = isLand ? 7.5 : 5.5;
+    const canAggro = !isGrabber && !window._crocGrab && !isPlayerDowned(now) &&
+      now >= (player._crocSafeUntil || 0) && now >= (cr.biteCooldownAt || 0) &&
+      (isLand ? (pd < aggroRange) : (pd < aggroRange && (playerInWater || pd < 2.8)));
+
+    if (canAggro) {
+      cr.state = 'snap';
+      const dx = px - cr.x;
+      const dy = py - cr.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const step = Math.min(d, (cr.chaseSpeed || 1.7) * dt);
+      const nx = cr.x + (dx / d) * step;
+      const ny = cr.y + (dy / d) * step;
+      const nc = Math.floor(nx), nr = Math.floor(ny);
+      const validTerrain = isLand
+        ? (nc >= 1 && nr >= 1 && nc < COLS - 1 && nr < ROWS - 1 && !(grid[nr] && grid[nr][nc]))
+        : isRiver(nc, nr);
+      if (validTerrain || pd < 1.35) {
+        cr.x = nx;
+        cr.y = ny;
+      }
+      const sdx = inIso ? (dx - dy) : dx;
+      const sdy = inIso ? ((dx + dy) * 0.5) : dy;
+      cr.dir8 = vectorToCrocDir8(sdx, sdy);
+
+      // ¡Te atrapa! Comienza la sacudida violenta y el escape con 'E'
+      if (pd < 0.85) {
+        window._crocGrab = {
+          croc: cr,
+          progress: 0,
+          startAt: now,
+          lastPressAt: 0,
+          nextBiteAt: now + 380,
+          savedZoom: zoom
+        };
+        char._flashUntil = now + 360;
+        notify('¡UN COCODRILO TE HA ATRAPADO! ¡Pulsa E repetidamente para liberarte!');
+        try { spawnFloatingText(px, py - 0.55, '¡ATRAPADO!', { color: '#FF4B3A', force: true }); } catch (e) {}
+      }
+    } else if (!isGrabber) {
+      // Patrulla tranquila según su hábitat
+      if (now >= (cr.nextPickAt || 0) || Math.hypot(cr.tx - cr.x, cr.ty - cr.y) < 0.25) {
+        cr.nextPickAt = now + 2600 + ((i * 719) % 3000);
+        let picked = false;
+        for (let t = 0; t < 10; t++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 1.6 + Math.random() * 4.2;
+          const nx = cr.x + Math.cos(ang) * rad;
+          const ny = cr.y + Math.sin(ang) * rad;
+          const nc = Math.floor(nx), nr = Math.floor(ny);
+          if (nc >= 1 && nr >= 1 && nc < COLS - 1 && nr < ROWS - 1) {
+            const ok = isLand ? (isNearRiverBank(nc, nr) && !(grid[nr] && grid[nr][nc])) : isRiver(nc, nr);
+            if (ok) {
+              cr.tx = nc + 0.5;
+              cr.ty = nr + 0.5;
+              picked = true;
+              break;
+            }
+          }
+        }
+        cr.state = picked ? 'swim' : 'rest';
+      }
+      const dx = cr.tx - cr.x;
+      const dy = cr.ty - cr.y;
+      const dist = Math.hypot(dx, dy);
+      const isRetreating = !!(cr._retreatUntil && now < cr._retreatUntil);
+      if (dist > 0.12 && (cr.state !== 'rest' || isRetreating)) {
+        const moveSpd = isRetreating ? 1.55 : cr.speed;
+        const step = Math.min(dist, moveSpd * dt);
+        const nx = cr.x + (dx / dist) * step;
+        const ny = cr.y + (dy / dist) * step;
+        const ok = isRetreating
+          ? (Math.floor(nx) >= 1 && Math.floor(ny) >= 1 && Math.floor(nx) < COLS - 1 && Math.floor(ny) < ROWS - 1 && !(grid[Math.floor(ny)] && grid[Math.floor(ny)][Math.floor(nx)]))
+          : (isLand ? (isNearRiverBank(Math.floor(nx), Math.floor(ny)) && !(grid[Math.floor(ny)] && grid[Math.floor(ny)][Math.floor(nx)])) : isRiver(Math.floor(nx), Math.floor(ny)));
+        if (ok) {
+          cr.x = nx;
+          cr.y = ny;
+          cr.state = 'swim';
+          const sdx = inIso ? (dx - dy) : dx;
+          const sdy = inIso ? ((dx + dy) * 0.5) : dy;
+          cr.dir8 = vectorToCrocDir8(sdx, sdy);
+        } else {
+          cr.nextPickAt = 0;
+        }
+      }
+    }
+
+    // Dibujo sólo si entra en pantalla
+    const sc = worldToScreen(cr.x, cr.y);
+    if (sc.x < -80 || sc.y < -80 || sc.x > pxW + 80 || sc.y > pxH + 80) continue;
+    const sizePx = Math.max(10, tileSize * 1.45 * (cr.size || 1));
+    if (zoom < 0.38) {
+      ctx.fillStyle = isLand ? '#6E8758' : '#3B6133';
+      ctx.fillRect(Math.round(sc.x - 2), Math.round(sc.y - 1), 4, 2);
+      continue;
+    }
+    const drawState = isGrabber ? 'attack' : (isLand && cr.state === 'swim' ? 'rest' : cr.state);
+    const inWaterNow = isRiver(Math.floor(cr.x), Math.floor(cr.y));
+    const recentlyReleased = !!(cr._emergeUntil && now < cr._emergeUntil);
+    const jx = isGrabber ? Math.sin(now * 0.062) * 9 : 0;
+    const jy = isGrabber ? Math.cos(now * 0.075) * 6 : 0;
+    drawCrocodile(ctx, sc.x + jx, sc.y + jy, sizePx, { dir8: cr.dir8, state: drawState, submerged: inWaterNow && !isGrabber && !recentlyReleased, now, phaseOffset: cr.phaseOffset });
+  }
+}
+
+// ── MODO LIBRE: MUNDO ABIERTO (Eventos callejeros + Tablón de Encargos) ─────
+// Estilo GTA en la antigua Mesopotamia: sucesos espontáneos por las calles
+// (peleas entre NPCs con público, persecuciones de ladrones, fiestas súbitas,
+// discusiones de mercado) y un tablón en la plaza con encargos opcionales.
+const _FREE_MODE_QUESTS = [
+  { id: 'chop',    label: 'Tala 2 árboles',            target: 2, reward: { wood: 12, food: 6 } },
+  { id: 'explore', label: 'Acércate a la orilla',      target: 1, reward: { food: 12, wood: 8 } },
+  { id: 'talk',    label: 'Camina entre los vecinos',  target: 3, reward: { food: 10, wood: 6 } },
+  { id: 'croc',    label: 'Sobrevive a un cocodrilo',  target: 1, reward: { food: 16, wood: 14 } }
+];
+window._freeModeState = window._freeModeState || {
+  board: null,
+  activeQuest: null,
+  nextEventAt: 0,
+  activeEvent: null,
+  eventSeq: 0,
+  lastTickAt: 0,
+  lastTalkAt: 0,
+  lastWood: null,
+  hadGrab: false
+};
+
+function _ensureFreeModeBoard() {
+  const st = window._freeModeState;
+  if (st.board) return st.board;
+  st.board = {
+    x: (player.x || 12) + 2.5,
+    y: (player.y || 12) - 0.5,
+    col: Math.floor((player.x || 12) + 2.5),
+    row: Math.floor((player.y || 12) - 0.5)
+  };
+  return st.board;
+}
+
+function tryInteractFreeModeBoard() {
+  if (MODO_HISTORIA || window.currentInterior || editMode || worldMapOverlayVisible) return false;
+  const st = window._freeModeState;
+  const b = _ensureFreeModeBoard();
+  const d = Math.hypot((player.x || 0) - b.x, (player.y || 0) - b.y);
+  if (d > 2.2) return false;
+  if (st.activeQuest) {
+    notify(`Encargo activo: ${st.activeQuest.label} (${st.activeQuest.progress}/${st.activeQuest.target})`);
+    return true;
+  }
+  const q = _FREE_MODE_QUESTS[st.eventSeq % _FREE_MODE_QUESTS.length];
+  st.eventSeq += 1;
+  st.activeQuest = { id: q.id, label: q.label, target: q.target, progress: 0, reward: Object.assign({}, q.reward) };
+  st.lastWood = inventory.wood || 0;
+  try { spawnFloatingText(b.x, b.y - 0.7, '¡Nuevo encargo!', { color: '#FFE38E', force: true }); } catch (e) {}
+  notify(`Encargo aceptado: ${q.label}`);
+  return true;
+}
+
+function _triggerFreeModeStreetEvent(now) {
+  const st = window._freeModeState;
+  const px = player.x || 0, py = player.y || 0;
+  const nearNpcs = [];
+  for (const en of (entities || [])) {
+    if (!en || en.kind !== 'player' || en.col === -999 || en.story) continue;
+    const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+    const ey = (typeof en.y === 'number' ? en.y : en.row) + 0.5;
+    if (Math.hypot(ex - px, ey - py) <= 14) nearNpcs.push(en);
+  }
+  if (nearNpcs.length < 2) return;
+
+  const roll = Math.random();
+  const a = nearNpcs[Math.floor(Math.random() * nearNpcs.length)];
+  const b = nearNpcs.find(n => n !== a) || nearNpcs[0];
+  if (!a || !b || a === b) return;
+
+  if (roll < 0.34) {
+    // 1. ¡PELEA CALLEJERA entre 2 NPCs con público mirando!
+    const ax = (typeof a.x === 'number' ? a.x : a.col);
+    const ay = (typeof a.y === 'number' ? a.y : a.row);
+    b.moveTarget = { x: ax + 1.0, y: ay };
+    st.activeEvent = { kind: 'brawl', a, b, until: now + 9500, nextHitAt: now + 600 };
+    const lines = ['¡Devuélveme mi cebada!', '¡Ese adobe era mío!', '¡Te vas a enterar!', '¡No te metas conmigo!'];
+    try { spawnFloatingText(ax, ay - 0.6, lines[Math.floor(Math.random() * lines.length)], { color: '#FF9A6A', force: true }); } catch (e) {}
+    notify('¡Dos vecinos se están peleando en la calle!');
+  } else if (roll < 0.62) {
+    // 2. ¡PERSECUCIÓN! Un ladrón sale corriendo mientras otro le persigue
+    const ang = Math.random() * Math.PI * 2;
+    const tx = (a.x || a.col) + Math.cos(ang) * 9;
+    const ty = (a.y || a.row) + Math.sin(ang) * 9;
+    a.moveTarget = { x: Math.max(2, Math.min(COLS - 2, tx)), y: Math.max(2, Math.min(ROWS - 2, ty)) };
+    a._panicUntil = now + 7000;
+    a._isSprinting = true;
+    b.moveTarget = { x: a.x || a.col, y: a.y || a.row };
+    st.activeEvent = { kind: 'chase', a, b, until: now + 7500, nextHitAt: now + 500 };
+    try { spawnFloatingText(a.x || a.col, (a.y || a.row) - 0.6, '¡AL LADRÓN!', { color: '#FFD25A', force: true }); } catch (e) {}
+    notify('¡Se ha desatado una persecución cerca de aquí!');
+  } else if (roll < 0.84) {
+    // 3. ¡FIESTA ESPONTÁNEA en la calle!
+    const ax = (typeof a.x === 'number' ? a.x : a.col);
+    const ay = (typeof a.y === 'number' ? a.y : a.row);
+    for (const n of nearNpcs) {
+      if (Math.hypot((n.x || n.col) - ax, (n.y || n.row) - ay) <= 5.5) {
+        const p = Math.random() < 0.5 ? 'dance' : (Math.random() < 0.5 ? 'clap' : 'cheer');
+        n._pose = { name: p, until: now + 8500, ms: 8500, side: 1 };
+      }
+    }
+    st.activeEvent = { kind: 'party', a, b, until: now + 8500 };
+    try { spawnFloatingText(ax, ay - 0.6, '♪ ¡Fiesta en la calle! ♪', { color: '#FFE38E', force: true }); } catch (e) {}
+    notify('¡Un grupo de vecinos ha improvisado una fiesta!');
+  } else {
+    // 4. ¡DISCUSIÓN ACALORADA de mercado!
+    const ax = (typeof a.x === 'number' ? a.x : a.col);
+    const ay = (typeof a.y === 'number' ? a.y : a.row);
+    a._pose = { name: 'point', until: now + 6500, ms: 6500, side: 1 };
+    b._pose = { name: 'shrug', until: now + 6500, ms: 6500, side: -1 };
+    st.activeEvent = { kind: 'argument', a, b, until: now + 6500 };
+    try { spawnFloatingText(ax, ay - 0.6, '¡Está carísimo!', { color: '#F5E0A0', force: true }); } catch (e) {}
+  }
+}
+
+function updateAndDrawFreeModeSandbox() {
+  if (MODO_HISTORIA || window.currentInterior || editMode || worldMapOverlayVisible) return;
+  try {
+    const now = Date.now();
+    const st = window._freeModeState;
+    if (!st.nextEventAt) st.nextEventAt = now + 18000;
+
+    // 1. Eventos callejeros aleatorios
+    if (now >= st.nextEventAt && !window._crocGrab && !isCinematicActive()) {
+      st.nextEventAt = now + 26000 + Math.floor(Math.random() * 14000);
+      _triggerFreeModeStreetEvent(now);
+    }
+    const ev = st.activeEvent;
+    if (ev) {
+      if (now >= ev.until) {
+        if (ev.a && ev.kind === 'chase') ev.a._isSprinting = false;
+        st.activeEvent = null;
+      } else if (ev.kind === 'brawl' && ev.a && ev.b) {
+        const ax = ev.a.x || ev.a.col, ay = ev.a.y || ev.a.row;
+        const bx = ev.b.x || ev.b.col, by = ev.b.y || ev.b.row;
+        ev.a.dir = bx < ax ? 'left' : 'right';
+        ev.b.dir = ax < bx ? 'left' : 'right';
+        if (now >= ev.nextHitAt) {
+          ev.nextHitAt = now + 950;
+          try { triggerCharacterSwing(ev.a, 2.8); triggerCharacterSwing(ev.b, 2.8); } catch (e) {}
+          ev.a._fxShake = { born: now, ms: 200 };
+          ev.b._fxShake = { born: now, ms: 200 };
+          try {
+            spawnFloatingText((ax + bx) * 0.5, Math.min(ay, by) - 0.6, Math.random() < 0.5 ? '¡POW!' : '¡PAF!', { color: '#FFCB5A', force: true });
+          } catch (e) {}
+          // Espectadores cercanos animan y aplauden
+          for (const spec of (entities || [])) {
+            if (!spec || spec.kind !== 'player' || spec === ev.a || spec === ev.b || spec._pose) continue;
+            if (Math.hypot((spec.x || spec.col) - ax, (spec.y || spec.row) - ay) <= 4.5) {
+              spec._pose = { name: Math.random() < 0.5 ? 'clap' : 'laugh', until: now + 1800, ms: 1800, side: 1 };
+            }
+          }
+        }
+      } else if (ev.kind === 'chase' && ev.a && ev.b) {
+        ev.b.moveTarget = { x: ev.a.x || ev.a.col, y: ev.a.y || ev.a.row };
+      }
+    }
+
+    // 2. Tablón de Encargos en la plaza (dibujado en mundo)
+    const b = _ensureFreeModeBoard();
+    const sc = worldToScreen(b.x, b.y);
+    const ts = getTileSize();
+    if (sc.x > -40 && sc.y > -40 && sc.x < anchoVista() + 40 && sc.y < altoVista() + 40) {
+      ctx.save();
+      // Postes y tablero de madera mesopotámico
+      ctx.fillStyle = '#4A2F12';
+      ctx.fillRect(Math.round(sc.x - ts * 0.24), Math.round(sc.y - ts * 0.35), Math.max(2, Math.round(ts * 0.08)), Math.round(ts * 0.48));
+      ctx.fillRect(Math.round(sc.x + ts * 0.16), Math.round(sc.y - ts * 0.35), Math.max(2, Math.round(ts * 0.08)), Math.round(ts * 0.48));
+      ctx.fillStyle = '#8B6232';
+      ctx.fillRect(Math.round(sc.x - ts * 0.32), Math.round(sc.y - ts * 0.72), Math.round(ts * 0.64), Math.round(ts * 0.42));
+      ctx.strokeStyle = '#DAA520';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(Math.round(sc.x - ts * 0.32), Math.round(sc.y - ts * 0.72), Math.round(ts * 0.64), Math.round(ts * 0.42));
+      // Tablillas / pergaminos clavados
+      ctx.fillStyle = '#EDE2C4';
+      ctx.fillRect(Math.round(sc.x - ts * 0.22), Math.round(sc.y - ts * 0.62), Math.round(ts * 0.18), Math.round(ts * 0.22));
+      ctx.fillRect(Math.round(sc.x + ts * 0.04), Math.round(sc.y - ts * 0.60), Math.round(ts * 0.18), Math.round(ts * 0.20));
+      // Indicador flotante '!'
+      const bob = Math.sin(now * 0.005) * 3;
+      ctx.fillStyle = st.activeQuest ? '#7EFF9A' : '#FFD25A';
+      ctx.font = `bold ${Math.max(12, Math.round(ts * 0.32))}px Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(st.activeQuest ? '✓' : '!', sc.x, sc.y - ts * 0.85 + bob);
+      if (Math.hypot((player.x || 0) - b.x, (player.y || 0) - b.y) <= 2.2) {
+        ctx.fillStyle = 'rgba(11,8,6,0.85)';
+        ctx.fillRect(Math.round(sc.x - 56), Math.round(sc.y + ts * 0.16), 112, 20);
+        ctx.fillStyle = '#FFE9B8';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText('[E] Encargos', sc.x, sc.y + ts * 0.16 + 13);
+      }
+      ctx.restore();
+    }
+
+    // 3. Seguimiento del encargo secundario activo
+    const q = st.activeQuest;
+    if (q) {
+      if (q.id === 'chop') {
+        const curWood = inventory.wood || 0;
+        if (st.lastWood !== null && curWood > st.lastWood) q.progress = Math.min(q.target, q.progress + (curWood - st.lastWood));
+        st.lastWood = curWood;
+      } else if (q.id === 'explore') {
+        if (isNearRiver(Math.floor(player.x || 0), Math.floor(player.y || 0))) q.progress = q.target;
+      } else if (q.id === 'talk' && now >= (st.lastTalkAt || 0)) {
+        for (const en of (entities || [])) {
+          if (!en || en.kind !== 'player' || en.col === -999) continue;
+          if (Math.hypot((en.x || en.col) - (player.x || 0), (en.y || en.row) - (player.y || 0)) <= 2.2) {
+            st.lastTalkAt = now + 2200;
+            q.progress = Math.min(q.target, q.progress + 1);
+            break;
+          }
+        }
+      } else if (q.id === 'croc') {
+        if (window._crocGrab) st.hadGrab = true;
+        else if (st.hadGrab) { st.hadGrab = false; q.progress = q.target; }
+      }
+      if (q.progress >= q.target) {
+        if (q.reward.wood) inventory.wood = (inventory.wood || 0) + q.reward.wood;
+        if (q.reward.food) inventory.food = (inventory.food || 0) + q.reward.food;
+        try { updateInventory(); } catch (e) {}
+        try { spawnFloatingText(player.x, player.y - 0.6, '¡ENCARGO COMPLETADO!', { color: '#7EFF9A', force: true }); } catch (e) {}
+        notify(`¡Encargo completado: ${q.label}! (+${q.reward.wood || 0} madera, +${q.reward.food || 0} comida)`);
+        st.activeQuest = null;
+      } else {
+        // Pequeña insignia compacta abajo-izquierda del encargo
+        ctx.save();
+        const bx = 18, by = altoVista() - 92;
+        ctx.fillStyle = 'rgba(14,10,6,0.82)';
+        ctx.strokeStyle = 'rgba(218,165,32,0.85)';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(bx, by, 210, 42);
+        ctx.strokeRect(bx, by, 210, 42);
+        ctx.fillStyle = '#FFE28A';
+        ctx.font = 'bold 11px Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('ENCARGO DE LA PLAZA', bx + 10, by + 15);
+        ctx.fillStyle = '#F5ECD7';
+        ctx.font = '12px sans-serif';
+        ctx.fillText(`${q.label} (${q.progress}/${q.target})`, bx + 10, by + 32);
+        ctx.restore();
+      }
+    }
+  } catch (e) {}
+}
+
 function beginTreeChop(tree) {
   if (!tree || tree.kind !== 'tree') return false;
   if (startLocked || editMode || worldMapOverlayVisible || window.currentInterior || isCinematicActive() || isPlayerDowned()) return false;
@@ -39568,23 +41332,222 @@ function beginTreeChop(tree) {
     notify('Acércate al árbol para talarlo.');
     return false;
   }
+  if (tree._fallUntil) return false;
   if (tree._chopUntil > Date.now()) {
     notify('Acción en progreso...');
     return false;
   }
   const now = Date.now();
+  const prof = getTreeChopProfile();
   tree._chopStart = now;
-  tree._chopUntil = now + 2000;
-  notify('Talas el árbol...');
+  tree._chopUntil = now + prof.ms;
+  tree._chopStrikeMs = prof.strikeMs;
+  tree._chopNextStrike = now + prof.strikeMs;
+  tree._chopBareHands = prof.bareHands;
+  tree._fallDir = ((player.x || 0) <= (tree.col || 0) + 0.5) ? 1 : -1;
+  if (prof.bareHands) notify('Intentas talar el árbol con las manos... (tardará bastante)');
+  else notify(`Talas el árbol con ${prof.label}...`);
   try { fx.onChopStart(tree); } catch (e) {}
   triggerCharacterSwing(player, 2.4);
   return true;
 }
 
+// ── ARCO Y FLECHAS (arrojadiza letal + recogida al pasar por encima) ────────
+window._flyingArrows = window._flyingArrows || [];
+window._groundArrows = window._groundArrows || [];
+let _arrowsLastTickAt = 0;
+
+function fireBow(screenX, screenY) {
+  try {
+    if (!player || player.equipped !== 'bow' || isPlayerDowned() || window._crocGrab) return;
+    const ammo = (inventory && inventory.arrow) || 0;
+    if (ammo <= 0) {
+      notify('No te quedan flechas. Recoge las del suelo o fabrica más.');
+      try { sfx('deny'); } catch (e) {}
+      return;
+    }
+    const now = Date.now();
+    if (player._bowNextAt && now < player._bowNextAt) return;
+    player._bowNextAt = now + 340;
+    inventory.arrow = Math.max(0, ammo - 1);
+    try { updateInventory(); if (window.updateEquippedUI) window.updateEquippedUI(); } catch (e) {}
+
+    // Dirección desde el personaje al puntero en coordenadas de mundo
+    const pSc = worldToScreen(player.x, player.y - 0.35);
+    let sdx = (screenX || pSc.x + 1) - pSc.x;
+    let sdy = (screenY || pSc.y) - pSc.y;
+    const slen = Math.hypot(sdx, sdy) || 1;
+    sdx /= slen; sdy /= slen;
+    let wdx = sdx, wdy = sdy;
+    if (viewMode === 'iso') {
+      wdx = sdx + sdy;
+      wdy = -sdx + sdy;
+      const wlen = Math.hypot(wdx, wdy) || 1;
+      wdx /= wlen; wdy /= wlen;
+    }
+    const d8 = vectorToDir8(sdx, sdy);
+    if (d8) { player.dir8 = d8; player.dir = dir8ToDir4(d8); }
+    try { triggerCharacterSwing(player, 2.2); } catch (e) {}
+
+    window._flyingArrows.push({
+      x: player.x + wdx * 0.4,
+      y: player.y + wdy * 0.4,
+      vx: wdx * 15.0,
+      vy: wdy * 15.0,
+      ang: Math.atan2(sdy, sdx),
+      dist: 0,
+      maxDist: 10.5
+    });
+  } catch (e) { console.error('fireBow:', e); }
+}
+
+function updateAndDrawArrows() {
+  const now = Date.now();
+  const dt = _arrowsLastTickAt ? Math.min(0.08, Math.max(0.001, (now - _arrowsLastTickAt) / 1000)) : 0.016;
+  _arrowsLastTickAt = now;
+  const fly = window._flyingArrows || [];
+  const grd = window._groundArrows || [];
+  const ts = getTileSize();
+
+  // 1. Flechas en vuelo
+  for (let i = fly.length - 1; i >= 0; i--) {
+    const ar = fly[i];
+    const stepX = ar.vx * dt;
+    const stepY = ar.vy * dt;
+    ar.x += stepX;
+    ar.y += stepY;
+    ar.dist += Math.hypot(stepX, stepY);
+
+    let hit = false;
+    const dmg = 20 + Math.floor(Math.random() * 8); // mata muy rápido!
+
+    // Comprobar impacto con enemigos, zorros, conejos, cocodrilos y NPCs
+    const tryHitList = (arr, bucket) => {
+      if (!Array.isArray(arr) || hit) return;
+      for (let j = arr.length - 1; j >= 0; j--) {
+        const t = arr[j];
+        if (!t || isDownedEntity(t, now)) continue;
+        const tx = typeof t.x === 'number' ? t.x : (t.col || 0);
+        const ty = typeof t.y === 'number' ? t.y : (t.row || 0);
+        if (Math.hypot(tx - ar.x, ty - ar.y) <= 0.72) {
+          t.hp = Math.max(0, (t.hp || 10) - dmg);
+          t._flashUntil = now + 220;
+          try { spawnFloatingText(tx, ty - 0.5, '-' + dmg, { color: '#FFE066', force: true }); } catch (e) {}
+          if (t.hp <= 0) {
+            try { markEntityDowned && markEntityDowned(t, now); } catch (e) {}
+            if (bucket === 'enemies') {
+              try { arr.splice(j, 1); } catch (e) {}
+            }
+          }
+          hit = true;
+          break;
+        }
+      }
+    };
+    tryHitList(enemies, 'enemies');
+    tryHitList(rabbits, 'rabbits');
+    tryHitList(foxes, 'foxes');
+    tryHitList(entities.filter(e => e && e.kind === 'player' && e.col !== -999), 'entities');
+
+    // Cocodrilos de río/orilla (¡también los puedes espantar o abatir!)
+    if (!hit && Array.isArray(window._riverCrocodiles)) {
+      for (let j = window._riverCrocodiles.length - 1; j >= 0; j--) {
+        const cr = window._riverCrocodiles[j];
+        if (!cr) continue;
+        if (Math.hypot(cr.x - ar.x, cr.y - ar.y) <= 0.85) {
+          try { spawnFloatingText(cr.x, cr.y - 0.5, '-' + dmg, { color: '#FFE066', force: true }); } catch (e) {}
+          cr.biteCooldownAt = now + 4000;
+          if (window._crocGrab && window._crocGrab.croc === cr) releaseCrocGrab(true, now);
+          window._riverCrocodiles.splice(j, 1);
+          notify('¡Flecha certera! Abatiste al cocodrilo.');
+          hit = true;
+          break;
+        }
+      }
+    }
+
+    if (hit || ar.dist >= ar.maxDist) {
+      // Se queda clavada en el suelo para poder volver a recogerla
+      grd.push({ x: ar.x, y: ar.y, ang: ar.ang, born: now });
+      if (grd.length > 60) grd.shift();
+      fly.splice(i, 1);
+      continue;
+    }
+
+    // Dibujo de la flecha en vuelo (mockup pixel-art)
+    const sc = worldToScreen(ar.x, ar.y - 0.25);
+    ctx.save();
+    ctx.translate(sc.x, sc.y);
+    ctx.rotate(ar.ang);
+    const len = Math.max(10, Math.round(ts * 0.45));
+    ctx.fillStyle = '#8B5A2B';
+    ctx.fillRect(-len / 2, -1, len, 2);
+    ctx.fillStyle = '#E6EEF5'; // punta de piedra/acero
+    ctx.fillRect(len / 2 - 2, -2, 4, 4);
+    ctx.fillStyle = '#D94B42'; // plumas
+    ctx.fillRect(-len / 2 - 2, -2, 3, 4);
+    ctx.restore();
+  }
+
+  // 2. Flechas tiradas en el suelo (se recogen al pasar por encima!)
+  const px = player.x || 0, py = player.y || 0;
+  for (let i = grd.length - 1; i >= 0; i--) {
+    const ar = grd[i];
+    if (Math.hypot(ar.x - px, ar.y - py) <= 0.95 && !isPlayerDowned(now)) {
+      inventory.arrow = (inventory.arrow || 0) + 1;
+      try { updateInventory(); if (window.updateEquippedUI) window.updateEquippedUI(); } catch (e) {}
+      try { spawnFloatingText(ar.x, ar.y - 0.35, '+1 Flecha', { color: '#FFE9A8', force: true }); } catch (e) {}
+      grd.splice(i, 1);
+      continue;
+    }
+    const sc = worldToScreen(ar.x, ar.y);
+    ctx.save();
+    ctx.translate(sc.x, sc.y);
+    ctx.rotate(ar.ang);
+    const len = Math.max(8, Math.round(ts * 0.34));
+    ctx.fillStyle = '#7A4F25';
+    ctx.fillRect(-len / 2, -1, len, 2);
+    ctx.fillStyle = '#D8E2EB';
+    ctx.fillRect(len / 2 - 2, -1.5, 3, 3);
+    ctx.fillStyle = '#D94B42';
+    ctx.fillRect(-len / 2 - 1, -1.5, 2, 3);
+    ctx.restore();
+  }
+}
+
+// ── Tecla Q: desequipar el objeto que llevas en la mano ─────────────────────
+document.addEventListener('keydown', e => {
+  if (!e.key || e.key.toLowerCase() !== 'q') return;
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (window._activeDialogue || editMode || worldMapOverlayVisible) return;
+  if (player && player.equipped) {
+    const prev = INVENTORY_ITEM_LABELS[player.equipped] || player.equipped;
+    player.equipped = null;
+    try { if (window.updateEquippedUI) window.updateEquippedUI(); } catch (err) {}
+    try { updateInventory(); } catch (err) {}
+    notify(`Te guardas: ${prev}`);
+    e.preventDefault();
+  }
+});
+
 // Interaction key: 'E' to interact with nearby trees (start chopping)
 document.addEventListener('keydown', e => {
   if (!e.key) return;
   if (e.key.toLowerCase() !== 'e') return;
+
+  // ¡Si te tiene atrapado un cocodrilo, pulsar E llena la barra para liberarte!
+  if (window._crocGrab) {
+    e.preventDefault();
+    mashCrocodileEscape();
+    return;
+  }
+
+  // En Modo libre: interactuar con el Tablón de Encargos de la plaza
+  if (tryInteractFreeModeBoard()) {
+    e.preventDefault();
+    return;
+  }
 
   if (isCinematicActive()) {
     e.preventDefault();
@@ -40083,6 +42046,7 @@ async function init() {
             if (_mc) {
               if (_mc.title) player.title = _mc.title;
               if (_mc.outfit) player.outfit = _mc.outfit;
+              if (_mc.variant && typeof _mc.variant === 'object') { player.variant = Object.assign({}, _mc.variant); player._variant = player.variant; }
               if (_mc.palette && typeof _mc.palette === 'object') player.palette = Object.assign({}, player.palette, _mc.palette);
               try { localStorage.removeItem('meso.menuChar'); } catch (e) {}
             }
@@ -40875,6 +42839,21 @@ function _focoDeEntidad(ent, label) {
   } catch (e) { return null; }
 }
 
+function _focoAgua(refC, refR, label) {
+  try {
+    let best = null, bestD = Infinity;
+    const pc = Math.floor(refC), pr = Math.floor(refR);
+    for (let r = Math.max(0, pr - 28); r <= Math.min(ROWS - 1, pr + 28); r += 2) {
+      for (let c = Math.max(0, pc - 28); c <= Math.min(COLS - 1, pc + 28); c += 2) {
+        if (!isWaterPaintCell(c, r)) continue;
+        const d = Math.hypot(c - refC, r - refR);
+        if (d < bestD) { bestD = d; best = { col: c + 0.5, row: r + 0.5, label: label || 'el canal' }; }
+      }
+    }
+    return best;
+  } catch (e) { return null; }
+}
+
 function _focoParaEvento(id) {
   const pc = player.x || 0, pr = player.y || 0;
   if (id === 'festival') {
@@ -40886,7 +42865,115 @@ function _focoParaEvento(id) {
     return _focoEdificio(['granary', 'market', 'state_warehouse', 'pottery', 'factory', 'trade_post'], pc, pr, 'el almacén')
       || _focoCultivos(pc, pr);
   }
+  if (id === 'caravan_windfall') {
+    return _focoEdificio(['market', 'trade_post', 'granary', 'dock'], pc, pr, 'la caravana perdida')
+      || { col: pc + 2, row: pr + 1, label: 'la caravana perdida' };
+  }
+  if (id === 'goat_coup') {
+    return _focoEdificio(['granary', 'sheepfold', 'farm', 'collective_farm'], pc, pr, 'las cabras rebeldes')
+      || { col: pc - 2, row: pr + 1, label: 'las cabras rebeldes' };
+  }
+  if (id === 'drunk_prophet') {
+    return _focoEdificio(['temple', 'ziggurat', 'market', 'house'], pc, pr, 'el profeta borracho')
+      || { col: pc + 1.5, row: pr - 1.5, label: 'el profeta borracho' };
+  }
+  if (id === 'meteor_clay') {
+    return _focoEdificio(['pottery', 'granary', 'market'], pc, pr, 'la lluvia de adobes')
+      || { col: pc + 1, row: pr + 2, label: 'la lluvia de adobes' };
+  }
+  if (id === 'frog_chorus') {
+    return _focoAgua(pc, pr, 'el concierto de ranas')
+      || { col: pc, row: pr + 2, label: 'el concierto de ranas' };
+  }
+  if (id === 'lost_sandal') {
+    return _focoEdificio(['market', 'temple', 'ziggurat', 'house'], pc, pr, 'la sandalia sagrada')
+      || { col: pc - 1.5, row: pr - 1, label: 'la sandalia sagrada' };
+  }
   return null;
+}
+
+function _soltarRecursosEvento(focus, subtype, count) {
+  try {
+    if (!focus) return;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.5;
+      const rad = 0.8 + Math.random() * 1.4;
+      const c = Math.max(0, Math.min(COLS - 1, Math.round(focus.col + Math.cos(ang) * rad)));
+      const r = Math.max(0, Math.min(ROWS - 1, Math.round(focus.row + Math.sin(ang) * rad)));
+      entities.push({
+        id: `ev-res-${subtype}-${Date.now()}-${i}`,
+        kind: 'resource',
+        subtype,
+        col: c,
+        row: r,
+        x: c,
+        y: r,
+        _pickupAnimated: true,
+        _dropSeed: Math.random()
+      });
+    }
+  } catch (e) {}
+}
+
+function _reunirVecinosEnEvento(focus, opts = {}) {
+  try {
+    if (!focus) return 0;
+    const maxCount = opts.count || 5;
+    const maxDist = opts.radius || 38;
+    const durMs = opts.durationMs || 14000;
+    const pose = opts.pose || 'cheer';
+    const frases = Array.isArray(opts.frases) ? opts.frases : [];
+    const now = Date.now();
+    const candidatos = [];
+    for (const en of entities) {
+      if (!en || !en.id || en.id.indexOf('npc-') !== 0) continue;
+      if (en._deadAt || (en._deadUntil && en._deadUntil > now)) continue;
+      if (en._interiorNpc || en._keepPost || en.isGateGuard || en.isFisher || en._hostile) continue;
+      if (en.col === -999) continue;
+      const ex = (typeof en.x === 'number') ? en.x : en.col;
+      const ey = (typeof en.y === 'number') ? en.y : en.row;
+      if (!Number.isFinite(ex) || !Number.isFinite(ey)) continue;
+      const d = Math.hypot(ex - focus.col, ey - focus.row);
+      if (d <= maxDist) candidatos.push({ en, d });
+    }
+    candidatos.sort((a, b) => a.d - b.d);
+    let total = 0;
+    for (let i = 0; i < candidatos.length && total < maxCount; i++) {
+      const en = candidatos[i].en;
+      const ang = (total / maxCount) * Math.PI * 2 + Math.random() * 0.4;
+      const rad = 1.2 + Math.random() * 1.4;
+      const tc = Math.max(0, Math.min(COLS - 1, Math.round(focus.col + Math.cos(ang) * rad)));
+      const tr = Math.max(0, Math.min(ROWS - 1, Math.round(focus.row + Math.sin(ang) * rad)));
+      en.moveTarget = { x: tc + 0.5, y: tr + 0.5 };
+      en.nextMove = 0;
+      en._pose = { name: pose, until: now + durMs, ms: durMs, side: total % 2 === 0 ? 1 : -1 };
+      if (frases.length && window.spawnFloatingText && total < 3) {
+        const frase = frases[total % frases.length];
+        setTimeout(() => {
+          try {
+            const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+            const ey = (typeof en.y === 'number' ? en.y : en.row) - 0.3;
+            window.spawnFloatingText(ex, ey, frase, { color: opts.color || '#FFE8B0', force: true, life: 4200 });
+          } catch (e) {}
+        }, 450 + total * 900);
+      }
+      total++;
+    }
+    return total;
+  } catch (e) { return 0; }
+}
+
+function _mostrarEscenaEvento(focus, texto, color, particulas) {
+  try {
+    if (!focus) return;
+    if (window.spawnFloatingText) {
+      window.spawnFloatingText(focus.col, focus.row - 0.35, texto, { color: color || '#FFE4A3', force: true });
+    }
+    const sc = worldToScreen(focus.col, focus.row);
+    if (typeof spawnHitParticles === 'function' && particulas) {
+      spawnHitParticles(sc.x, sc.y, color || 'rgba(255,220,140,0.9)', particulas);
+    }
+  } catch (e) {}
 }
 
 let _plagaLangostas = null;
@@ -41222,6 +43309,79 @@ try {
       } else if (id === 'raiders') {
         focus = _focoParaEvento('raiders');
         iniciarSaqueo(focus);
+      } else if (id === 'caravan_windfall') {
+        focus = _focoParaEvento('caravan_windfall');
+        _soltarRecursosEvento(focus, 'wheat', 3);
+        _soltarRecursosEvento(focus, 'brick', 2);
+        _mostrarEscenaEvento(focus, '¡Regalos de la caravana!', '#F7E6BE', 12);
+        _reunirVecinosEnEvento(focus, { count: 5, pose: 'wave', color: '#F7E6BE', frases: ['¡Mira qué telas!', '¡Gracias, mercader!', '¡Vuelva pronto!'] });
+        try { sfx('pickup', { volume: 0.8, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
+      } else if (id === 'goat_coup') {
+        focus = _focoParaEvento('goat_coup');
+        try {
+          for (let i = 0; i < 3; i++) {
+            const c = Math.max(0, Math.min(COLS - 1, Math.round(focus.col + (i - 1) * 1.2)));
+            const r = Math.max(0, Math.min(ROWS - 1, Math.round(focus.row + (Math.random() - 0.5) * 1.5)));
+            entities.push({
+              id: `ev-goat-${Date.now()}-${i}`,
+              kind: 'livestock',
+              animalType: 'sheep',
+              col: c, row: r, x: c + 0.5, y: r + 0.5,
+              hp: 10, maxHp: 10, speed: 0.9, size: 0.8,
+              _alertedAt: Date.now()
+            });
+          }
+        } catch (e) {}
+        _mostrarEscenaEvento(focus, '¡Beee! ¡Más cebada!', '#FFD89A', 10);
+        _reunirVecinosEnEvento(focus, { count: 5, pose: 'cheer', color: '#FFD89A', frases: ['¡Que alguien negocie!', '¡Se llevan el saco!', '¡Fuera cabras!'] });
+        try { sfx('sheep', { volume: 0.85, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
+      } else if (id === 'drunk_prophet') {
+        focus = _focoParaEvento('drunk_prophet');
+        try {
+          const prophet = entities.find(e => e && e.kind === 'player' && !e._deadAt && !e._interiorNpc && !e._hostile && Math.hypot((e.x ?? e.col) - focus.col, (e.y ?? e.row) - focus.row) < 35);
+          if (prophet) {
+            prophet.isDrunk = true;
+            prophet.bottleVisible = true;
+            prophet._stunnedUntil = Date.now() + 20000;
+            prophet.moveTarget = { x: focus.col, y: focus.row };
+          }
+        } catch (e) {}
+        _mostrarEscenaEvento(focus, '«¡El río hablará en verso!»', '#D9C2FF', 8);
+        _reunirVecinosEnEvento(focus, { count: 6, pose: 'pray', color: '#D9C2FF', frases: ['¿El jueves seguro?', '¡Viva el río poeta!', '¡Bájate de ahí!'] });
+        try { sfx('missionStart', { volume: 0.65, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
+        try {
+          const bonusPob = Number(d.impact && d.impact.population) || 0;
+          if (typeof res !== 'undefined' && bonusPob) {
+            res.pop = Math.max(0, (res.pop || 0) + bonusPob);
+            updateUI();
+          }
+        } catch (e) {}
+      } else if (id === 'meteor_clay') {
+        focus = _focoParaEvento('meteor_clay');
+        _soltarRecursosEvento(focus, 'brick', 4);
+        _mostrarEscenaEvento(focus, '¡Cuidado, adobes!', '#E5B887', 14);
+        _reunirVecinosEnEvento(focus, { count: 4, pose: 'pick', color: '#E5B887', frases: ['¡Otro adobe!', '¡Gratis!', '¡Cuidado arriba!'] });
+        try { sfx('build', { volume: 0.75, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
+      } else if (id === 'frog_chorus') {
+        focus = _focoParaEvento('frog_chorus');
+        _mostrarEscenaEvento(focus, '♪ Croac ♪ Croac ♪', '#8BE8B5', 10);
+        for (let k = 1; k <= 2; k++) {
+          setTimeout(() => _mostrarEscenaEvento({ col: focus.col + (Math.random() - 0.5) * 3, row: focus.row + (Math.random() - 0.5) * 2 }, '♪ Croac ♪', '#8BE8B5', 6), k * 900);
+        }
+        _reunirVecinosEnEvento(focus, { count: 5, pose: 'dance', color: '#8BE8B5', frases: ['¡Qué temazo!', '♪ Croac ♪', '¡No hay quien duerma!'] });
+        try { sfx('water', { volume: 0.7, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
+      } else if (id === 'lost_sandal') {
+        focus = _focoParaEvento('lost_sandal');
+        _soltarRecursosEvento(focus, 'stone', 1);
+        _mostrarEscenaEvento(focus, '¡La sandalia de Gilgamesh!', '#FFE89E', 10);
+        const nowS = Date.now();
+        for (const en of entities) {
+          if (en && en.kind === 'player' && !en._hostile && Math.hypot((en.x ?? en.col) - focus.col, (en.y ?? en.row) - focus.row) < 12) {
+            en._alertedAt = nowS;
+          }
+        }
+        _reunirVecinosEnEvento(focus, { count: 6, pose: 'wave', color: '#FFE89E', frases: ['¡Es la izquierda!', '¡Yo la vi primero!', '¡Milagro!'] });
+        try { sfx('quest', { volume: 0.7, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
       }
 
       // Log, aviso del HUD (clicable si hay destino) y toast de la esquina.
@@ -41237,6 +43397,23 @@ try {
       // Impactos simples de recursos
       try {
         const impact = d.impact || {};
+        if (impact.reward && typeof impact.reward === 'object' && typeof res !== 'undefined') {
+          for (const key of Object.keys(impact.reward)) {
+            const gain = Number(impact.reward[key]) || 0;
+            if (gain > 0 && Object.prototype.hasOwnProperty.call(res, key)) {
+              res[key] = (res[key] || 0) + gain;
+              try { spawnFloatingText(player.x || 0, player.y || 0, `+${gain} ${key}`, { color: '#BCE89A', force: true }); } catch (e) {}
+            }
+          }
+          try { updateUI(); updateInventory(); } catch (e) {}
+        }
+        if (typeof impact.heal === 'number' && impact.heal > 0 && typeof char !== 'undefined' && char) {
+          char.hp = Math.min(char.maxHp || 100, (char.hp || 0) + impact.heal);
+          try { updateUI(); spawnFloatingText(player.x || 0, player.y || 0, `+${impact.heal} HP`, { color: '#7FE69C', force: true }); } catch (e) {}
+        }
+        if (typeof impact.xp === 'number' && impact.xp > 0 && typeof gainXP === 'function') {
+          try { gainXP(impact.xp); } catch (e) {}
+        }
         if (impact.resource && typeof impact.amount === 'number' && (typeof res !== 'undefined')) {
           const key = impact.resource;
           if (res.hasOwnProperty(key)) {
