@@ -35,6 +35,18 @@ fn save_sprite_adjustments(app: tauri::AppHandle, json_text: String) -> serde_js
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            // En producción (release/empaquetado): pantalla completa sin bordes.
+            // En desarrollo (debug): se mantiene la ventana con bordes actual.
+            #[cfg(not(debug_assertions))]
+            {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_decorations(false);
+                    let _ = win.set_fullscreen(true);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![save_sprite_adjustments])
         .run(tauri::generate_context!())
         .expect("error while running MesoBuilder Tauri application");

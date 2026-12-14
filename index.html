@@ -15,10 +15,12 @@
     };
   }
 </script>
+<link rel="icon" type="image/png" href="src-tauri/icons/32x32.png">
 <link rel="stylesheet" href="styles.css?v=3">
 <link rel="stylesheet" href="ui-kit.css">
-<script src="data/Naram/naram-engine-0.0.80.js?v=0.0.80"></script>
-<script src="engine/naram/naram-adapter.js?v=0.0.80"></script>
+<script src="engine/game-config.js?v=0.1.1"></script>
+<script src="data/Naram/naram-engine-0.0.81.js?v=0.0.81"></script>
+<script src="engine/naram/naram-adapter.js?v=0.0.81"></script>
 </head>
 <body class="theme-urw">
 <script>
@@ -146,6 +148,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       <span class="tool-label">Camara</span>
       <button class="tool-btn" id="btn-panmode">Desplazar</button>
       <button class="tool-btn" id="btn-resetcam">Centrar</button>
+      <button class="tool-btn" id="btn-unbounded-zoom" title="Activa o desactiva los límites de zoom">Zoom libre</button>
     </div>
     <div class="tool-group">
       <span class="tool-label">Paneles</span>

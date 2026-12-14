@@ -24,7 +24,7 @@ for (const file of rootFiles) {
   }
 }
 
-const dirs = ['engine', 'data', 'docs', 'miniJuegos'];
+const dirs = ['engine', 'data', 'docs', 'miniJuegos', 'config'];
 for (const dir of dirs) {
   const src = path.join(ROOT, dir);
   if (fs.existsSync(src)) {
@@ -35,19 +35,40 @@ for (const dir of dirs) {
   }
 }
 
+// Favicon para el dist-tauri (Tauri prohíbe una carpeta `src-tauri/` dentro de frontendDist)
+const favSrc = path.join(ROOT, 'src-tauri', 'icons', '32x32.png');
+if (fs.existsSync(favSrc)) {
+  fs.copyFileSync(favSrc, path.join(DIST, 'favicon.png'));
+}
+const distHtml = path.join(DIST, 'index.html');
+if (fs.existsSync(distHtml)) {
+  const html = fs.readFileSync(distHtml, 'utf8').replace('src-tauri/icons/32x32.png', 'favicon.png');
+  fs.writeFileSync(distHtml, html, 'utf8');
+}
+
+// Tauri prohíbe tener una carpeta `node_modules/` dentro de frontendDist,
+// así que copiamos las 4 libs de Pixi en `vendor/` y reescribimos sus rutas sólo en dist-tauri.
 const pixiFiles = [
-  'node_modules/pixi.js/dist/pixi.min.js',
-  'node_modules/pixi.js/dist/packages/unsafe-eval.min.js',
-  'node_modules/tweedle.js/dist/tweedle.umd.min.js',
-  'node_modules/@pixi/ui/dist/pixi-ui.js'
+  'pixi.js/dist/pixi.min.js',
+  'pixi.js/dist/packages/unsafe-eval.min.js',
+  'tweedle.js/dist/tweedle.umd.min.js',
+  '@pixi/ui/dist/pixi-ui.js'
 ];
 for (const rel of pixiFiles) {
-  const src = path.join(ROOT, rel);
+  const src = path.join(ROOT, 'node_modules', rel);
   if (fs.existsSync(src)) {
-    const dest = path.join(DIST, rel);
+    const dest = path.join(DIST, 'vendor', rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
   }
 }
 
-console.log('[prepare-tauri-dist] dist-tauri/ listo.');
+for (const jsRel of ['engine/pixi-hud.js', 'engine/pixi-terrain-renderer.js']) {
+  const target = path.join(DIST, jsRel);
+  if (fs.existsSync(target)) {
+    const content = fs.readFileSync(target, 'utf8').replace(/node_modules\//g, 'vendor/');
+    fs.writeFileSync(target, content, 'utf8');
+  }
+}
+
+console.log('[prepare-tauri-dist] dist-tauri/ listo (sin node_modules).');

@@ -1,0 +1,48 @@
+# Configuración general de MesoBuilder
+# Puedes editar estos valores y recargar el juego.
+# También puedes cambiarlos en vivo desde consola con:
+#   MESO_CONFIG.setLod(true)   /  MESO_CONFIG.setLod(false)
+#   MESO_CONFIG.set('gameplay.ambient_birds', false)
+
+rendering:
+  # Deslimita el zoom mínimo y máximo para acercar o alejar sin tope.
+  unbounded_zoom: false
+  # Activa o desactiva el sistema LOD (Level of Detail) al alejar la cámara.
+  # Por defecto en false para mantener el máximo detalle visual siempre.
+  lod_enabled: false
+  # Motor gráfico PixiJS para el terreno y capas aceleradas por GPU.
+  pixi_terrain: true
+  # HUD / rueda de entidad renderizados con PixiJS.
+  pixi_hud: true
+  # Atlas estático de vista lejana (requiere lod_enabled: true).
+  static_overview_atlas: false
+  # Efectos atmosféricos (lluvia, tormenta, relámpagos, niebla y nubes).
+  weather_overlay: true
+  cloud_overlay: true
+  fog_of_war: true
+  # Margen de casillas fuera del encuadre para evitar desapariciones en los bordes.
+  cull_pad: 48
+  # Margen extra en píxeles para sprites altos, copas de árboles y sombras.
+  offscreen_margin_px: 140
+
+gameplay:
+  # Escala de tiempo en cámara lenta al apuntar un lanzamiento (piedra o bicho).
+  throw_aim_timescale: 0.14
+  # Activa las respuestas y memoria del motor de diálogos NARAM.
+  naram_enabled: true
+  # Bandadas de aves mesopotámicas (palomas, garzas y halcones).
+  ambient_birds: true
+  # Fauna silvestre mesopotámica (gacelas, tortugas del Éufrates y libélulas).
+  meso_wildlife: true
+  # Cocodrilos agresivos del Éufrates.
+  river_crocodiles: true
+  # Eventos callejeros aleatorios del modo libre.
+  free_mode_events: true
+  # Reacciones de los NPCs al empezar a llover o escampar.
+  npc_rain_reactions: true
+  # Reacciones de los NPCs al lanzar piedras o animales cerca.
+  npc_thrown_critter_reactions: true
+
+debug:
+  # Mostrar métricas y ayudas de depuración adicionales.
+  enabled: false

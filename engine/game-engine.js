@@ -1733,6 +1733,7 @@ function ensureStaticWorldOverview() {
 }
 
 function stageStaticWorldOverviewInPixi() {
+  if (!window.MESO_CONFIG || !window.MESO_CONFIG.isLodEnabled() || !window.MESO_CONFIG.get('rendering.static_overview_atlas', false)) return false;
   if (zoom >= 0.48 || viewMode !== 'ortho') return false;
   const atlas = ensureStaticWorldOverview();
   if (!atlas) return false;
@@ -1752,6 +1753,7 @@ function stageStaticWorldOverviewInPixi() {
 }
 
 function drawStaticWorldOverview(targetCtx) {
+  if (!window.MESO_CONFIG || !window.MESO_CONFIG.isLodEnabled() || !window.MESO_CONFIG.get('rendering.static_overview_atlas', false)) return false;
   if (zoom >= 0.48) return false;
   const atlas = ensureStaticWorldOverview();
   if (!atlas) return false;
@@ -5256,8 +5258,57 @@ let _petRadialBlurCanvas = null;
 
 let _petRadialOpenedAt = 0;
 let _petRadialSmoothAngle = -Math.PI / 2;
+function _openPixiRadialWithSubmenu(keyName, title, getOpts, inSubmenu) {
+  window._pixiWheelKey = keyName;
+  window._pixiWheelInSubmenu = !!inSubmenu;
+  const rawOpts = getOpts();
+  const isNav = (id) => id === 'more' || id === 'back' || id === 'horse' || id === 'turn' || id === 'play';
+  const wrapped = rawOpts.map((o, i) => ({
+    id: o.id || (keyName + '-' + i),
+    label: o.label,
+    icon: o.icon || 'actions',
+    run: () => {
+      const id = o.id || '';
+      if (isNav(id)) {
+        if (typeof o.run === 'function') o.run();
+        const nextSub = id !== 'back';
+        setTimeout(() => {
+          _openPixiRadialWithSubmenu(keyName, title, getOpts, nextSub);
+        }, 0);
+      } else {
+        window._pixiWheelKey = null;
+        window._pixiWheelInSubmenu = false;
+        if (typeof o.run === 'function') o.run();
+      }
+    }
+  }));
+  window.MESO_PIXI_HUD.openEntityWheel({
+    title,
+    subtitle: inSubmenu ? 'Clic o pulsa ' + keyName.toUpperCase() : 'Suelta sobre opción',
+    getScreenCenter: () => {
+      try { return worldToScreen((player.x || 0) + 0.5, (player.y || 0) + 0.5); } catch (e) { return { x: anchoVista() * 0.5, y: altoVista() * 0.5 }; }
+    },
+    options: wrapped
+  });
+}
+
 function openPetRadialMenu() {
+  if (petRadialMenuActive) return;
   closePlayerRadialMenu();
+  // Si el HUD Pixi está activo, usar exactamente el mismo estilo/animación de rueda que el clic derecho
+  if (window.MESO_PIXI_HUD && typeof window.MESO_PIXI_HUD.isActive === 'function' && window.MESO_PIXI_HUD.isActive() && typeof window.MESO_PIXI_HUD.openEntityWheel === 'function') {
+    if (window.MESO_PIXI_HUD.isEntityWheelOpen && window.MESO_PIXI_HUD.isEntityWheelOpen() && window._pixiWheelKey === 'k') {
+      if (window._pixiWheelInSubmenu) {
+        window.MESO_PIXI_HUD.confirmEntityWheel();
+      }
+      return;
+    }
+    petRadialContext = contextoMenuRadial();
+    petRadialMenuMode = 'main';
+    const title = petRadialContext === 'horse' ? 'Caballo' : (petRadialContext === 'dog' ? 'Kidu' : 'Órdenes');
+    _openPixiRadialWithSubmenu('k', title, opcionesMenuRadial, false);
+    return;
+  }
   petRadialMenuActive = true;
   petRadialMenuMode = 'main';
   petRadialSelection = -1;
@@ -5277,7 +5328,7 @@ function closePetRadialMenu() {
   petRadialMenuMode = 'main';
   petRadialSelection = -1;
   if (petRadialTimeScaleBackup !== null) {
-    window._timeScale = petRadialTimeScaleBackup;
+    if (!window._throwAim) window._timeScale = petRadialTimeScaleBackup;
     petRadialTimeScaleBackup = null;
   }
 }
@@ -9429,10 +9480,23 @@ let zoomAnchor = null;    // { sx, sy, wx, wy }
 // píxel en píxel. En reposo se vuelve al píxel entero y al pixel-art nítido.
 let _renderSubpixel = false;
 const _snapPx = (v) => _renderSubpixel ? v : Math.round(v);
-let zoom = 1.5;   // zoom inicial más cercano: se ve el terreno con detalle, no el mapa entero
+let zoom = 2.2;   // zoom inicial cercano: se ve el personaje y el terreno con detalle
 const ZOOM_MIN = 0.02;
 const ZOOM_MAX = 4.0;
+const ZOOM_MAX_UNBOUNDED = 16.0;
+window._unboundedZoom = false;
+
+function isUnboundedZoom() {
+  if (typeof window._unboundedZoom === 'boolean' && window._unboundedZoom) return true;
+  return !!(window.MESO_CONFIG && window.MESO_CONFIG.get('rendering.unbounded_zoom', false));
+}
+
+function getEffectiveMaxZoom() {
+  return isUnboundedZoom() ? ZOOM_MAX_UNBOUNDED : ZOOM_MAX;
+}
+
 function getEffectiveMinZoom() {
+  if (isUnboundedZoom()) return ZOOM_MIN;
   try {
     const w = anchoVista();
     const h = altoVista();
@@ -9445,6 +9509,31 @@ function getEffectiveMinZoom() {
     return 0.45;
   }
 }
+
+window.toggleUnboundedZoom = function toggleUnboundedZoom(force) {
+  const next = (typeof force === 'boolean') ? force : !isUnboundedZoom();
+  window._unboundedZoom = next;
+  try { if (window.MESO_CONFIG) window.MESO_CONFIG.set('rendering.unbounded_zoom', next); } catch (e) {}
+  try {
+    const btn = document.getElementById('btn-unbounded-zoom');
+    if (btn) btn.classList.toggle('active', next);
+  } catch (e) {}
+  if (!next) {
+    const minZ = getEffectiveMinZoom();
+    const maxZ = getEffectiveMaxZoom();
+    zoom = Math.max(minZ, Math.min(maxZ, zoom));
+    targetZoom = Math.max(minZ, Math.min(maxZ, targetZoom));
+  }
+  try { notify(next ? 'Zoom sin límites activado' : 'Zoom con límites restaurado'); } catch (e) {}
+  return next;
+};
+try {
+  const _ubBtn = document.getElementById('btn-unbounded-zoom');
+  if (_ubBtn && !_ubBtn._bound) {
+    _ubBtn._bound = true;
+    _ubBtn.addEventListener('click', () => window.toggleUnboundedZoom());
+  }
+} catch (e) {}
 // HUD y zoom: por debajo de LEJOS el HUD se difumina para dejar ver el mapa; no
 // vuelve hasta CERCA (histéresis, para que no parpadee en el umbral).
 const HUD_ZOOM_LEJOS = 0.78;
@@ -14349,7 +14438,20 @@ function playerGestureList(cfg) {
 let _playerRadialOpenedAt = 0;
 let _playerRadialSmoothAngle = -Math.PI / 2;
 function openPlayerRadialMenu() {
+  if (playerRadialMenuActive) return;
   closePetRadialMenu();
+  // Si el HUD Pixi está activo, usar exactamente el mismo estilo/animación de rueda que el clic derecho
+  if (window.MESO_PIXI_HUD && typeof window.MESO_PIXI_HUD.isActive === 'function' && window.MESO_PIXI_HUD.isActive() && typeof window.MESO_PIXI_HUD.openEntityWheel === 'function') {
+    if (window.MESO_PIXI_HUD.isEntityWheelOpen && window.MESO_PIXI_HUD.isEntityWheelOpen() && window._pixiWheelKey === 'v') {
+      if (window._pixiWheelInSubmenu) {
+        window.MESO_PIXI_HUD.confirmEntityWheel();
+      }
+      return;
+    }
+    playerRadialMode = 'main';
+    _openPixiRadialWithSubmenu('v', 'Acciones', playerRadialOptions, false);
+    return;
+  }
   playerRadialMenuActive = true;
   playerRadialMode = 'main';
   _playerRadialOpenedAt = performance.now();
@@ -14368,7 +14470,7 @@ function closePlayerRadialMenu() {
   playerRadialMenuActive = false;
   playerRadialMode = 'main';
   if (playerRadialTimeScaleBackup !== null) {
-    window._timeScale = playerRadialTimeScaleBackup;
+    if (!window._throwAim) window._timeScale = playerRadialTimeScaleBackup;
     playerRadialTimeScaleBackup = null;
   }
 }
@@ -14465,9 +14567,12 @@ function playerRadialOptions() {
   // Acciones contextuales con animales en la rueda del click derecho:
   // si llevas un bicho encima -> Lanzar / Soltar; si hay uno cerca -> Coger / Alimentar
   if (window._carriedCritter) {
-    main.push({ id: 'throw-critter', label: 'Lanzar', icon: 'diana', run: () => throwCarriedCritter() });
+    main.push({ id: 'throw-critter', label: 'Lanzar', icon: 'diana', run: () => startThrowAim('critter') });
     main.push({ id: 'drop-critter', label: 'Soltar', icon: 'mano', run: () => dropCarriedCritter() });
   } else {
+    if (_isHoldingStone()) {
+      main.push({ id: 'throw-stone', label: 'Lanzar piedra', icon: 'diana', run: () => startThrowAim('stone') });
+    }
     const nearCrit = findNearestGrabbableCritter(3.2);
     if (nearCrit) {
       main.push({ id: 'grab-critter', label: 'Coger', icon: 'mano', run: () => grabCritter(nearCrit) });
@@ -14475,6 +14580,8 @@ function playerRadialOptions() {
         main.push({ id: 'feed-bird', label: nearCrit.species === 'falcon' ? 'Observar' : 'Alimentar', icon: 'sol', run: () => tryInteractNearbyBird() });
       } else if (nearCrit.kind === 'dog') {
         main.push({ id: 'pet-dog', label: 'Acariciar', icon: 'sol', run: () => { try { runPetDogAction('pet'); } catch (e) {} } });
+      } else {
+        main.push({ id: 'feed-wildlife', label: 'Alimentar', icon: 'sol', run: () => interactWithWildlife(nearCrit) });
       }
     }
   }
@@ -14999,6 +15106,9 @@ function mountedHorseState(now) {
   try {
     const h = player._mount;
     if (h && h._act && h._act.until > now) return h._act.state;
+    if ((player._jumpZ || 0) > 0.02 || (player._jumpY || 0) > 0.02 || player._isJumping || (player._jumpUntil && player._jumpUntil > now)) {
+      return 'jump';
+    }
     const wt = player._walkTime || 0;
     const movio = (wt !== (window._mountStrideSeen || 0));
     window._mountStrideSeen = wt;
@@ -21014,7 +21124,7 @@ function drawPlayer() {
         variant: horseCoatOf(player._mount), mounted: true
       });
       player._mountStrideSeenIso = player._walkTime || 0;
-      _pyIso = py - Math.round(spriteH * 0.34);
+      _pyIso = py - Math.round(spriteH * 0.44);
     }
     if (downed) {
       const cx = px + spriteW * 0.5;
@@ -21068,6 +21178,11 @@ function drawPlayer() {
           ctx.fillRect(-1, -3, 1, 6);
         } else if (it === 'campfire' || it === 'furnace') {
           ctx.fillStyle = '#6f6f6f'; ctx.fillRect(-3,-2,6,4); ctx.fillStyle='#c85'; ctx.fillRect(-1,0,2,2);
+        } else if (it === 'stone' || it === 'rock') {
+          // Sprite pixel-art de piedra en la mano
+          ctx.fillStyle = '#24160E'; ctx.fillRect(-3, -3, 7, 6);
+          ctx.fillStyle = '#7E7970'; ctx.fillRect(-2, -2, 5, 4);
+          ctx.fillStyle = '#B8B2A4'; ctx.fillRect(-2, -2, 3, 2);
         } else {
           ctx.fillStyle = '#888'; ctx.fillRect(-3,-2,6,4);
         }
@@ -21116,7 +21231,7 @@ function drawPlayer() {
         variant: horseCoatOf(player._mount), mounted: true
       });
       player._mountStrideSeen = player._walkTime || 0;
-      _pyRide = py - Math.round(spriteH * 0.34);
+      _pyRide = py - Math.round(spriteH * 0.44);
     }
     if (downed) {
       const cx = px + spriteW * 0.5;
@@ -21162,6 +21277,11 @@ function drawPlayer() {
           ctx.fillRect(-1, -3, 1, 6);
         } else if (it === 'campfire' || it === 'furnace') {
           ctx.fillStyle = '#6f6f6f'; ctx.fillRect(-3,-2,6,4); ctx.fillStyle='#c85'; ctx.fillRect(-1,0,2,2);
+        } else if (it === 'stone' || it === 'rock') {
+          // Sprite pixel-art de piedra en la mano
+          ctx.fillStyle = '#24160E'; ctx.fillRect(-3, -3, 7, 6);
+          ctx.fillStyle = '#7E7970'; ctx.fillRect(-2, -2, 5, 4);
+          ctx.fillStyle = '#B8B2A4'; ctx.fillRect(-2, -2, 3, 2);
         } else {
           ctx.fillStyle = '#888'; ctx.fillRect(-3,-2,6,4);
         }
@@ -21180,6 +21300,42 @@ function drawPlayer() {
 
 function drawPlayerCharacter(ctx, palette, x, y, scale, opts) {
   const cachedScale = Math.max(1, Math.round(scale));
+  const dive = (typeof player !== 'undefined' && player && player._dolphinDive) ? player._dolphinDive : null;
+  const now = Date.now();
+  if (dive && now < dive.until) {
+    const t01 = Math.max(0, Math.min(1, (now - dive.startedAt) / dive.dur));
+    const facing = (dive.dirX >= -0.05) ? 1 : -1;
+    // 0..0.58: vuelo en plancha · 0.58..0.80: deslizamiento horizontal · 0.80..1: incorporarse
+    let rotFactor = 1;
+    let arcY = 0;
+    const hPx = (getHumanoidSpriteGridSize ? getHumanoidSpriteGridSize() : 24) * scale;
+    if (t01 < 0.22) {
+      rotFactor = t01 / 0.22;
+      arcY = -Math.sin((t01 / 0.58) * Math.PI) * hPx * 0.58;
+    } else if (t01 < 0.58) {
+      rotFactor = 1;
+      arcY = -Math.sin((t01 / 0.58) * Math.PI) * hPx * 0.58;
+    } else if (t01 < 0.80) {
+      rotFactor = 1;
+      arcY = hPx * 0.14;
+    } else {
+      rotFactor = 1 - (t01 - 0.80) / 0.20;
+      arcY = hPx * 0.14 * rotFactor;
+    }
+    const cx = x + hPx * 0.5;
+    const cy = y + hPx * 0.5 + arcY;
+    ctx.save();
+    try {
+      ctx.translate(cx, cy);
+      ctx.rotate(facing * rotFactor * (Math.PI * 0.46)); // ~83° en horizontal: ¡plancha real!
+      ctx.translate(-hPx * 0.5, -hPx * 0.5);
+      ctx.scale(scale / cachedScale, scale / cachedScale);
+      drawCharacterPixels(ctx, palette, 0, 0, cachedScale, opts);
+    } finally {
+      ctx.restore();
+    }
+    return;
+  }
   ctx.save();
   try {
     ctx.translate(x, y);
@@ -21657,6 +21813,63 @@ function riverLabelAnchor(base, minC, maxC, minR, maxR) {
 // continua y retardo secundario que los personajes/NPCs: las manos siguen el
 // `anim.bob` sentado, la caña flexiona y tira de vez en cuando con picadas, el
 // sedal tiene retardo y el corcho genera ondas concéntricas en el agua.
+// Cuerda pixel-art trenzada con contorno oscuro (#24160E) a juego con caballos y personajes
+function _drawPixelRope(ctx, x0, y0, x1, y1, sag, pxSize, alpha = 1) {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const ps = Math.max(1, Math.round(pxSize || 2));
+  const steps = Math.max(4, Math.ceil(dist / Math.max(1, ps * 0.85)));
+  const cx = (x0 + x1) * 0.5;
+  const cy = Math.max(y0, y1) + (sag || 0);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // Paso 1: contorno marrón oscuro
+  ctx.fillStyle = '#24160E';
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const it = 1 - t;
+    const px = Math.round(it * it * x0 + 2 * it * t * cx + t * t * x1);
+    const py = Math.round(it * it * y0 + 2 * it * t * cy + t * t * y1);
+    ctx.fillRect(px - 1, py - 1, ps + 2, ps + 2);
+  }
+  // Paso 2: trenzado cáñamo alterno
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const it = 1 - t;
+    const px = Math.round(it * it * x0 + 2 * it * t * cx + t * t * x1);
+    const py = Math.round(it * it * y0 + 2 * it * t * cy + t * t * y1);
+    ctx.fillStyle = (i % 2 === 0) ? '#D4B072' : '#9E7B42';
+    ctx.fillRect(px, py, ps, ps);
+  }
+  ctx.restore();
+}
+
+// Poste de madera pixel-art para atar caballos cerca de las casas
+function _drawPixelHitchingPost(ctx, sx, sy, tileSize) {
+  const pw = Math.max(4, Math.round(tileSize * 0.14));
+  const ph = Math.max(12, Math.round(tileSize * 0.44));
+  const x0 = Math.round(sx - pw / 2);
+  const y0 = Math.round(sy - ph);
+  ctx.save();
+  // Sombra
+  ctx.fillStyle = 'rgba(20,14,8,0.28)';
+  ctx.beginPath();
+  ctx.ellipse(Math.round(sx), Math.round(sy + 1), Math.max(3, pw * 0.9), Math.max(1.5, pw * 0.35), 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Contorno
+  ctx.fillStyle = '#24160E';
+  ctx.fillRect(x0 - 1, y0 - 1, pw + 2, ph + 2);
+  // Madera base y cara iluminada
+  ctx.fillStyle = '#6E4624';
+  ctx.fillRect(x0, y0, pw, ph);
+  ctx.fillStyle = '#9C6B3C';
+  ctx.fillRect(x0, y0, Math.max(1, Math.floor(pw * 0.5)), ph);
+  // Tope / anilla de bronce
+  ctx.fillStyle = '#DAA520';
+  ctx.fillRect(x0 - 1, y0 + Math.round(ph * 0.24), pw + 2, Math.max(2, Math.round(pw * 0.45)));
+  ctx.restore();
+  return { x: sx, y: y0 + Math.round(ph * 0.28) };
+}
+
 function drawFisherKit(ctx, px, py, scale, opts) {
   try {
     const o = opts || {};
@@ -21704,29 +21917,46 @@ function drawFisherKit(ctx, px, py, scale, opts) {
     ctx.ellipse(corchoX, corchoY + s * 0.5, ringR, ringR * 0.45, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Caña curva (madera con flexión orgánica)
-    ctx.strokeStyle = '#8A6432';
-    ctx.lineWidth = Math.max(1.2, s * 0.65);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(manoX, manoY);
-    ctx.quadraticCurveTo(midX, midY, tipX, tipY);
-    ctx.stroke();
+    // Caña pixel-art curva con contorno oscuro (#24160E) y madera en 2 tonos
+    const rPx = Math.max(1, Math.round(s * 0.85));
+    const rSteps = Math.max(8, Math.ceil(Math.hypot(tipX - manoX, tipY - manoY) / Math.max(1, rPx * 0.8)));
+    ctx.fillStyle = '#24160E';
+    for (let i = 0; i <= rSteps; i++) {
+      const t = i / rSteps, it = 1 - t;
+      const rx = Math.round(it * it * manoX + 2 * it * t * midX + t * t * tipX);
+      const ry = Math.round(it * it * manoY + 2 * it * t * midY + t * t * tipY);
+      ctx.fillRect(rx - 1, ry - 1, rPx + 2, rPx + 2);
+    }
+    for (let i = 0; i <= rSteps; i++) {
+      const t = i / rSteps, it = 1 - t;
+      const rx = Math.round(it * it * manoX + 2 * it * t * midX + t * t * tipX);
+      const ry = Math.round(it * it * manoY + 2 * it * t * midY + t * t * tipY);
+      ctx.fillStyle = i < rSteps * 0.35 ? '#6B4622' : (i % 3 === 0 ? '#C29556' : '#956B38');
+      ctx.fillRect(rx, ry, rPx, rPx);
+    }
 
-    // Sedal con ligera catenaria
-    ctx.strokeStyle = 'rgba(240,246,255,0.75)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.quadraticCurveTo((tipX + corchoX) * 0.5 - dir * s * 0.8, (tipY + corchoY) * 0.5 + s * 1.5, corchoX, corchoY);
-    ctx.stroke();
+    // Sedal pixel-art fino con ligera catenaria
+    const lmX = (tipX + corchoX) * 0.5 - dir * s * 0.8;
+    const lmY = (tipY + corchoY) * 0.5 + s * 1.5;
+    const lSteps = Math.max(8, Math.ceil(Math.hypot(corchoX - tipX, corchoY - tipY) / 1.5));
+    ctx.fillStyle = 'rgba(238,244,250,0.85)';
+    for (let i = 0; i <= lSteps; i++) {
+      const t = i / lSteps, it = 1 - t;
+      const lx = Math.round(it * it * tipX + 2 * it * t * lmX + t * t * corchoX);
+      const ly = Math.round(it * it * tipY + 2 * it * t * lmY + t * t * corchoY);
+      ctx.fillRect(lx, ly, 1, 1);
+    }
 
-    // Corcho rojo + punta blanca
-    const bs = Math.max(2, Math.round(s * 1.1));
-    ctx.fillStyle = '#D8452E';
-    ctx.fillRect(Math.round(corchoX - bs / 2), Math.round(corchoY - bs / 2), bs, bs);
-    ctx.fillStyle = '#F7F4EA';
-    ctx.fillRect(Math.round(corchoX - bs / 2), Math.round(corchoY - bs / 2), bs, Math.max(1, Math.floor(bs * 0.45)));
+    // Corcho pixel-art con contorno oscuro, rojo y punta crema
+    const bs = Math.max(3, Math.round(s * 1.35));
+    const bx = Math.round(corchoX - bs / 2);
+    const by = Math.round(corchoY - bs / 2);
+    ctx.fillStyle = '#24160E';
+    ctx.fillRect(bx - 1, by - 1, bs + 2, bs + 2);
+    ctx.fillStyle = '#C93E2B';
+    ctx.fillRect(bx, by, bs, bs);
+    ctx.fillStyle = '#F5EFE2';
+    ctx.fillRect(bx, by, bs, Math.max(1, Math.floor(bs * 0.48)));
     ctx.restore();
   } catch (e) {}
 }
@@ -22948,9 +23178,10 @@ function render(frame = null) {
   // low-detail mode when zoomed out, or when camera is moving AND we're not close to the world
   // keep full detail when camera is near (avoid disappearing entities while panning/zooming close) (Adjusted thresholds)
   const fullSpriteDetail = pixiTerrainRenderer.isEnabled();
-  const lowDetail = zoom < 0.48;
-  const veryLowDetail = zoom < 0.30;
-  const terrainLowDetail = zoom < 0.82;
+  const _lodEnabled = !!(window.MESO_CONFIG && typeof window.MESO_CONFIG.isLodEnabled === 'function' && window.MESO_CONFIG.isLodEnabled());
+  const lowDetail = _lodEnabled && zoom < 0.48;
+  const veryLowDetail = _lodEnabled && zoom < 0.30;
+  const terrainLowDetail = _lodEnabled && zoom < 0.82;
   // ensure spatial index is up-to-date (rebuild only when necessary)
   try {
     if (window.SceneManager) {
@@ -24530,7 +24761,15 @@ function render(frame = null) {
   // El JUGADOR (con su caballo, si va montado, y su ropa/herramienta) NO se
   // filtra: se apunta a la cola de sprites nítidos con su clave de profundidad,
   // así que al vaciarla cae en el mismo sitio del orden pero sin pixelar.
-  const _pintarJugador = () => { try { drawPlayer(); updateAndDrawCarriedCritter(now); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); updateAndDrawAmbientBirds(now); } catch (e) {} };
+  const _pintarJugador = () => {
+    try {
+      // Garantiza que si el jugador llega a 0 HP por cualquier vía (cocodrilo, combate, hambre, etc.) muera siempre.
+      if (window._gameStarted && !editMode && ((typeof player.hp === 'number' && player.hp <= 0) || (typeof char !== 'undefined' && char && typeof char.hp === 'number' && char.hp <= 0))) {
+        if (!isPlayerDowned(now)) markPlayerDowned('Has caído en Mesopotamia');
+      }
+      drawPlayer(); updateAndDrawCarriedCritter(now); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); updateAndDrawAmbientBirds(now);
+    } catch (e) {}
+  };
   _entityList.forEach(ent => {
     if (!ent || ent === player || npcOcultoEnRefugio(ent)) return;
     if (ent.kind === 'player' && !ent.id) return;
@@ -25152,23 +25391,38 @@ function render(frame = null) {
       const drawHorse = () => drawAnimal(ctx, 'horse', cxH, cyH, anchoH, horseOptions);
       const horseBox = drawHorse();
       _occlusionSprites.set(ent, { ...horseBox, draw: drawHorse });
-      // Cuerda al poste si esta amarrado
+      // Cuerda pixel-art al poste si está amarrado o cerca de una casa (se ata automáticamente a un palo)
+      let tetherPost = null;
       if (ent.tethered) {
         const post = (window._hitchingPosts || []).reduce((best, p) => {
           const d = Math.hypot(p.col + 0.5 - ent.x, p.row + 0.5 - ent.y);
           return (!best || d < best.d) ? { p, d } : best;
         }, null);
-        if (post && post.d < 2.5) {
-          const pp = worldToScreen(post.p.col, post.p.row);
-          ctx.save();
-          ctx.strokeStyle = 'rgba(200,170,90,0.75)';
-          ctx.lineWidth = Math.max(1, tileSizeH * 0.035);
-          ctx.beginPath();
-          ctx.moveTo(cxH, cyH - tileSizeH * 0.5);
-          ctx.lineTo(pp.x + tileSizeH * 0.5, pp.y + tileSizeH * 0.22);
-          ctx.stroke();
-          ctx.restore();
+        if (post && post.d < 2.8) {
+          const pp = worldToScreen(post.p.col + 0.5, post.p.row + 0.5);
+          tetherPost = _drawPixelHitchingPost(ctx, pp.x, pp.y, tileSizeH);
         }
+      } else if (ent !== player._mount && (!ent._speedNow || ent._speedNow < 0.25)) {
+        // Comprobar si hay alguna casa/edificio cercano (<= 5.5 casillas)
+        let nearHouse = false;
+        try {
+          const bList = getBuildingRenderIndex();
+          for (let i = 0; i < bList.length; i++) {
+            const b = bList[i];
+            if (!b || b.type === 'sheepfold') continue;
+            const bx = (b.info && b.info.baseCol !== undefined ? b.info.baseCol : (b.col || 0)) + 1;
+            const by = (b.info && b.info.baseRow !== undefined ? b.info.baseRow : (b.row || 0)) + 1;
+            if (Math.hypot(bx - ent.x, by - ent.y) <= 5.5) { nearHouse = true; break; }
+          }
+        } catch (e) {}
+        if (nearHouse) {
+          const pOffX = (dir8H === 'w' || dir8H === 'nw' || dir8H === 'sw') ? -tileSizeH * 0.85 : tileSizeH * 0.85;
+          tetherPost = _drawPixelHitchingPost(ctx, cxH + pOffX, cyH, tileSizeH);
+        }
+      }
+      if (tetherPost) {
+        const neckOffX = (dir8H === 'w' || dir8H === 'nw' || dir8H === 'sw') ? -anchoH * 0.28 : anchoH * 0.28;
+        _drawPixelRope(ctx, cxH + neckOffX, cyH - anchoH * 0.42, tetherPost.x, tetherPost.y, tileSizeH * 0.16, Math.max(1.5, tileSizeH * 0.055), 0.96);
       }
       if (shouldShowEntityHealthBar(ent, now)) {
         const hpPctH = Math.max(0, (ent.hp || 0) / Math.max(1, ent.maxHp || 1));
@@ -27016,7 +27270,7 @@ function render(frame = null) {
     try { drawWorldMapDashboard(W, H); } catch (e) {}
   }
   // Aves en vuelo: SIEMPRE por encima de árboles, edificios y sprites del suelo
-  try { if (!window.currentInterior && !worldMapOverlayVisible) { drawFlyingBirdsOverlay(now); updateAndDrawThrownCritters(now); } } catch (e) {}
+  try { if (!window.currentInterior && !worldMapOverlayVisible) { drawFlyingBirdsOverlay(now); updateAndDrawThrownCritters(now); updateNpcRainReactions(now); } } catch (e) {}
   // Niebla de guerra: tapa lo no explorado (terreno, edificios y entidades)
   try { drawFogOfWar(now); } catch (e) {}
   // Anillo del último aviso pulsado: marca el lugar al que ha viajado la cámara.
@@ -27024,6 +27278,8 @@ function render(frame = null) {
   try { drawCloudOverlay(ctx, W, H, now); } catch (e) {}
   try { if (!window.currentInterior && !worldMapOverlayVisible) weather.drawOverlay(ctx, W, H, realDt); } catch (e) {}
   try { if (!window.currentInterior && !worldMapOverlayVisible) drawLightningBolts(ctx); } catch (e) {}
+  try { drawThrowAimOverlay(now); } catch (e) {}
+  try { drawZoomHudBar(now); } catch (e) {}
   camX -= _shakeOffX;
   camY -= _shakeOffY;
   // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
@@ -29853,17 +30109,33 @@ function createAbilityBarAndMissions() {
         const quickIcon = document.getElementById('equipped-item-hud-icon');
         const quickName = document.getElementById('equipped-item-hud-name');
         const quickDetail = document.getElementById('equipped-item-hud-detail');
-        if (quickIcon && quickIcon.dataset.item !== it) {
-          drawItemIcon(quickIcon.getContext('2d'), it, 36, 36);
-          quickIcon.dataset.item = it;
+        const isCritEq = typeof it === 'string' && it.startsWith('critter_');
+        const critSpecies = isCritEq ? it.slice(8) : null;
+        const critNames = { rabbit: 'Conejo', fox: 'Zorro', dog: 'Kidu', turtle: 'Tortuga', gazelle: 'Gacela', dove: 'Paloma', heron: 'Garza', falcon: 'Halcón' };
+        if (quickIcon && quickIcon.dataset.item !== String(it)) {
+          const qCtx = quickIcon.getContext('2d');
+          qCtx.clearRect(0, 0, 36, 36);
+          if (isCritEq) {
+            if (critSpecies === 'dove' || critSpecies === 'heron' || critSpecies === 'falcon') {
+              drawBird(qCtx, critSpecies, 18, 18, 28, { dir8: 'e', state: 'perched', phase01: 0 });
+            } else if (critSpecies === 'turtle' || critSpecies === 'gazelle') {
+              drawWildlife(qCtx, critSpecies, 18, 29, 28, { dir8: 'e', state: 'idle', phase01: 0 });
+            } else {
+              drawAnimal(qCtx, critSpecies, 18, 30, 30, { dir8: 'e', state: 'idle', phase01: 0 });
+            }
+          } else {
+            drawItemIcon(qCtx, it, 36, 36);
+          }
+          quickIcon.dataset.item = String(it);
         }
-        if (quickName) quickName.textContent = etiquetaBotin(it) || it;
+        const eqLabel = isCritEq ? (critNames[critSpecies] || 'Animal') : (etiquetaBotin(it) || it);
+        if (quickName) quickName.textContent = eqLabel;
         if (quickDetail) {
           quickDetail.textContent = it === 'makarov_pm'
             ? `${getMakarovClip()}/10 · ${inventory['makarov_ammo'] || 0} reserva`
-            : 'EQUIPADO';
+            : (isCritEq ? 'EN MANO · Q soltar' : 'EQUIPADO');
         }
-        quickEquip.title = `Objeto equipado: ${etiquetaBotin(it) || it}`;
+        quickEquip.title = `Objeto equipado: ${eqLabel}`;
       }
     }
     if (!it) {
@@ -29876,7 +30148,18 @@ function createAbilityBarAndMissions() {
     // draw a small canvas icon for equipped item
     const cv = document.createElement('canvas'); cv.width = 40; cv.height = 28; cv.style.width='40px'; cv.style.height='28px';
     const cctx = cv.getContext('2d');
-    drawItemIcon(cctx, it, 40, 28);
+    if (typeof it === 'string' && it.startsWith('critter_')) {
+      const sp = it.slice(8);
+      if (sp === 'dove' || sp === 'heron' || sp === 'falcon') {
+        drawBird(cctx, sp, 20, 14, 24, { dir8: 'e', state: 'perched', phase01: 0 });
+      } else if (sp === 'turtle' || sp === 'gazelle') {
+        drawWildlife(cctx, sp, 20, 24, 24, { dir8: 'e', state: 'idle', phase01: 0 });
+      } else {
+        drawAnimal(cctx, sp, 20, 25, 26, { dir8: 'e', state: 'idle', phase01: 0 });
+      }
+    } else {
+      drawItemIcon(cctx, it, 40, 28);
+    }
     if (icon) icon.appendChild(cv);
     if (label) {
       if (it === 'makarov_pm') {
@@ -29928,7 +30211,10 @@ function createAbilityBarAndMissions() {
     notify('Equipado: ' + itemId);
     return true;
   };
-  window.unequipItem = function() { player.equipped = null; updateEquippedUI(); notify('Desequipado'); };
+  window.unequipItem = function() {
+  if (window._carriedCritter) { dropCarriedCritter(); return; }
+  player.equipped = null; updateEquippedUI(); notify('Desequipado');
+};
 
   // initial render
   setTimeout(updateEquippedUI, 50);
@@ -31531,6 +31817,28 @@ function findEntityAtWorld(x, y) {
     }
   } catch (e) {}
 
+  // Detectar fauna silvestre y aves posadas como entidades interactuables con clic derecho
+  try {
+    const wl = window._mesoWildlife;
+    if (wl) {
+      for (const t of (wl.turtles || [])) {
+        if (!t._carried && Math.hypot(t.x - x, t.y - y) < 0.95) {
+          return { kind: 'wildlife', species: 'turtle', name: 'Tortuga del Éufrates', x: t.x, y: t.y, _critRef: t };
+        }
+      }
+      for (const g of (wl.gazelles || [])) {
+        if (!g._carried && Math.hypot(g.x - x, g.y - y) < 1.1) {
+          return { kind: 'wildlife', species: 'gazelle', name: 'Gacela de arena', x: g.x, y: g.y, _critRef: g };
+        }
+      }
+    }
+    const bird = _nearestInteractableBird(x, y, 1.0);
+    if (bird) {
+      const bNames = { dove: 'Paloma', heron: 'Garza', falcon: 'Halcón' };
+      return { kind: 'bird', species: bird.species, name: bNames[bird.species] || 'Ave', x: bird.x, y: bird.y, _critInfo: bird };
+    }
+  } catch (e) {}
+
   // check entities (resources/buildings placed as entities)
   try {
     // Use SceneManager spatial index when available for fast nearby entity lookup
@@ -31636,7 +31944,18 @@ function showEntityInfo(ent) {
       return;
     }
   } catch (e) {}
-  title.textContent = ent.name || (ent.kind === 'resource' ? ent.subtype : 'Entidad');
+  if (ent.kind === 'building') {
+    const bNames = {
+      house: 'Casa', house_isolated: 'Casa', house_small: 'Casa pequeña', house_large: 'Casa grande',
+      hut: 'Choza', market: 'Mercado', temple: 'Templo', granary: 'Granero',
+      sheepfold: 'Corral', well: 'Pozo', palace: 'Palacio', workshop: 'Taller',
+      wall: 'Muralla', wall_segment: 'Muralla', tower: 'Torre', bridge: 'Puente'
+    };
+    const bRaw = String(ent.type || '');
+    title.textContent = ent.name || bNames[bRaw] || bRaw.replace(/_/g, ' ') || 'Construcción';
+  } else {
+    title.textContent = ent.name || (ent.kind === 'resource' ? ent.subtype : 'Entidad');
+  }
   const lines = [];
   // header details
   if (ent.kind === 'resource') {
@@ -31682,9 +32001,15 @@ function showEntityInfo(ent) {
   } else {
     // rabbit, building or generic
     if (ent.kind === 'building') {
-      lines.push(`<div style="font-weight:700">Construcción</div>`);
-      lines.push(`<div>Tipo: ${ent.type}</div>`);
-      lines.push(`<div>Ubicación base: ${ent.baseCol}, ${ent.baseRow}</div>`);
+      const bNames = {
+        house: 'Casa', house_isolated: 'Casa', house_small: 'Casa pequeña', house_large: 'Casa grande',
+        hut: 'Choza', market: 'Mercado', temple: 'Templo', granary: 'Granero',
+        sheepfold: 'Corral', well: 'Pozo', palace: 'Palacio', workshop: 'Taller',
+        wall: 'Muralla', wall_segment: 'Muralla', tower: 'Torre', bridge: 'Puente'
+      };
+      const pretty = bNames[ent.type] || String(ent.type || '').replace(/_/g, ' ');
+      lines.push(`<div><b>Tipo:</b> ${pretty}</div>`);
+      lines.push(`<div><b>Ubicación:</b> ${ent.baseCol}, ${ent.baseRow}</div>`);
       if (ent.size) lines.push(`<div>Tamaño: ${ent.size.w}×${ent.size.h}</div>`);
     } else {
       lines.push(`<div style="font-weight:700">Animal</div>`);
@@ -31972,14 +32297,39 @@ function opcionesRuedaEntidad(ent) {
   } else if (ent.kind === 'horse' || ent.kind === 'mount') {
     opts.push({
       id: 'mount',
-      label: 'Montar',
+      label: estaMontado() ? 'Bajar' : 'Montar',
       icon: 'horse',
       run: () => {
         try {
-          if (typeof toggleMountHorse === 'function') toggleMountHorse(ent);
-          else notify('Acércate y pulsa E para montar.');
+          if (typeof interactWithHorse === 'function') interactWithHorse();
         } catch (e) {}
       }
+    });
+  } else if (ent.kind === 'resource') {
+    opts.push({
+      id: 'pickup',
+      label: 'Recoger',
+      icon: 'actions',
+      run: () => {
+        try {
+          if (typeof gatherResourceEntity === 'function') gatherResourceEntity(ent);
+          else if (typeof pickupResource === 'function') pickupResource(ent);
+          else if (typeof document !== 'undefined') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true }));
+        } catch (e) {}
+      }
+    });
+  } else if (ent.kind === 'bird' || ent.kind === 'wildlife' || ent.kind === 'rabbit' || ent.kind === 'fox') {
+    opts.push({
+      id: 'grab-critter',
+      label: 'Coger',
+      icon: 'actions',
+      run: () => { try { grabCritter(ent._critInfo || { kind: ent.kind, species: ent.species || ent.kind, ref: ent._critRef || ent, x: ex, y: ey }); } catch (e) {} }
+    });
+    opts.push({
+      id: 'interact-critter',
+      label: ent.species === 'falcon' ? 'Observar' : 'Alimentar',
+      icon: 'eye',
+      run: () => { try { interactWithWildlife(ent._critInfo || { kind: ent.kind, species: ent.species || ent.kind, ref: ent._critRef || ent, x: ex, y: ey }); } catch (e) {} }
     });
   } else if (ent.kind === 'tree') {
     opts.push({
@@ -32819,7 +33169,8 @@ function drawTreesVisible() {
   window._deferredForestTrees = [];
   const _treePlayerRow = Math.floor(player.y || 0);
   const fullSpriteDetail = pixiTerrainRenderer.isEnabled();
-  const veryLowDetail = zoom < 0.30;
+  const _lodEnabledTree = !!(window.MESO_CONFIG && typeof window.MESO_CONFIG.isLodEnabled === 'function' && window.MESO_CONFIG.isLodEnabled());
+  const veryLowDetail = _lodEnabledTree && zoom < 0.30;
   let entityTreeCells = window._entityTreeCells;
   const shouldRebuildTreeCells =
     !entityTreeCells ||
@@ -33316,7 +33667,8 @@ function enableFloatingBehavior(el) {
     body = document.createElement('div');
     body.className = 'floating-body';
     // move existing children (except header) into body
-    const nodes = Array.from(el.children).filter(c => !c.classList || !c.classList.contains('floating-header'));
+    el.querySelectorAll('.ui-close-btn').forEach(b => b.remove());
+  const nodes = Array.from(el.children).filter(c => !c.classList || !c.classList.contains('floating-header'));
     nodes.forEach(n => body.appendChild(n));
     el.appendChild(body);
   }
@@ -36462,19 +36814,22 @@ function colarMisionEnDialogo(npc, dlg) {
     let mission = null;
     try {
       const est = stealth.estado();
-      if (est && !est.sigilo && stealth.zona()) mission = stealth.prepararMision({});
+      if (est && !est.sigilo && stealth.zona() && Math.random() < 0.28) mission = stealth.prepararMision({});
     } catch (e) {}
     if (!mission) {
       if (!isSideMissionEligibleNpc(npc)) return false;
       if (hasActiveSideMissionFromNpc(npc.id)) return false;
       if (npc._sideMissionRejectedUntil && Date.now() < npc._sideMissionRejectedUntil) return false;
-      if (npc._missionPitchedAt && (Date.now() - npc._missionPitchedAt) < 8 * 60 * 1000) return false;
-      const trustChance = Math.max(0, confianzaNpc(npc)) * 0.01;
-      if (Math.random() > 0.72 + trustChance) return false;
+      if (npc._missionPitchedAt && (Date.now() - npc._missionPitchedAt) < 10 * 60 * 1000) return false;
+      // Enfriamiento global para que hablar con varios vecinos seguidos no llene de misiones
+      if (window._lastSideMissionOfferAt && (Date.now() - window._lastSideMissionOfferAt) < 90000) return false;
+      const trustChance = Math.min(0.15, Math.max(0, confianzaNpc(npc)) * 0.008);
+      if (Math.random() > 0.22 + trustChance) return false;
       mission = window._sideMissionOffers[npc.id] || createSecondaryMissionForNpc(npc);
     }
     window._sideMissionOffers[npc.id] = mission;
     npc._missionPitchedAt = Date.now();
+    window._lastSideMissionOfferAt = Date.now();
     const nombre = npc.name || 'El vecino';
 
     // El texto del encargo ya viene con adornos («…» y «— Nombre») según de dónde
@@ -36682,21 +37037,57 @@ function respuestaSegunRelacion(npc, tone, respuesta) {
   return respuesta;
 }
 
+function _reaccionFisicaDialogo(npc, tone) {
+  if (!npc) return;
+  const now = Date.now();
+  const map = {
+    friendly:   { npc: 'wave',  pl: 'wave',  ms: 1700, fx: '♥',    col: '#F29898' },
+    helpful:    { npc: 'cheer', pl: 'bow',   ms: 1900, fx: '★',    col: '#FFD25A' },
+    curious:    { npc: 'think', pl: 'look',  ms: 1800, fx: '?',    col: '#9FD3FF' },
+    assertive:  { npc: 'point', pl: 'point', ms: 1600, fx: '!',    col: '#F5C469' },
+    joke:       { npc: 'laugh', pl: 'laugh', ms: 2100, fx: 'JAJA', col: '#FFE8A0' },
+    aggressive: { npc: 'point', pl: 'point', ms: 1700, fx: '💢',   col: '#FF7A6A', shake: true },
+    gift:       { npc: 'bow',   pl: 'wave',  ms: 2100, fx: '♥ +6', col: '#7EFF9A' },
+    rumor:      { npc: 'look',  pl: 'think', ms: 2000, fx: '...',  col: '#D8C8F0' },
+    trade:      { npc: 'clap',  pl: 'wave',  ms: 1700, fx: '◈',    col: '#E8C56E' },
+  };
+  const cfg = map[tone] || map.friendly;
+  const ex = (typeof npc.x === 'number') ? npc.x : (npc.col || 0);
+  const ey = (typeof npc.y === 'number') ? npc.y : (npc.row || 0);
+  const side = (typeof player !== 'undefined' && player && player.x >= ex) ? 1 : -1;
+  try {
+    if (typeof player !== 'undefined' && player) {
+      npc.dir = player.x < ex ? 'left' : 'right';
+      player.dir = ex < player.x ? 'left' : 'right';
+      player._pose = { name: cfg.pl, until: now + Math.min(1300, cfg.ms), ms: Math.min(1300, cfg.ms), side: -side };
+    }
+    npc._pose = { name: cfg.npc, until: now + cfg.ms, ms: cfg.ms, side };
+    if (cfg.shake) npc._fxShake = { born: now, ms: 260 };
+    if (window.spawnFloatingText) {
+      window.spawnFloatingText(ex + 0.5, ey - 0.65, cfg.fx, { color: cfg.col, force: true, life: 1350 });
+    }
+  } catch (e) {}
+}
+
 function aplicarConsecuenciaConversacion(npc, tone, text) {
   const id = String((npc && npc.id) || 'npc');
   const type = String((npc && npc.npcType) || 'villager');
   const effects = {
-    friendly: { reputation: 2, trust: 2 },
-    helpful: { reputation: 3, trust: 3 },
-    curious: { reputation: 1, trust: 1 },
-    assertive: { reputation: 0, trust: 1 },
-    joke: { reputation: 1, trust: 1 },
-    aggressive: { reputation: -5, trust: -4 }
+    friendly:   { reputation: 2,  trust: 2 },
+    helpful:    { reputation: 3,  trust: 3 },
+    curious:    { reputation: 1,  trust: 1 },
+    assertive:  { reputation: 0,  trust: 1 },
+    joke:       { reputation: 1,  trust: 1 },
+    aggressive: { reputation: -5, trust: -4 },
+    gift:       { reputation: 6,  trust: 6 },
+    rumor:      { reputation: 1,  trust: 1 },
+    trade:      { reputation: 2,  trust: 2 },
   };
   const effect = effects[tone] || effects.friendly;
   const before = actitudNpc(npc);
   cambiarReputacionNpc(npc, effect.reputation, effect.trust);
-  window._npcInteractions[id] = window._npcInteractions[id] || { cordial: 0, joke: 0, aggressive: 0, helpful: 0, curious: 0, assertive: 0 };
+  _reaccionFisicaDialogo(npc, tone);
+  window._npcInteractions[id] = window._npcInteractions[id] || { cordial: 0, joke: 0, aggressive: 0, helpful: 0, curious: 0, assertive: 0, gift: 0, rumor: 0, trade: 0 };
   const counter = tone === 'friendly' ? 'cordial' : tone;
   window._npcInteractions[id][counter] = (Number(window._npcInteractions[id][counter]) || 0) + 1;
   recordarInteraccionNpc(npc, tone, text);
@@ -36803,6 +37194,56 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
         decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta);
       }
     }));
+    // Interacciones contextuales extra para dar variedad real al diálogo
+    const extras = [];
+    let wid = 'clear';
+    try { wid = (weather && weather.state && weather.state().id) || 'clear'; } catch (e) {}
+    if (wid === 'rain' || wid === 'storm' || wid === 'drizzle') {
+      extras.push({
+        text: wid === 'storm' ? '¡Menuda tormenta! ¿Tienes cobijo?' : '¿Crees que escampará pronto?',
+        tone: 'rumor',
+        respuesta: wid === 'storm'
+          ? '«¡Los dioses braman sobre el Éufrates! Quédate cerca de los muros de adobe.»'
+          : '«Cuando las nubes bajan así, el río crece. Al menos la cebada lo agradecerá.»'
+      });
+    }
+    if ((inventory.food || 0) > 0 && attitude !== 'hostile') {
+      extras.push({
+        text: 'Toma un poco de comida.',
+        tone: 'gift',
+        before: () => {
+          inventory.food = Math.max(0, (inventory.food || 0) - 1);
+          try { if (window.MesoNaram && window.MesoNaram.recordEvent) window.MesoNaram.recordEvent(npc, 'helped', { reason: 'gift_food' }); } catch (e) {}
+          try { updateUI(); } catch (e) {}
+        },
+        respuesta: '«¿Para mí? ¡Que Enlil bendiga tu mesa! No lo olvidaré.»'
+      });
+    }
+    const rumors = [
+      '«Dicen que los cocodrilos del Éufrates están más bravos esta semana… no te metas sin mirar.»',
+      '«Vi una bandada enorme de palomas posándose en la plaza. Dicen que trae buena cosecha.»',
+      '«Al este andan pastando gacelas de arena. Si corres hacia ellas se esfuman en un suspiro.»',
+      '«Ayer hubo una trifulca en el mercado por el precio del aceite. ¡Vaya espectáculo!»',
+      '«Si lanzas un conejo delante de los vecinos, no te extrañes si te llaman loco…»'
+    ];
+    extras.push({
+      text: '¿Algún rumor por la ciudad?',
+      tone: 'rumor',
+      respuesta: rumors[(Number(dlg._dialogueVariant || 0) + (npc.name ? npc.name.length : 0)) % rumors.length]
+    });
+    if (extras.length) {
+      const pick = extras[(Number(dlg._dialogueVariant || 0)) % extras.length];
+      options.push({
+        num: options.length + 1,
+        text: pick.text,
+        tone: pick.tone,
+        action: () => {
+          if (typeof pick.before === 'function') pick.before();
+          dlg._choiceTone = pick.tone;
+          decirDelJugadorYResponder(dlg, npc, pick.text, pick.respuesta);
+        }
+      });
+    }
     if (window.MesoNaram && window.MesoNaram.enabled()) {
       options.push({
         num: options.length + 1,
@@ -37880,9 +38321,11 @@ function ensureCloudSheets() {
   CLOUD_SHEET_CACHE.loading = true;
   const paths = [
     cloudAssetUrl('data/misc/nubes1.png'),
-    cloudAssetUrl('data/misc/nubes2.webp')
+    cloudAssetUrl('data/misc/nubes2.webp'),
+    cloudAssetUrl('data/misc/nubes3.png')
   ];
   let pending = paths.length;
+  const keys = ['a', 'b', 'storm'];
   const finish = () => {
     pending--;
     if (pending === 0) {
@@ -37891,28 +38334,30 @@ function ensureCloudSheets() {
       if (!CLOUD_SHEET_CACHE.loaded) {
         CLOUD_SHEET_CACHE.nextAttemptAt = Date.now() + 1500;
       } else {
-        // La primera composición escala dos PNG de 1-2,5 MB. Se hace durante
-        // la carga, fuera de un frame de zoom, usando el destino real del lienzo.
+        // La primera composición escala las texturas de nubes fuera de un frame de zoom.
         setTimeout(() => {
-          try { composeCloudFrame(anchoVista(), altoVista(), Date.now(), 1, 1 - ZOOM_MIN / 0.72); } catch (e) {}
+          try { composeCloudFrame(anchoVista(), altoVista(), Date.now(), 1, 1 - ZOOM_MIN / 0.72, false); } catch (e) {}
         }, 0);
       }
     }
   };
   for (let i = 0; i < paths.length; i++) {
     const img = new Image();
-    img.onload = () => { CLOUD_SHEET_CACHE[i ? 'b' : 'a'] = img; finish(); };
+    img.onload = () => { CLOUD_SHEET_CACHE[keys[i]] = img; finish(); };
     img.onerror = finish;
     img.src = paths[i];
   }
 }
 
-function composeCloudFrame(W, H, now, strength, zoomFar) {
+function composeCloudFrame(W, H, now, strength, zoomFar, isStorm) {
   if (!CLOUD_SHEET_CACHE.loaded) return null;
   const t = Number(now) || Date.now();
   const a = CLOUD_SHEET_CACHE.a;
   const b = CLOUD_SHEET_CACHE.b;
-  const coverScale = Math.max(W / (a.naturalWidth || a.width), H / (a.naturalHeight || a.height));
+  const stormImg = CLOUD_SHEET_CACHE.storm;
+  const useStormOnly = !!(isStorm && stormImg);
+  const refImg = useStormOnly ? stormImg : a;
+  const coverScale = Math.max(W / (refImg.naturalWidth || refImg.width), H / (refImg.naturalHeight || refImg.height));
   const displayScale = 1.18 + zoomFar * 0.48;
   const drawW = (a.naturalWidth || a.width) * coverScale * displayScale;
   const drawH = (a.naturalHeight || a.height) * coverScale * displayScale;
@@ -37943,6 +38388,13 @@ function composeCloudFrame(W, H, now, strength, zoomFar) {
     cg.globalCompositeOperation = 'source-over';
     cg.imageSmoothingEnabled = true;
     cg.imageSmoothingQuality = 'high';
+  if (useStormOnly) {
+    // Nubes exclusivas de tormenta (nubes3.png): menos transparentes y más dramáticas
+    const panS = Math.sin(t * 0.000065) * drawW * 0.045;
+    const yDriftS = Math.sin(t * 0.00016) * H * 0.018;
+    cg.globalAlpha = Math.min(0.98, strength * 0.96);
+    cg.drawImage(stormImg, (W - drawW) * 0.5 + panS, (H - drawH) * 0.5 + yDriftS, drawW, drawH);
+  } else {
     const phase = (t * 0.000018) % (Math.PI * 2);
     const blendA = 0.50 + 0.50 * Math.sin(phase);
     const blendB = 1 - blendA;
@@ -37953,6 +38405,7 @@ function composeCloudFrame(W, H, now, strength, zoomFar) {
     cg.drawImage(a, (W - drawW) * 0.5 + panA, (H - drawH) * 0.5 + yDrift, drawW, drawH);
     cg.globalAlpha = strength * (0.30 + blendB * 0.18);
     cg.drawImage(b, (W - drawW) * 0.5 + panB, (H - drawH) * 0.5 - yDrift * 0.55, drawW, drawH);
+  }
     cg.restore();
   }
   return cloudFrame;
@@ -37964,10 +38417,13 @@ function drawCloudOverlay(drawCtx, W, H, now) {
   if (climate.cloud < 0.08 && climate.fog < 0.05) return;
   ensureCloudSheets();
   const zoomDistance = Math.max(0, Math.min(1, (0.95 - zoom) / 0.65));
-  const closeView = 0.12 + zoomDistance * 0.88;
+  const isStorm = climate.id === 'storm';
+  const closeView = (isStorm || climate.id === 'rain')
+    ? (0.26 + zoomDistance * 0.74)
+    : (0.12 + zoomDistance * 0.88);
   const strength = Math.max(0, Math.min(1, climate.cloud * closeView));
   if (strength <= 0) return;
-  const cloudFrame = composeCloudFrame(W, H, now, strength, zoomDistance);
+  const cloudFrame = composeCloudFrame(W, H, now, strength, zoomDistance, isStorm);
   if (!cloudFrame) return;
 
   drawCtx.save();
@@ -38428,26 +38884,17 @@ function dibujarCuerda(ctx) {
   } else {
     end = { x: Number(window._mouseCanvasX) || origin.x, y: Number(window._mouseCanvasY) || origin.y };
   }
+  _drawPixelRope(ctx, origin.x, origin.y, end.x, end.y, 12, 2, _lasso.target ? 1 : 0.72);
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = _lasso.target ? '#E8C78D' : 'rgba(232,199,141,0.72)';
-  ctx.lineWidth = 2.2;
-  ctx.setLineDash(_lasso.aiming ? [6, 5] : []);
-  ctx.beginPath();
-  ctx.moveTo(origin.x, origin.y);
-  const bendX = (origin.x + end.x) * 0.5;
-  const bendY = Math.max(origin.y, end.y) + 12;
-  ctx.quadraticCurveTo(bendX, bendY, end.x, end.y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = '#F6D99F';
-  ctx.shadowColor = 'rgba(255,220,150,0.5)';
-  ctx.shadowBlur = 8;
-  ctx.beginPath();
-  ctx.arc(end.x, end.y, _lasso.target ? 4 : 3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.shadowBlur = 0;
+  // Nudo / lazo pixel-art en el extremo de la cuerda
+  ctx.fillStyle = '#24160E';
+  ctx.fillRect(Math.round(end.x - 4), Math.round(end.y - 4), 8, 8);
+  ctx.fillStyle = '#D4B072';
+  ctx.fillRect(Math.round(end.x - 3), Math.round(end.y - 3), 6, 6);
+  ctx.fillStyle = '#24160E';
+  ctx.fillRect(Math.round(end.x - 1), Math.round(end.y - 1), 2, 2);
+  ctx.restore();
+  ctx.save();
   if (_lasso.aiming) {
     ctx.fillStyle = 'rgba(12,16,21,0.88)';
     ctx.strokeStyle = 'rgba(227,201,140,0.5)';
@@ -38504,6 +38951,10 @@ function perroPuedeRecibirRuta() {
 }
 
 function iniciarTrazoConRaton(mx, my, opts) {
+  // Para lanzar piedras o bichos se usa el nuevo apuntado con flecha y cámara lenta (sin trazo antiguo)
+  if ((!opts || opts.modoForzado !== 'kidu') && (window._carriedCritter || (typeof _isHoldingStone === 'function' && _isHoldingStone()))) {
+    return false;
+  }
   // Motivo por el que no se puede empezar a trazar: se deja en `window._trazoDiag`
   // para poder diagnosticarlo sin adivinar (misma idea que `_growBlockReason`).
   const diag = (motivo) => { try { window._trazoDiag = { motivo, at: Date.now() }; } catch (e) {} return false; };
@@ -38957,7 +39408,7 @@ canvas.addEventListener('mousemove', e => {
   if (isZooming) {
     markCameraInput();
     const delta = zoomStartY - e.clientY;
-    zoom = Math.max(getEffectiveMinZoom(), Math.min(ZOOM_MAX, zoomStart * (1 + delta * 0.005)));
+    zoom = Math.max(getEffectiveMinZoom(), Math.min(getEffectiveMaxZoom(), zoomStart * (1 + delta * 0.005)));
     // El bucle de render suaviza `targetZoom`; si no se sincroniza aquí, cada
     // movimiento del botón derecho era peleado por un objetivo anterior de la
     // rueda y el zoom alternaba entre dos valores.
@@ -39619,7 +40070,7 @@ canvas.addEventListener('wheel', (ev) => {
   // adjust target zoom factor (do not apply instantly)
   const delta = ev.deltaY;
   const factor = delta > 0 ? 0.92 : 1.08;
-  const newTarget = Math.max(getEffectiveMinZoom(), Math.min(ZOOM_MAX, targetZoom * factor));
+  const newTarget = Math.max(getEffectiveMinZoom(), Math.min(getEffectiveMaxZoom(), targetZoom * factor));
   if (Math.abs(newTarget - targetZoom) < 0.0001) return;
   // El zoom se ancla EXACTAMENTE al punto del mundo que hay bajo el cursor: aquí
   // sólo se guarda ese punto, y `render()` recoloca la cámara cada fotograma con
@@ -39817,8 +40268,8 @@ function setEditMode(enabled) {
     // sigue al cursor. Para fijarla en el personaje se pulsa T (o el botón
     // «Ir a jugador»).
     // Zoom in to show terrain detail (if currently zoomed out)
-    if (zoom < 1.0) {
-      targetZoom = 1.2;
+    if (zoom < 1.8) {
+      targetZoom = 2.2;
     }
   } else {
     // Returning to edit mode — release camera follow so user can pan freely
@@ -40122,6 +40573,13 @@ document.addEventListener('keydown', e => {
       return;
     }
   }
+  if (e.key && e.key.toLowerCase() === 'q' && !window._activeDialogue && !editMode && !worldMapOverlayVisible) {
+    if (window._carriedCritter || player.equipped) {
+      try { window.unequipItem(); } catch (_) {}
+      e.preventDefault();
+      return;
+    }
+  }
   if (e.key && e.key.toLowerCase() === 'm') {
     worldMapOverlayVisible = !worldMapOverlayVisible;
     if (worldMapOverlayVisible) {
@@ -40235,13 +40693,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
-  // Space: pause / resume
-  if (e.code === 'Space' && !editMode && window._gameStarted) {
-    window._timeScale = (window._timeScale === 0) ? 1 : 0;
-    try { if (window._refreshTimeWidget) window._refreshTimeWidget(); } catch (_) {}
-    e.preventDefault();
-    return;
-  }
+  // Space se reserva para saltar / dolphin dive (la pausa ya no secuestra la tecla Space).
   // Escape cancela el trazo en curso (lanzamiento o ruta del perro) ANTES de
   // abrir el menú de pausa: si no, dibujar una línea y querer dejarlo a medias
   // abría el menú encima.
@@ -40278,6 +40730,7 @@ document.addEventListener('keydown', e => {
     }
   }
   if (!editMode && e.key && e.key.toLowerCase() === 'k') {
+    if (e.repeat) { e.preventDefault(); return; }
     openPetRadialMenu();
     e.preventDefault();
     return;
@@ -40360,15 +40813,28 @@ document.addEventListener('keydown', e => {
   if (_MOVE_CODES.has(e.code)) {
     keyboardKeyState[e.code] = true;
     refreshMovementKey(e.code);
-    // Jump: Space pressed while player is on ground, not downed, not in extended water
+    // Jump & Dolphin Dive: Space twice while sprinting launches a belly-flop dive!
     if (e.code === 'Space' && !editMode && !worldMapOverlayVisible) {
       try {
         const now2 = Date.now();
         const pCol = Math.floor(player.x), pRow = Math.floor(player.y);
         const inDeepWater = isWaterCell(pCol, pRow);
-        if (!isPlayerDowned(now2) && !inDeepWater && !(player._jumpUntil && player._jumpUntil > now2)) {
-          player._jumpUntil = now2 + 380;
-          try { sfx('jump', { volume: 0.55 }); } catch (_js) {}
+        const sinceLast = now2 - (player._lastSpaceJumpAt || 0);
+        const runningFast = !!player._isSprinting || (player._moveSpeed && player._moveSpeed > 2.2);
+        if (!isPlayerDowned(now2) && !inDeepWater && !estaMontado()) {
+          if (runningFast && sinceLast > 60 && sinceLast < 360 && !(player._dolphinDive && player._dolphinDive.until > now2)) {
+            const [dvx, dvy] = _playerDir8Vec();
+            player._dolphinDive = { startedAt: now2, until: now2 + 640, dur: 640, dirX: dvx, dirY: dvy, speed: 6.2, dusted: false };
+            player._jumpUntil = now2 + 640;
+            player._lastSpaceJumpAt = 0;
+            try { setPlayerPose('jump', 640); } catch (_dp) {}
+            try { spawnFloatingText(player.x, player.y - 0.85, '¡Plancha!', { color: '#FFE8A0', force: true, life: 900 }); } catch (_df) {}
+            try { sfx('jump', { volume: 0.72 }); } catch (_js) {}
+          } else if (!(player._jumpUntil && player._jumpUntil > now2)) {
+            player._jumpUntil = now2 + 380;
+            player._lastSpaceJumpAt = now2;
+            try { sfx('jump', { volume: 0.55 }); } catch (_js) {}
+          }
         }
       } catch (_je) {}
       e.preventDefault();
@@ -40381,6 +40847,18 @@ document.addEventListener('keyup', e => {
     return;
   }
   try { observatory.manejarTeclaSoltada(e); } catch (err) {}
+  if (e.key && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'v')) {
+    const lk = e.key.toLowerCase();
+    if (window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isEntityWheelOpen && window.MESO_PIXI_HUD.isEntityWheelOpen() && window._pixiWheelKey === lk) {
+      if (!window._pixiWheelInSubmenu) {
+        window.MESO_PIXI_HUD.confirmEntityWheel();
+        window._pixiWheelKey = null;
+        window._pixiWheelInSubmenu = false;
+      }
+      e.preventDefault();
+      return;
+    }
+  }
   if (e.key && e.key.toLowerCase() === 'k') {
     if (petRadialMenuActive) {
       if (petRadialMenuMode === 'play') {
@@ -41441,6 +41919,7 @@ function tryInteractNearbyBird() {
 }
 
 function updateAndDrawAmbientBirds(now) {
+  if (window.MESO_CONFIG && window.MESO_CONFIG.get('gameplay.ambient_birds', true) === false) return;
   if (window.currentInterior || editMode || worldMapOverlayVisible) return;
   if ((window._currentEpoch || 'mesopotamia') === 'urss') return;
   const dt = Math.min(0.08, Math.max(0.008, (now - (window._ambientBirdsLastMs || now)) / 1000));
@@ -41592,6 +42071,7 @@ function updateAndDrawAmbientBirds(now) {
 
   // 2. Halcones planeando en círculos (bajan de vez en cuando a posarse)
   for (const fc of st.falcons) {
+    if (fc._carried || fc._dead) continue;
     if (!fc.flightPhase) {
       fc.flightPhase = 'fly';
       fc.cruiseAlt = fc.alt;
@@ -41640,7 +42120,7 @@ function updateAndDrawAmbientBirds(now) {
 
   // 3. Palomas posadas (puedes acercarte despacio e interactuar con E; si corres huyen!)
   for (const b of st.perched) {
-    if (b.state === 'carried') continue;
+    if (b.state === 'carried' || b.state === 'dead') continue;
     if (b.state === 'perched') {
       const dist = Math.hypot(b.x - px, b.y - py);
       if (isSprinting && dist < 1.55 && !(b.tamedUntil && now < b.tamedUntil)) {
@@ -41674,22 +42154,8 @@ function updateAndDrawAmbientBirds(now) {
     }
   }
 
-  // 4. Aviso discreto [E] sobre el ave posada más cercana
-  const near = _nearestInteractableBird(px, py, 2.4);
-  if (near) {
-    const p = worldToScreen(near.x, near.y);
-    const label = near.species === 'falcon' ? '[E] Observar' : '[E] Alimentar';
-    ctx.save();
-    ctx.font = `bold ${Math.max(10, Math.round(ts * 0.25))}px Georgia, serif`;
-    ctx.textAlign = 'center';
-    const tw = ctx.measureText(label).width;
-    const bx = Math.round(p.x), by = Math.round(p.y - ts * 0.62);
-    ctx.fillStyle = 'rgba(20,16,10,0.78)';
-    ctx.fillRect(Math.round(bx - tw / 2 - 5), by - 11, Math.round(tw + 10), 15);
-    ctx.fillStyle = '#FFE8A0';
-    ctx.fillText(label, bx, by);
-    ctx.restore();
-  }
+  // La interacción con fauna silvestre y aves ahora vive en la rueda radial (clic derecho / K).
+
 }
 
 // ── COGER, LLEVAR Y LANZAR ANIMALES (rueda radial de click derecho) ─────────
@@ -41749,6 +42215,25 @@ function findNearestGrabbableCritter(maxDist) {
   return best;
 }
 
+function interactWithWildlife(target) {
+  if (!target) return false;
+  const now = Date.now();
+  try {
+    player._pose = { name: 'pet', until: now + 900, ms: 900, side: target.x >= player.x ? 1 : -1 };
+  } catch (e) {}
+  if (target.kind === 'bird') return tryInteractNearbyBird();
+  if (target.kind === 'dog') { try { runPetDogAction('pet'); } catch (e) {} return true; }
+  const names = { rabbit: 'el conejo', fox: 'el zorro', gazelle: 'la gacela', turtle: 'la tortuga' };
+  const label = `¡Acaricias y alimentas a ${names[target.species] || 'el animal'}!`;
+  try { spawnFloatingText(target.x, target.y - 0.55, label, { color: '#FFE8A0', force: true }); } catch (e) {}
+  try { spawnFloatingText(target.x, target.y - 0.9, '♥', { color: '#F29898', force: true, life: 1400 }); } catch (e) {}
+  if (target.ref) {
+    target.ref.tamedUntil = now + 18000;
+    target.ref.happyUntil = now + 2200;
+  }
+  return true;
+}
+
 function grabCritter(target) {
   if (!target || window._carriedCritter) return false;
   const now = Date.now();
@@ -41773,7 +42258,12 @@ function grabCritter(target) {
     species: target.species,
     ref: target.ref,
     grabbedAt: now,
+    prevEquipped: typeof player.equipped === 'string' ? player.equipped : null
   };
+  try {
+    player.equipped = 'critter_' + target.species;
+    if (typeof updateEquippedUI === 'function') updateEquippedUI();
+  } catch (e) {}
   try { setPlayerPose('lift', 700); } catch (e) {}
   const nameMap = { rabbit: 'al conejo', fox: 'al zorro', dog: 'a Kidu', turtle: 'a la tortuga', gazelle: 'a la gacela', dove: 'a la paloma', heron: 'a la garza', falcon: 'al halcón' };
   try { spawnFloatingText(player.x, player.y - 0.8, `¡Coges ${nameMap[target.species] || 'al animal'}!`, { color: '#FFE8A0', force: true }); } catch (e) {}
@@ -41824,15 +42314,25 @@ function dropCarriedCritter() {
   const ny = Math.max(2, Math.min(ROWS - 2, player.y + dy * 0.9));
   _releaseCarriedRef(c, nx, ny, false);
   window._carriedCritter = null;
-  try { spawnFloatingText(nx, ny - 0.4, 'Lo dejas en el suelo.', { color: '#D8D0C0', force: true }); } catch (e) {}
+  try {
+    player.equipped = c.prevEquipped || null;
+    if (typeof updateEquippedUI === 'function') updateEquippedUI();
+  } catch (e) {}
+  try { spawnFloatingText(nx, ny - 0.4, 'Lo dejas ir.', { color: '#D8D0C0', force: true }); } catch (e) {}
   return true;
 }
 
-function throwCarriedCritter() {
+function throwCarriedCritter(dirX, dirY, power) {
   const c = window._carriedCritter;
   if (!c) return false;
-  const [dx, dy] = _playerDir8Vec();
-  const speed = c.species === 'turtle' ? 5.6 : (c.species === 'dog' ? 6.2 : 7.0);
+  const p = (typeof power === 'number') ? Math.max(0.18, Math.min(1, power)) : 0.72;
+  const d = (typeof dirX === 'number' && typeof dirY === 'number') ? [dirX, dirY] : _playerDir8Vec();
+  const len = Math.hypot(d[0], d[1]) || 1;
+  const dx = d[0] / len, dy = d[1] / len;
+  const baseSpeed = c.species === 'turtle' ? 5.2 : (c.species === 'dog' ? 5.8 : 6.6);
+  const speed = baseSpeed * (0.45 + p * 1.15);
+  const spinSign = Math.random() < 0.5 ? 1 : -1;
+  const spin = spinSign * (3.2 + Math.random() * 11.5) * (0.65 + p * 0.65);
   window._thrownCritters.push({
     kind: c.kind,
     species: c.species,
@@ -41842,24 +42342,460 @@ function throwCarriedCritter() {
     z: 1.05,
     vx: dx * speed,
     vy: dy * speed,
-    vz: 5.0,
-    rot: 0,
-    spin: (dx >= 0 ? 1 : -1) * 9.5,
+    vz: 2.8 + p * 4.2,
+    rot: (Math.random() - 0.5) * 0.6,
+    spin,
+    power: p,
     bounced: false,
     startedAt: Date.now(),
   });
   window._carriedCritter = null;
+  try {
+    player.equipped = c.prevEquipped || null;
+    if (typeof updateEquippedUI === 'function') updateEquippedUI();
+  } catch (e) {}
   try { setPlayerPose('throw', 450); } catch (e) {}
   const quips = ['¡A volar!', '¡YEET!', '¡Allá va!', '¡Piuuu!'];
   try { spawnFloatingText(player.x, player.y - 1.0, quips[Math.floor(Math.random() * quips.length)], { color: '#FFD25A', force: true }); } catch (e) {}
+  try { notifyNpcsOfThrownCritter(c.species, player.x, player.y, 'launch'); } catch (e) {}
   return true;
+}
+
+// ── APUNTADO CON FLECHA DE POTENCIA, CÁMARA LENTA Y TINTE GRIS-AZULADO ──────
+window._throwAim = null;
+
+function _endThrowAim() {
+  const backup = window._throwAim && window._throwAim.prevScale;
+  window._throwAim = null;
+  window._timeScale = (typeof backup === 'number' && backup > 0.25) ? backup : 1.0;
+  try { if (canvas) canvas.style.filter = ''; } catch (e) {}
+}
+
+function _isHoldingStone() {
+  try {
+    const eq = (typeof player !== 'undefined' && player) ? player.equipped : null;
+    if (!eq) return false;
+    const id = typeof eq === 'string' ? eq : String(eq.id || eq.name || '');
+    return /^(stone|rock)$/i.test(id) || /piedra|stone|rock/i.test(id);
+  } catch (e) { return false; }
+}
+
+function _throwFlightDistanceTiles(mode, power, species) {
+  const p = Math.max(0.18, Math.min(1, power || 0.5));
+  const g = 14.5;
+  const isCrit = mode === 'critter';
+  const baseSpeed = isCrit ? (species === 'turtle' ? 5.2 : (species === 'dog' ? 5.8 : 6.6)) : 0;
+  const speed = isCrit ? baseSpeed * (0.45 + p * 1.15) : (3.8 + p * 8.2);
+  const vz = isCrit ? (2.8 + p * 4.2) : (2.6 + p * 4.4);
+  const z0 = isCrit ? 1.05 : 0.9;
+  const tFlight = (vz + Math.sqrt(vz * vz + 2 * g * z0)) / g;
+  return speed * tFlight;
+}
+
+function startThrowAim(mode) {
+  const m = mode === 'critter' ? 'critter' : 'stone';
+  if (m === 'critter' && !window._carriedCritter) return false;
+  if (m === 'stone' && !_isHoldingStone()) return false;
+  const prevScale = (window._timeScale && window._timeScale > 0.25) ? window._timeScale : 1.0;
+  const [vx, vy] = _playerDir8Vec();
+  window._throwAim = {
+    mode: m,
+    dragging: false,
+    dirX: vx,
+    dirY: vy,
+    power: 0.45,
+    prevScale,
+    startedAt: Date.now(),
+  };
+  window._timeScale = 0.14;
+  try {
+    if (canvas) canvas.style.cursor = 'crosshair';
+  } catch (e) {}
+  return true;
+}
+
+function _launchThrownStone(dirX, dirY, power) {
+  const p = Math.max(0.18, Math.min(1, power || 0.6));
+  const len = Math.hypot(dirX, dirY) || 1;
+  const dx = dirX / len, dy = dirY / len;
+  const speed = 3.8 + p * 8.2;
+  const spinSign = Math.random() < 0.5 ? 1 : -1;
+  const spin = spinSign * (4.0 + Math.random() * 14.0) * (0.6 + p * 0.7);
+  window._thrownCritters.push({
+    kind: 'stone',
+    species: 'stone',
+    ref: null,
+    x: player.x,
+    y: player.y,
+    z: 0.9,
+    vx: dx * speed,
+    vy: dy * speed,
+    vz: 2.6 + p * 4.4,
+    rot: Math.random() * Math.PI * 2,
+    spin,
+    bounced: false,
+    startedAt: Date.now(),
+  });
+  try {
+    if ((inventory.stone || 0) > 0) { inventory.stone -= 1; updateUI(); }
+    setPlayerPose('throw', 420);
+    spawnFloatingText(player.x, player.y - 0.9, '¡Zas!', { color: '#DCE6F2', force: true });
+    notifyNpcsOfThrownCritter('stone', player.x, player.y, 'launch');
+  } catch (e) {}
+}
+
+function _updateThrowAimFromClient(clientX, clientY) {
+  const aim = window._throwAim;
+  if (!aim) return;
+  try {
+    const ptr = getCanvasPointerPosition({ clientX, clientY });
+    const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+    const dx = ptr.x - p.x;
+    const dy = ptr.y - p.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 4) {
+      aim.dirX = dx / dist;
+      aim.dirY = dy / dist;
+      aim.power = Math.max(0.15, Math.min(1.0, dist / 320));
+    }
+  } catch (e) {}
+}
+
+function drawThrowAimOverlay(now) {
+  const aim = window._throwAim;
+  if (!aim) return;
+  // Mantener cámara muy lenta y desaturar el mundo a gris-azulado EN CANVAS
+  // para que las auras rojas y la flecha conserven su color vivo real.
+  window._timeScale = 0.14;
+  try { if (canvas && canvas.style.filter) canvas.style.filter = ''; } catch (e) {}
+  const W = anchoVista(), H = altoVista();
+  ctx.save();
+  // Capa 1: desaturación real del mundo sin alterar lo que se dibuje después
+  ctx.globalCompositeOperation = 'saturation';
+  ctx.fillStyle = 'rgba(128, 128, 128, 0.88)';
+  ctx.fillRect(0, 0, W, H);
+  // Capa 2: tinte frío azul-grisáceo
+  ctx.globalCompositeOperation = 'color';
+  ctx.fillStyle = 'rgba(72, 102, 138, 0.52)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'source-over';
+  // Suave viñeta azulada
+  const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.18, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+  grad.addColorStop(0, 'rgba(72, 102, 138, 0.10)');
+  grad.addColorStop(1, 'rgba(28, 44, 68, 0.36)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  const ts = getTileSize();
+
+  // Aura roja vibrante sobre enemigos y NPCs enfadados/hostiles en modo cámara lenta
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.012);
+  const drawThreatAura = (wx, wy, radTiles) => {
+    const sp = worldToScreen(wx, wy);
+    if (sp.x < -60 || sp.x > W + 60 || sp.y < -60 || sp.y > H + 60) return;
+    const r = Math.max(14, ts * (radTiles || 0.72) * (1 + pulse * 0.14));
+    const ag = ctx.createRadialGradient(sp.x, sp.y - ts * 0.3, r * 0.18, sp.x, sp.y - ts * 0.3, r * 1.5);
+    ag.addColorStop(0, `rgba(255, 48, 48, ${(0.42 + pulse * 0.18).toFixed(2)})`);
+    ag.addColorStop(0.6, `rgba(220, 20, 20, ${(0.22 + pulse * 0.10).toFixed(2)})`);
+    ag.addColorStop(1, 'rgba(220, 20, 20, 0)');
+    ctx.fillStyle = ag;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y - ts * 0.3, r * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255, 72, 64, ${(0.72 + pulse * 0.25).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + ts * 0.06, r * 0.72, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+  try {
+    for (const en of (entities || [])) {
+      if (!en || en === player || en.kind !== 'player' || isDownedEntity(en)) continue;
+      let hostile = !!en._hostile;
+      if (!hostile && typeof actitudNpc === 'function') {
+        try { hostile = actitudNpc(en) === 'hostile'; } catch (e) {}
+      }
+      if (hostile) drawThreatAura((en.x !== undefined ? en.x : en.col) + 0.5, (en.y !== undefined ? en.y : en.row) + 0.5, 0.78);
+    }
+    for (const foe of (enemies || [])) {
+      if (!foe || isDownedEntity(foe)) continue;
+      drawThreatAura((foe.x !== undefined ? foe.x : foe.col) + 0.5, (foe.y !== undefined ? foe.y : foe.row) + 0.5, 0.8);
+    }
+    for (const cr of (window._riverCrocs || [])) {
+      if (cr && (cr.state === 'chase' || cr.state === 'attack' || cr.state === 'grab' || cr.aggressive)) {
+        drawThreatAura(cr.x, cr.y, 0.95);
+      }
+    }
+  } catch (e) {}
+
+  // Flecha direccional LARGA y 100% correlacionada con la distancia real de impacto
+  const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+  const startX = p.x;
+  const startY = p.y - ts * 0.35;
+  const spName = window._carriedCritter ? window._carriedCritter.species : 'stone';
+  const worldDist = _throwFlightDistanceTiles(aim.mode, aim.power, spName);
+  const len = Math.max(48, worldDist * ts);
+  const ang = Math.atan2(aim.dirY, aim.dirX);
+  const endX = startX + Math.cos(ang) * len;
+  const endY = startY + Math.sin(ang) * len;
+
+  const col = aim.power < 0.45 ? '#D8E6F2' : (aim.power < 0.78 ? '#FFD06A' : '#FF725A');
+  const headLen = 14 + aim.power * 8;
+  const shaftW = 5 + aim.power * 5;
+
+  // Sombra oscura nítida para contraste sobre cualquier terreno
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(12, 18, 28, 0.72)';
+  ctx.lineWidth = shaftW + 4;
+  ctx.beginPath();
+  ctx.moveTo(startX, startY);
+  ctx.lineTo(endX - Math.cos(ang) * (headLen * 0.55), endY - Math.sin(ang) * (headLen * 0.55));
+  ctx.stroke();
+
+  // Cuerpo de la flecha
+  ctx.strokeStyle = col;
+  ctx.lineWidth = shaftW;
+  ctx.beginPath();
+  ctx.moveTo(startX, startY);
+  ctx.lineTo(endX - Math.cos(ang) * (headLen * 0.55), endY - Math.sin(ang) * (headLen * 0.55));
+  ctx.stroke();
+
+  // Punta triangular
+  ctx.fillStyle = col;
+  ctx.strokeStyle = 'rgba(12, 18, 28, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(endX, endY);
+  ctx.lineTo(endX - Math.cos(ang - 0.5) * headLen, endY - Math.sin(ang - 0.5) * headLen);
+  ctx.lineTo(endX - Math.cos(ang + 0.5) * headLen, endY - Math.sin(ang + 0.5) * headLen);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Porcentaje de potencia junto a la punta
+  const pct = Math.round(aim.power * 100);
+  ctx.font = 'bold 13px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(12, 18, 28, 0.78)';
+  ctx.fillText(`${pct}%`, endX + 1, endY - 14 + 1);
+  ctx.fillStyle = col;
+  ctx.fillText(`${pct}%`, endX, endY - 14);
+
+  // Aviso discreto inferior
+  ctx.font = 'bold 12px Georgia, serif';
+  const hint = aim.dragging
+    ? 'Mueve el ratón para ajustar dirección y potencia · Suelta para lanzar'
+    : 'Mantén clic izquierdo y arrastra para apuntar · Clic derecho / Esc cancela';
+  const tw = ctx.measureText(hint).width;
+  ctx.fillStyle = 'rgba(14, 22, 34, 0.72)';
+  ctx.fillRect(Math.round(W / 2 - tw / 2 - 12), H - 46, Math.round(tw + 24), 24);
+  ctx.fillStyle = '#D8E6F2';
+  ctx.fillText(hint, W / 2, H - 30);
+  ctx.restore();
+}
+
+// Eventos globales de ratón y teclado para el apuntado de lanzamiento
+if (!window._throwAimListenersBound) {
+  window._throwAimListenersBound = true;
+  window.addEventListener('mousedown', (e) => {
+    // Clic izquierdo directamente sobre el jugador -> apuntar y lanzar bicho (si lleva uno) o piedra
+    if (!window._throwAim && e.button === 0 && !editMode && !worldMapOverlayVisible && !window.currentInterior &&
+        window._gameStarted && !window._activeDialogue && !petRadialMenuActive && !playerRadialMenuActive &&
+        !(window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isEntityWheelOpen && window.MESO_PIXI_HUD.isEntityWheelOpen()) &&
+        e.target === canvas) {
+      try {
+        const ptr = getCanvasPointerPosition(e);
+        const p = worldToScreen(player.x + 0.5, player.y + 0.5);
+        const hitR = Math.max(24, getTileSize() * 0.72);
+        if (Math.hypot(ptr.x - p.x, ptr.y - (p.y - getTileSize() * 0.35)) <= hitR) {
+          // Solo permitir apuntar y lanzar si llevas un bicho en la mano O una piedra equipada
+          if (!window._carriedCritter && !_isHoldingStone()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          startThrowAim(window._carriedCritter ? 'critter' : 'stone');
+          window._throwAim.dragging = true;
+          _updateThrowAimFromClient(e.clientX, e.clientY);
+          return;
+        }
+      } catch (_tae) {}
+    }
+    if (!window._throwAim) return;
+    if (e.button === 2) {
+      e.preventDefault();
+      e.stopPropagation();
+      _endThrowAim();
+      return;
+    }
+    if (e.button === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      window._throwAim.dragging = true;
+      _updateThrowAimFromClient(e.clientX, e.clientY);
+    }
+  }, true);
+  window.addEventListener('mousemove', (e) => {
+    if (!window._throwAim || !window._throwAim.dragging) return;
+    _updateThrowAimFromClient(e.clientX, e.clientY);
+  }, true);
+  window.addEventListener('mouseup', (e) => {
+    if (!window._throwAim || !window._throwAim.dragging || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const aim = window._throwAim;
+    const dx = aim.dirX, dy = aim.dirY, pow = aim.power, mode = aim.mode;
+    _endThrowAim();
+    if (mode === 'critter') throwCarriedCritter(dx, dy, pow);
+    else _launchThrownStone(dx, dy, pow);
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    if (window._throwAim && e.key === 'Escape') {
+      e.preventDefault();
+      _endThrowAim();
+    }
+  }, true);
+}
+
+function notifyNpcsOfThrownCritter(species, tx, ty, stage) {
+  if (window.MESO_CONFIG && window.MESO_CONFIG.get('gameplay.npc_thrown_critter_reactions', true) === false) return;
+  const now = Date.now();
+  const launchLines = species === 'dog'
+    ? ['¡NOOO, Kidu!', '¡Pero qué haces!', '¡Pobre perro!', '¡Bájalo, loco!']
+    : (species === 'dove' || species === 'heron' || species === 'falcon')
+      ? ['¡Es un pájaro, ya volaba!', '¡JAJAJA!', '¡Déjalo en paz!']
+      : ['¡Pero qué haces!', '¡JAJAJA!', '¡Pobre bicho!', '¡Mira cómo vuela!'];
+  const landLines = ['¡Menudo porrazo!', '¡Aterrizaje de 10!', '¡Jajaja!', '¡Cuidado ahí!', '¡Qué locura!'];
+  const poses = stage === 'launch' ? ['point', 'shrug', 'laugh', 'look'] : ['laugh', 'clap', 'cheer', 'shrug'];
+  let spoke = 0;
+  for (const en of (entities || [])) {
+    if (!en || en.kind !== 'player' || en === player || isDownedEntity(en)) continue;
+    const ex = (typeof en.x === 'number') ? en.x : (en.col || 0);
+    const ey = (typeof en.y === 'number') ? en.y : (en.row || 0);
+    if (Math.hypot(ex - tx, ey - ty) > 6.8) continue;
+    if (en._keepPost && stage !== 'land') continue;
+    en.dir = tx < ex ? 'left' : 'right';
+    const pName = poses[Math.floor(Math.random() * poses.length)];
+    en._pose = { name: pName, until: now + 2200, ms: 2200, side: tx >= ex ? 1 : -1 };
+    if (spoke < 2 && (!en._lastCritterQuip || now - en._lastCritterQuip > 3200)) {
+      en._lastCritterQuip = now;
+      const pool = stage === 'launch' ? launchLines : landLines;
+      try { spawnFloatingText(ex, ey - 0.85, pool[Math.floor(Math.random() * pool.length)], { color: '#FFE8A0', force: true }); } catch (e) {}
+      spoke++;
+    }
+  }
+}
+
+window._npcRainLastCheck = 0;
+window._npcRainWasWet = false;
+
+function _findNearestShelterForNpc(ex, ey) {
+  let best = null, bestD = 15;
+  // Buscar edificios cercanos (el umbral de una casa o palmera densa)
+  try {
+    const bList = (typeof getBuildingRenderIndex === 'function') ? getBuildingRenderIndex() : [];
+    for (let i = 0; i < bList.length; i++) {
+      const b = bList[i];
+      if (!b || b.type === 'sheepfold') continue;
+      const bx = (b.col !== undefined ? b.col : b.x || 0) + 0.5;
+      const by = (b.row !== undefined ? b.row : b.y || 0) + 1.1;
+      const d = Math.hypot(bx - ex, by - ey);
+      if (d < bestD) { bestD = d; best = { x: bx, y: by }; }
+    }
+  } catch (e) {}
+  if (best) return best;
+  // Respaldo: debajo de un árbol/palmera cercana
+  for (const en of (entities || [])) {
+    if (!en || en.kind !== 'tree') continue;
+    const tx = (en.x !== undefined ? en.x : en.col || 0) + 0.5;
+    const ty = (en.y !== undefined ? en.y : en.row || 0) + 0.6;
+    const d = Math.hypot(tx - ex, ty - ey);
+    if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
+  }
+  return best;
+}
+
+function updateNpcRainReactions(now) {
+  if (window.MESO_CONFIG && window.MESO_CONFIG.get('gameplay.npc_rain_reactions', true) === false) return;
+  if (now - (window._npcRainLastCheck || 0) < 950) return;
+  window._npcRainLastCheck = now;
+  if (window.currentInterior || editMode || worldMapOverlayVisible) return;
+  let wid = 'clear';
+  try { wid = (weather && weather.state && weather.state().id) || 'clear'; } catch (e) {}
+  const isRaining = (wid === 'rain' || wid === 'storm' || wid === 'drizzle');
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+
+  if (isRaining && !window._npcRainWasWet) {
+    window._npcRainWasWet = true;
+    let spoke = 0;
+    const rainLines = wid === 'storm'
+      ? ['¡Tormenta!', '¡A cubierto!', '¡Qué rayos!']
+      : ['¡Que llueve!', '¡Al abrigo!', '¡Me mojo!'];
+    for (const en of (entities || [])) {
+      if (!en || en.kind !== 'player' || en === player || isDownedEntity(en) || en._keepPost) continue;
+      const ex = (typeof en.x === 'number') ? en.x : (en.col || 0);
+      const ey = (typeof en.y === 'number') ? en.y : (en.row || 0);
+      if (Math.hypot(ex - px, ey - py) > 18) continue;
+      en._shelteringRain = true;
+      en._isSprinting = true;
+      const sh = _findNearestShelterForNpc(ex, ey);
+      if (sh) en.moveTarget = sh;
+      en._pose = { name: Math.random() < 0.5 ? 'shrug' : 'look', until: now + 1800, ms: 1800, side: 1 };
+      if (spoke < 3) {
+        try { spawnFloatingText(ex, ey - 0.85, rainLines[Math.floor(Math.random() * rainLines.length)], { color: '#9FD3FF', force: true }); } catch (e) {}
+        spoke++;
+      }
+    }
+  } else if (isRaining && window._npcRainWasWet) {
+    // Mantener al abrigo mientras dura la lluvia
+    for (const en of (entities || [])) {
+      if (!en || en.kind !== 'player' || en === player || isDownedEntity(en) || en._keepPost) continue;
+      if (!en._shelteringRain) {
+        const ex = (typeof en.x === 'number') ? en.x : (en.col || 0);
+        const ey = (typeof en.y === 'number') ? en.y : (en.row || 0);
+        if (Math.hypot(ex - px, ey - py) <= 18) {
+          en._shelteringRain = true;
+          const sh = _findNearestShelterForNpc(ex, ey);
+          if (sh) en.moveTarget = sh;
+        }
+      } else if (!en.moveTarget) {
+        en._isSprinting = false;
+        if (!en._pose && Math.random() < 0.28) {
+          en._pose = { name: Math.random() < 0.5 ? 'warm' : 'shrug', until: now + 2200, ms: 2200, side: 1 };
+        }
+      }
+    }
+  } else if (!isRaining && window._npcRainWasWet) {
+    window._npcRainWasWet = false;
+    let spoke = 0;
+    for (const en of (entities || [])) {
+      if (!en || !en._shelteringRain) continue;
+      en._shelteringRain = false;
+      en._isSprinting = false;
+      en._pose = { name: Math.random() < 0.5 ? 'stretch' : 'cheer', until: now + 1800, ms: 1800, side: 1 };
+      if (spoke < 2) {
+        const ex = (typeof en.x === 'number') ? en.x : (en.col || 0);
+        const ey = (typeof en.y === 'number') ? en.y : (en.row || 0);
+        if (Math.hypot(ex - px, ey - py) <= 16) {
+          try { spawnFloatingText(ex, ey - 0.85, Math.random() < 0.5 ? '¡Ya escampó!' : '¡Qué fresquito!', { color: '#C8F2C0', force: true }); } catch (e) {}
+          spoke++;
+        }
+      }
+    }
+  }
 }
 
 function _drawCritterSprite(species, sx, sy, w, rot, now) {
   ctx.save();
   ctx.translate(Math.round(sx), Math.round(sy));
   if (rot) ctx.rotate(rot);
-  if (species === 'dove' || species === 'heron' || species === 'falcon') {
+  if (species === 'stone') {
+    const r = Math.max(4, Math.round(w * 0.24));
+    ctx.fillStyle = '#36322E';
+    ctx.beginPath(); ctx.ellipse(0, 0, r + 1.5, r, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#8F8A80';
+    ctx.beginPath(); ctx.ellipse(-0.5, -0.5, r - 0.5, r - 1.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#BDB7AA';
+    ctx.fillRect(-2, -2, 2, 2);
+  } else if (species === 'dove' || species === 'heron' || species === 'falcon') {
     drawBird(ctx, species, 0, 0, Math.max(12, Math.round(w * 0.85)), { dir8: 'e', state: 'fly', now });
   } else if (species === 'turtle' || species === 'gazelle') {
     drawWildlife(ctx, species, 0, Math.round(w * 0.4), Math.max(14, Math.round(w)), { dir8: 'e', state: 'run', now });
@@ -41870,12 +42806,105 @@ function _drawCritterSprite(species, sx, sy, w, rot, now) {
 }
 
 function updateAndDrawCarriedCritter(now) {
+  // Avanza el impulso horizontal del Dolphin Dive si está activo
+  const dive = player && player._dolphinDive;
+  if (dive) {
+    if (now >= dive.until) {
+      player._dolphinDive = null;
+      if (!dive.dusted) {
+        dive.dusted = true;
+        try { spawnFloatingText(player.x, player.y - 0.25, '¡Pum!', { color: '#E8DAC0', force: true, life: 600 }); } catch (e) {}
+      }
+    } else {
+      const t01 = (now - dive.startedAt) / dive.dur;
+      const damp = Math.max(0.15, 1 - t01 * 0.85);
+      const dt = 0.016;
+      const nx = player.x + dive.dirX * dive.speed * damp * dt;
+      const ny = player.y + dive.dirY * dive.speed * damp * dt;
+      if (nx >= 1.5 && ny >= 1.5 && nx < COLS - 1.5 && ny < ROWS - 1.5 && !isWaterCell(Math.floor(nx), Math.floor(ny))) {
+        player.x = nx; player.y = ny;
+        player.col = Math.floor(nx); player.row = Math.floor(ny);
+      }
+      // Sombra horizontal estirada de la plancha
+      const gp = worldToScreen(player.x + 0.5, player.y + 0.5);
+      const tsD = getTileSize();
+      ctx.save();
+      ctx.fillStyle = 'rgba(20,14,8,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(Math.round(gp.x), Math.round(gp.y + 2), Math.max(8, tsD * 0.48), Math.max(3, tsD * 0.14), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
   const c = window._carriedCritter;
   if (!c) return;
   const ts = getTileSize();
   const p = worldToScreen(player.x + 0.5, player.y + 0.5);
-  const wiggle = Math.sin(now * 0.018) * 0.14;
-  _drawCritterSprite(c.species, p.x, p.y - ts * 1.18 + Math.sin(now * 0.012) * 2.5, ts * 0.78, wiggle, now);
+  const [vx] = _playerDir8Vec();
+  const side = vx < -0.15 ? -1 : 1;
+  // Posición exacta de la MANO del personaje (donde van las herramientas/items equipados)
+  const handX = p.x + side * ts * 0.28;
+  const handY = p.y - ts * 0.34 + Math.sin(now * 0.014) * 1.6;
+  const wiggle = Math.sin(now * 0.018) * 0.12;
+  _drawCritterSprite(c.species, handX, handY, ts * 0.58, wiggle, now);
+}
+
+// ── INDICADOR DE ZOOM (barra + porcentaje con fundido suave) ───────────────
+window._lastZoomHudVal = null;
+window._zoomHudChangedAt = 0;
+
+function drawZoomHudBar(now) {
+  if (worldMapOverlayVisible) return;
+  if (window._lastZoomHudVal === null) {
+    window._lastZoomHudVal = zoom;
+    return;
+  }
+  if (Math.abs(zoom - window._lastZoomHudVal) > 0.004) {
+    window._lastZoomHudVal = zoom;
+    window._zoomHudChangedAt = now;
+  }
+  const age = now - (window._zoomHudChangedAt || 0);
+  const holdMs = 1050;
+  const fadeMs = 680;
+  if (!window._zoomHudChangedAt || age > holdMs + fadeMs) return;
+  const alpha = age <= holdMs ? 1 : Math.max(0, 1 - (age - holdMs) / fadeMs);
+
+  const W = anchoVista(), H = altoVista();
+  const minZ = (typeof getEffectiveMinZoom === 'function') ? getEffectiveMinZoom() : 0.45;
+  const maxZ = (typeof getEffectiveMaxZoom === 'function') ? getEffectiveMaxZoom() : 4.0;
+  const ratio = Math.max(0, Math.min(1, (Math.log(Math.max(0.01, zoom)) - Math.log(Math.max(0.01, minZ))) / Math.max(0.01, Math.log(Math.max(0.02, maxZ)) - Math.log(Math.max(0.01, minZ)))));
+  const pct = Math.round(zoom * 100);
+
+  // Exactamente encima del minimapa, mismo ancho y fondo completamente transparente
+  const mapW = Math.min(206, Math.max(126, W - 28));
+  const mapH = Math.round(mapW * ROWS / COLS);
+  const ox = W - mapW - 14;
+  const oy = H - mapH - 14;
+  const labelW = 46;
+  const barW = Math.max(60, mapW - labelW);
+  const barX = ox;
+  const barY = oy - 14;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // Carril translúcido sin caja negra detrás
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.fillRect(barX, barY, barW, 5);
+  // Relleno dorado
+  ctx.fillStyle = '#DAA520';
+  ctx.fillRect(barX, barY, Math.round(barW * ratio), 5);
+  // Borde sutil de la barra
+  ctx.strokeStyle = 'rgba(20, 14, 8, 0.55)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(barX, barY, barW, 5);
+  // Porcentaje nítido con sombra ligera (sin fondo negro)
+  ctx.font = 'bold 12px Georgia, serif';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+  ctx.fillText(`${pct}%`, ox + mapW + 1, barY + 7);
+  ctx.fillStyle = '#F5E8C4';
+  ctx.fillText(`${pct}%`, ox + mapW, barY + 6);
+  ctx.restore();
 }
 
 function updateAndDrawThrownCritters(now) {
@@ -41905,10 +42934,45 @@ function updateAndDrawThrownCritters(now) {
         t.vz = 2.6;
         t.vx *= 0.45;
         t.vy *= 0.45;
-        t.spin *= 0.45;
+        t.spin *= (0.3 + Math.random() * 0.45) * (Math.random() < 0.2 ? -1 : 1);
         t.bounced = true;
         try { spawnFloatingText(t.x, t.y - 0.3, '¡Plof!', { color: '#F5E0A0', force: true }); } catch (e) {}
+        try { notifyNpcsOfThrownCritter(t.species, t.x, t.y, 'land'); } catch (e) {}
       } else {
+        if (t.kind !== 'stone') {
+          const pow = typeof t.power === 'number' ? t.power : 0.6;
+          if (pow >= 0.80) {
+            // Lanzamiento brutal: muere por el impacto
+            if (t.kind === 'bird') {
+              const b = t.ref;
+              if (b.kind === 'solo' && b.ref) { b.ref.state = 'dead'; b.ref.respawnAt = now + 20000; }
+              else if (b.kind === 'flock' && b.ref && b.ref.m) { b.ref.m._dead = true; b.ref.m._carried = false; }
+              else if (b.kind === 'falcon' && b.ref) { b.ref._dead = true; b.ref._carried = false; }
+            } else if (t.ref) {
+              t.ref._carried = false;
+              t.ref.x = t.x; t.ref.y = t.y;
+              t.ref.col = Math.floor(t.x); t.ref.row = Math.floor(t.y);
+              if (typeof t.ref.hp === 'number') t.ref.hp = 0;
+              t.ref._deadAt = now;
+              t.ref._dead = true;
+            }
+            try { spawnFloatingText(t.x, t.y - 0.6, '¡FATAL!', { color: '#FF6A5A', force: true }); } catch (e) {}
+            list.splice(i, 1);
+            continue;
+          } else if (pow >= 0.45) {
+            // Lanzamiento fuerte: debilita / hiere
+            if (t.ref && typeof t.ref.hp === 'number') {
+              const maxH = Math.max(1, t.ref.maxHp || t.ref.hp || 10);
+              t.ref.hp = Math.max(0, t.ref.hp - Math.ceil(maxH * 0.45));
+              if (t.ref.hp <= 0) t.ref._deadAt = now;
+            }
+            try { spawnFloatingText(t.x, t.y - 0.5, '¡Herido!', { color: '#FFB060', force: true }); } catch (e) {}
+          } else {
+            // Lanzamiento suave: solo aturdido
+            if (t.ref) t.ref._stunUntil = now + 2400;
+            try { spawnFloatingText(t.x, t.y - 0.5, '¡Mareado!', { color: '#FFE8A0', force: true }); } catch (e) {}
+          }
+        }
         _releaseCarriedRef(t, t.x, t.y, true);
         list.splice(i, 1);
       }
@@ -42000,6 +43064,7 @@ function _ensureMesoWildlife() {
 }
 
 function updateAndDrawMesoWildlife(now) {
+  if (window.MESO_CONFIG && window.MESO_CONFIG.get('gameplay.meso_wildlife', true) === false) return;
   const dt = Math.min(0.08, Math.max(0.008, (now - (window._mesoWildlifeLastMs || now)) / 1000));
   window._mesoWildlifeLastMs = now;
   const st = _ensureMesoWildlife();
@@ -42448,11 +43513,7 @@ document.addEventListener('keydown', e => {
     return;
   }
 
-  // Interactuar con palomas, garzas o halcones posados en tierra
-  if (tryInteractNearbyBird()) {
-    e.preventDefault();
-    return;
-  }
+  // Interactuar con fauna/aves se movió a la rueda radial para evitar conflictos con E.
 
   if (isCinematicActive()) {
     e.preventDefault();

@@ -132,10 +132,11 @@ function buildHorseFrame(dir8, state, coatKey, mounted, f) {
   const isRear = state === 'rear';
   const isNeigh = state === 'neigh';
   const isLie = state === 'lie';
+  const isJump = state === 'jump';
 
   const cx = 16;
   const amp = isGallop ? 1.5 : (isTrot ? 1.0 : (isWalk ? 0.65 : 0));
-  const bob = isMoving ? -Math.abs(Math.sin(ph)) * amp : (Math.sin(ph) > 0.4 ? 0.35 : 0);
+  const bob = isJump ? -2.2 : (isMoving ? -Math.abs(Math.sin(ph)) * amp : (Math.sin(ph) > 0.4 ? 0.35 : 0));
   const by = (isLie ? 19.5 : 14.2) + bob;
 
   if (base === 's' || base === 'n') {
@@ -230,12 +231,29 @@ function buildHorseFrame(dir8, state, coatKey, mounted, f) {
         const sw = isMoving ? Math.sin(lph) * strideAmp : 0;
         const lift = isMoving ? Math.max(0, Math.cos(lph)) * liftAmp : 0;
         const hx = cx + ox;
-        const hy = by + 2.0;
+        const hy = by + 1.8;
         const rearUp = (isRear && isFrontLeg) ? 4.5 : 0;
-        const kneeX = hx + (isFrontLeg ? sw * 0.55 + (rearUp ? 2.2 : 0) : sw * 0.45 - 0.8);
-        const kneeY = hy + 3.8 - lift * 0.65 - rearUp;
-        const footX = hx + sw + (rearUp ? 3.5 : 0);
-        const footY = Math.min(HORSE_H - 2, hy + 8.6 - lift - rearUp * 1.1);
+        let kneeX, kneeY, footX, footY;
+        if (isJump) {
+          if (isFrontLeg) {
+            // Patas delanteras recogidas al frente y arriba
+            kneeX = hx + 3.4;
+            kneeY = hy + 1.2;
+            footX = hx + 1.8;
+            footY = hy + 4.4;
+          } else {
+            // Patas traseras impulsándose estiradas hacia atrás
+            kneeX = hx - 2.6;
+            kneeY = hy + 2.8;
+            footX = hx - 5.2;
+            footY = hy + 6.4;
+          }
+        } else {
+          kneeX = hx + (isFrontLeg ? sw * 0.55 + (rearUp ? 2.2 : 0) : sw * 0.45 - 0.8);
+          kneeY = hy + 3.8 - lift * 0.65 - rearUp;
+          footX = hx + sw + (rearUp ? 3.5 : 0);
+          footY = Math.min(HORSE_H - 2, hy + 8.6 - lift - rearUp * 1.1);
+        }
         seg(buf, hx, hy, kneeX, kneeY, tone, 2);
         seg(buf, kneeX, kneeY, footX, footY, tone, 1);
         buf.set(footX, footY + 0.6, 'K');

@@ -202,41 +202,93 @@ export function createWeatherSystem(options = {}) {
     if (drops.length > wanted) drops.length = wanted;
   }
 
+  // Contorno orgánico e irregular de charco (siempre horizontal sobre el plano del suelo)
+  function traceOrganicPuddle(path, cx, cy, rx, ry, seed, extraScale = 1) {
+    const pts = 14;
+    const p1 = seed * 17.3;
+    const p2 = seed * 31.7 + 1.4;
+    const p3 = seed * 47.1 + 2.8;
+    const coords = [];
+    for (let i = 0; i < pts; i++) {
+      const a = (i / pts) * Math.PI * 2;
+      const lobe = 1
+        + Math.sin(a * 2 + p1) * 0.16
+        + Math.cos(a * 3 + p2) * 0.14
+        + Math.sin(a * 5 + p3) * 0.08;
+      coords.push([
+        cx + Math.cos(a) * rx * lobe * extraScale,
+        cy + Math.sin(a) * ry * lobe * extraScale
+      ]);
+    }
+    const last = coords[pts - 1];
+    const first = coords[0];
+    path.moveTo((last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5);
+    for (let i = 0; i < pts; i++) {
+      const cur = coords[i];
+      const nxt = coords[(i + 1) % pts];
+      path.quadraticCurveTo(cur[0], cur[1], (cur[0] + nxt[0]) * 0.5, (cur[1] + nxt[1]) * 0.5);
+    }
+    path.closePath();
+  }
+
   function drawGround(ctx, W, H, worldToScreen, tileSize, iso) {
-    if (!puddles.size) return;
+    // Los charcos solo aparecen cuando llueve o ha llovido recientemente (suelo húmedo)
+    if (!puddles.size || (state.rain <= 0.02 && state.wetness <= 0.08)) return;
+    const wetAlpha = Math.max(0, Math.min(1, state.rain > 0.02 ? 1 : (state.wetness - 0.08) / 0.35));
+    if (wetAlpha <= 0.02) return;
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
-    let drawn = 0;
+    const rimPath = new Path2D();
     const fillPath = new Path2D();
+    const glintPath = new Path2D();
+    const ripples = [];
+    let drawn = 0;
     for (const puddle of puddles.values()) {
       if (drawn >= 80) break;
       const point = worldToScreen(puddle.c + 0.5, puddle.r + 0.65);
-      const size = tileSize * (0.22 + puddle.amount * 0.3);
-      if (point.x < -size || point.x > W + size || point.y < -size || point.y > H + size) continue;
-      const ripple = 0.96 + Math.sin(state.elapsed * 2.4 + puddle.seed * 17) * 0.05;
-      const radiusX = size * ripple;
+      const size = tileSize * (0.28 + puddle.amount * 0.34);
+      if (point.x < -size * 1.4 || point.x > W + size * 1.4 || point.y < -size * 1.4 || point.y > H + size * 1.4) continue;
       const centerY = point.y + (iso ? tileSize * 0.05 : 0);
-      const rotation = puddle.seed * 3;
-      fillPath.moveTo(point.x + Math.cos(rotation) * radiusX, centerY + Math.sin(rotation) * radiusX);
-      fillPath.ellipse(
-        point.x,
-        centerY,
-        radiusX,
-        size * 0.42,
-        rotation,
-        0,
-        Math.PI * 2
-      );
-      fillPath.closePath();
+      const rx = size * (1.12 + (puddle.seed % 0.25));
+      const ry = rx * (iso ? 0.44 : 0.40);
+      traceOrganicPuddle(rimPath, point.x, centerY, rx, ry, puddle.seed, 1.13);
+      traceOrganicPuddle(fillPath, point.x, centerY, rx, ry, puddle.seed, 1.0);
+      traceOrganicPuddle(glintPath, point.x - rx * 0.16, centerY - ry * 0.16, rx * 0.48, ry * 0.34, puddle.seed + 0.3, 1.0);
+      if (state.rain > 0.08) {
+        const rp = (state.elapsed * 0.9 + puddle.seed * 7) % 1;
+        ripples.push([point.x + Math.sin(puddle.seed * 29) * rx * 0.22, centerY, rx * (0.1 + rp * 0.38), ry * (0.1 + rp * 0.38), 1 - rp]);
+      }
       drawn++;
     }
-    ctx.globalAlpha = 0.5;
-    ctx.fillStyle = '#315d72';
+    // 1. Borde de barro húmedo suave
+    ctx.globalAlpha = 0.26 * wetAlpha;
+    ctx.fillStyle = '#3B2F22';
+    ctx.fill(rimPath);
+    // 2. Agua del charco
+    ctx.globalAlpha = 0.48 * wetAlpha;
+    ctx.fillStyle = '#366176';
     ctx.fill(fillPath);
-    ctx.globalAlpha = 0.25;
-    ctx.strokeStyle = '#a8d1df';
-    ctx.lineWidth = Math.max(1, tileSize * 0.025);
+    // 3. Reflejo sutil del cielo
+    ctx.globalAlpha = 0.18 * wetAlpha;
+    ctx.fillStyle = '#B8DCEB';
+    ctx.fill(glintPath);
+    // 4. Borde húmedo brillante muy fino
+    ctx.globalAlpha = 0.22 * wetAlpha;
+    ctx.strokeStyle = '#9BC8D8';
+    ctx.lineWidth = Math.max(0.8, tileSize * 0.02);
     ctx.stroke(fillPath);
+    // 5. Ondas de gotas mientras llueve
+    if (ripples.length) {
+      ctx.lineWidth = Math.max(0.8, tileSize * 0.022);
+      ctx.strokeStyle = '#D6EEF8';
+      for (let i = 0; i < ripples.length; i++) {
+        const [rx0, ry0, rrx, rry, ra] = ripples[i];
+        ctx.globalAlpha = ra * 0.36 * wetAlpha;
+        ctx.beginPath();
+        ctx.ellipse(rx0, ry0, rrx, rry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
   }
 
