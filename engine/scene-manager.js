@@ -168,16 +168,20 @@
       const radius = opts.radius || 0.8;
       const cand = this.queryNearby(x, y, Math.max(1, Math.ceil(radius)));
       if (!cand || cand.length === 0) return null;
-      // evaluate distance and return closest within threshold (prefer later items)
+      const skip = typeof opts.filter === 'function' ? opts.filter : null;
+      // evaluate distance against sprite center and return closest within threshold
       let best = null; let bestD = Infinity;
       for (let i = 0; i < cand.length; i++) {
         const ent = cand[i]; if (!ent) continue;
-        const ex = (typeof ent.x === 'number') ? ent.x : (typeof ent.col === 'number' ? (ent.col + 0.5) : null);
-        const ey = (typeof ent.y === 'number') ? ent.y : (typeof ent.row === 'number' ? (ent.row + 0.5) : null);
+        if (ent.nonInteractive || ent.kind === 'ambient') continue;
+        if (skip && !skip(ent)) continue;
+        const ex = (typeof ent.x === 'number') ? (ent.x + 0.5) : (typeof ent.col === 'number' ? (ent.col + 0.5) : null);
+        const ey = (typeof ent.y === 'number') ? (ent.y + 0.55) : (typeof ent.row === 'number' ? (ent.row + 0.55) : null);
         if (ex === null || ey === null) continue;
         const dx = ex - x, dy = ey - y; const d = Math.hypot(dx, dy);
-        const sizeFactor = Math.max(0.6, (ent.size || 1));
-        if (d < (0.6 * sizeFactor) && d < bestD) { best = ent; bestD = d; }
+        const sizeFactor = Math.max(0.65, (ent.size || 1));
+        const hitRadius = (ent.kind === 'pet' ? 0.85 : 0.65) * sizeFactor;
+        if (d < hitRadius && d < bestD) { best = ent; bestD = d; }
       }
       return best;
     }

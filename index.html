@@ -489,11 +489,12 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         <button id="menu-exit" class="mm-link">Salir del juego</button>
       </div>
       <div class="mm-keys">
-        <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Navegar</span>
-        <span><kbd>Intro</kbd> Seleccionar</span>
-        <span><kbd>Esc</kbd> Salir</span>
-        <span><span class="controller-key controller-key--xbox">A</span><span class="mm-key-sep">/</span><span class="controller-key controller-key--ps">×</span> Seleccionar</span>
-        <span><span class="controller-key controller-key--xbox">B</span><span class="mm-key-sep">/</span><span class="controller-key controller-key--ps">○</span> Volver</span>
+        <span class="mm-key-group mm-key-group--kb"><kbd>&uarr;</kbd><kbd>&darr;</kbd> Navegar</span>
+        <span class="mm-key-group mm-key-group--kb"><kbd>Intro</kbd> Seleccionar</span>
+        <span class="mm-key-group mm-key-group--kb"><kbd>Esc</kbd> Salir</span>
+        <span class="mm-key-group mm-key-group--pad"><span class="controller-key controller-key--xbox">D-Pad</span><span class="controller-key controller-key--ps">D-Pad</span> Navegar</span>
+        <span class="mm-key-group mm-key-group--pad"><span class="controller-key controller-key--xbox">A</span><span class="controller-key controller-key--ps">×</span> Seleccionar</span>
+        <span class="mm-key-group mm-key-group--pad"><span class="controller-key controller-key--xbox">B</span><span class="controller-key controller-key--ps">○</span> Volver</span>
       </div>
     </footer>
   </div>
@@ -719,7 +720,15 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       </div>
 
       <footer class="ui-screen__foot">
-        <p class="ui-screen__hint" id="ng-foot-hint">Al confirmar se genera un mundo nuevo y se sustituye la partida en curso.</p>
+        <div class="ui-foot-meta">
+          <p class="ui-screen__hint" id="ng-foot-hint">Al confirmar se genera un mundo nuevo y se sustituye la partida en curso.</p>
+          <div class="mm-keys ui-foot-keys">
+            <span class="mm-key-group mm-key-group--kb"><kbd>Intro</kbd> Continuar</span>
+            <span class="mm-key-group mm-key-group--kb"><kbd>Esc</kbd> Cerrar</span>
+            <span class="mm-key-group mm-key-group--pad"><span class="controller-key controller-key--xbox">A</span><span class="controller-key controller-key--ps">×</span> Confirmar</span>
+            <span class="mm-key-group mm-key-group--pad"><span class="controller-key controller-key--xbox">B</span><span class="controller-key controller-key--ps">○</span> Volver</span>
+          </div>
+        </div>
         <div class="ui-btnrow ui-btnrow--end">
           <button type="button" id="menu-start-cancel" class="ui-btn">Cancelar</button>
           <button type="button" id="menu-start-confirm" class="ui-btn ui-btn--primary">Continuar</button>
@@ -735,7 +744,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     <div class="ui-screen ui-screen--narrow">
       <header class="ui-screen__head">
         <div>
-          <h3 id="st-title" class="ui-screen__title">Ajustes</h3>
+          <h3 id="st-title" class="ui-screen__title">Opciones</h3>
           <p class="ui-screen__sub">Audio, aspecto y controles. Se aplican al instante.</p>
         </div>
         <button type="button" id="settings-close" class="ui-btn ui-btn--icon" aria-label="Cerrar">&times;</button>
@@ -802,7 +811,13 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         </div>
       </div>
       <footer class="ui-screen__foot">
-        <p class="ui-screen__hint">Los ajustes se guardan en este dispositivo.</p>
+        <div class="ui-foot-meta">
+          <p class="ui-screen__hint">Los ajustes se guardan en este dispositivo.</p>
+          <div class="mm-keys ui-foot-keys">
+            <span class="mm-key-group mm-key-group--kb"><kbd>Esc</kbd> Cerrar</span>
+            <span class="mm-key-group mm-key-group--pad"><span class="controller-key controller-key--xbox">B</span><span class="controller-key controller-key--ps">○</span> Volver</span>
+          </div>
+        </div>
         <div class="ui-btnrow ui-btnrow--end">
           <button type="button" id="settings-done" class="ui-btn ui-btn--primary">Listo</button>
         </div>
@@ -1983,6 +1998,25 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   window.MESO_CONTROLLER_BUTTON_LABELS = CONTROLLER_BUTTON_LABELS;
   window.MESO_CONTROLLER_ACTIONS = CONTROLLER_ACTIONS;
   document.documentElement.dataset.controllerPlatform = controllerSettings.platform;
+  // Siempre arrancamos en modo teclado aunque haya un mando conectado;
+  // sólo se muestran los iconos de mando cuando el usuario realmente lo usa.
+  document.documentElement.dataset.inputMode = 'keyboard';
+
+  function setInputMode(mode) {
+    if (mode !== 'keyboard' && mode !== 'gamepad') return;
+    if (document.documentElement.dataset.inputMode !== mode) {
+      document.documentElement.dataset.inputMode = mode;
+    }
+  }
+
+  window.addEventListener('keydown', () => setInputMode('keyboard'), { passive: true });
+  window.addEventListener('pointerdown', () => setInputMode('keyboard'), { passive: true });
+  window.addEventListener('pointermove', (ev) => {
+    if (Math.abs(ev.movementX || 0) + Math.abs(ev.movementY || 0) > 4) setInputMode('keyboard');
+  }, { passive: true });
+  window.addEventListener('gamepaddisconnected', () => {
+    if (!connectedGamepad()) setInputMode('keyboard');
+  });
 
   function detectControllerPlatform(gamepad) {
     const id = String(gamepad && gamepad.id || '').toLowerCase();
@@ -2434,6 +2468,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
     const now = performance.now();
     const direction = readControllerUiDirection(gamepad, buttons);
+    const anyPressed = buttons.some(Boolean);
+    if (anyPressed || direction) {
+      setInputMode('gamepad');
+    }
     if (!direction) {
       controllerUiDirection = '';
       controllerUiRepeatAt = 0;
@@ -3702,6 +3740,156 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     if (!splashScreen) return;
 
     // Dibuja y anima progresivamente el mapa de memoria de NARAM al entrar en su etapa.
+    // Diseño sonoro cinematográfico (Web Audio API, sin archivos externos) para cada momento del arranque.
+    const SplashAudio = (() => {
+      let ac = null;
+      let currentStage = 'creator';
+      let noiseBuf = null;
+      const NARAM_NOTES = [293.66, 329.63, 349.23, 440.00, 523.25, 587.33, 659.25, 698.46, 880.00, 783.99];
+
+      function isMuted() {
+        try {
+          return !!(window.SoundManager && window.SoundManager.isMuted && window.SoundManager.isMuted());
+        } catch (e) { return false; }
+      }
+
+      function ensureCtx() {
+        if (ac) return ac;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        try { ac = new AC(); } catch (e) { return null; }
+        return ac;
+      }
+
+      function ensureNoise(ctx) {
+        if (noiseBuf) return noiseBuf;
+        const len = ctx.sampleRate * 2;
+        noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        let b0 = 0, b1 = 0, b2 = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          b0 = 0.997 * b0 + w * 0.029;
+          b1 = 0.985 * b1 + w * 0.032;
+          b2 = 0.950 * b2 + w * 0.048;
+          d[i] = (b0 + b1 + b2 + w * 0.08) * 0.4;
+        }
+        return noiseBuf;
+      }
+
+      function tone(ctx, freq, startOffset, attack, sustain, release, peak, type, cutoff) {
+        const t = ctx.currentTime + startOffset;
+        const osc = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(cutoff || 420, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(peak, t + attack);
+        g.gain.setValueAtTime(peak, t + attack + sustain);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + attack + sustain + release);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + attack + sustain + release + 0.04);
+      }
+
+      function playNoiseSwell(ctx, startOffset, dur, peak, fStart, fPeak, fEnd) {
+        const t = ctx.currentTime + startOffset;
+        const src = ctx.createBufferSource();
+        src.buffer = ensureNoise(ctx);
+        src.loop = true;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(fStart, t);
+        lp.frequency.exponentialRampToValueAtTime(fPeak, t + dur * 0.48);
+        lp.frequency.exponentialRampToValueAtTime(fEnd, t + dur);
+        lp.Q.setValueAtTime(0.7, t);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(peak, t + dur * 0.35);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        src.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        src.start(t);
+        src.stop(t + dur + 0.05);
+      }
+
+      function unlock(replay) {
+        const ctx = ensureCtx();
+        if (!ctx) return;
+        if (ctx.state === 'suspended') {
+          ctx.resume().then(() => { if (replay) playStage(currentStage); }).catch(() => {});
+        } else if (replay) {
+          playStage(currentStage);
+        }
+      }
+
+      function playStage(name) {
+        currentStage = name;
+        if (isMuted()) return;
+        const ctx = ensureCtx();
+        if (!ctx || ctx.state !== 'running') return;
+        try {
+          if (name === 'creator') {
+            tone(ctx, 55.0, 0.02, 0.55, 0.9, 1.25, 0.055, 'sine', 180);
+            tone(ctx, 82.4, 0.12, 0.65, 0.8, 1.2, 0.026, 'triangle', 220);
+          } else if (name === 'engine') {
+            tone(ctx, 73.42, 0.02, 0.12, 0.8, 1.9, 0.068, 'triangle', 260);
+            tone(ctx, 110.0, 0.04, 0.18, 0.7, 1.8, 0.04, 'sine', 340);
+            tone(ctx, 220.0, 0.08, 0.25, 0.4, 1.5, 0.018, 'sine', 520);
+            playNoiseSwell(ctx, 0.0, 1.6, 0.018, 140, 320, 120);
+          } else if (name === 'naram') {
+            tone(ctx, 146.83, 0.02, 0.45, 0.9, 1.2, 0.026, 'sine', 420);
+            tone(ctx, 220.0, 0.08, 0.55, 0.8, 1.15, 0.016, 'sine', 620);
+          } else if (name === 'legal') {
+            tone(ctx, 65.41, 0.04, 0.5, 0.6, 1.6, 0.032, 'sine', 160);
+            playNoiseSwell(ctx, 0.0, 1.8, 0.012, 220, 160, 90);
+          }
+        } catch (e) {}
+      }
+
+      function playNaramLink(edgeIdx) {
+        if (isMuted()) return;
+        const ctx = ensureCtx();
+        if (!ctx || ctx.state !== 'running') return;
+        try {
+          const freq = NARAM_NOTES[edgeIdx % NARAM_NOTES.length];
+          tone(ctx, freq, 0, 0.018, 0.04, 0.42, 0.018, 'sine', 1200);
+        } catch (e) {}
+      }
+
+      function playMorphSequence(morphMs, revealStartMs) {
+        if (isMuted()) return;
+        const ctx = ensureCtx();
+        if (!ctx || ctx.state !== 'running') return;
+        try {
+          // Respiración grave inicial sobre "MesoBuilder" en puntos.
+          tone(ctx, 55.0, 0.04, 0.55, 0.7, 1.8, 0.052, 'sine', 180);
+          // Viento / arena muy sutil acompañando la dispersión lenta de los puntos.
+          const swarmSec = Math.max(2.2, (morphMs + 600) / 1000);
+          playNoiseSwell(ctx, 0.35, swarmSec, 0.028, 160, 560, 140);
+          // Acorde cálido y contenido al fundirse en el menú principal.
+          const revealSec = Math.max(0.8, revealStartMs / 1000);
+          tone(ctx, 73.42, revealSec, 0.55, 0.55, 1.9, 0.05, 'triangle', 260);
+          tone(ctx, 110.0, revealSec + 0.06, 0.65, 0.5, 1.85, 0.028, 'sine', 340);
+          tone(ctx, 174.61, revealSec + 0.14, 0.75, 0.4, 1.75, 0.018, 'sine', 460);
+        } catch (e) {}
+      }
+
+      return { unlock, playStage, playNaramLink, playMorphSequence };
+    })();
+
+    // Intenta iniciar audio de inmediato (funciona en Tauri/Electron) y desbloquea al primer gesto en navegador.
+    SplashAudio.unlock(false);
+    SplashAudio.playStage('creator');
+    window.addEventListener('pointerdown', () => SplashAudio.unlock(true), { once: true, passive: true });
+    window.addEventListener('keydown', () => SplashAudio.unlock(true), { once: true, passive: true });
+
     let naramRafId = 0;
     const animateNaramMemoryMap = () => {
       try {
@@ -3711,6 +3899,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
         const ctx = naramCv.getContext('2d');
         const pts = [[110,38],[54,79],[167,72],[42,145],[103,126],[178,151],[109,188],[74,180]];
         const edges = [[0,1],[0,2],[1,4],[2,4],[1,3],[3,5],[4,5],[4,7],[5,6],[7,6]];
+        const linkedSound = new Array(edges.length).fill(false);
         const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
         const tStart = performance.now();
@@ -3728,6 +3917,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             const pRaw = (elapsed - (edgeStartMs + idx * edgeStaggerMs)) / edgeDrawMs;
             if (pRaw <= 0) return;
             const p = pRaw >= 1 ? 1 : easeOutCubic(pRaw);
+            if (!reduceMotion && p >= 0.92 && !linkedSound[idx]) {
+              linkedSound[idx] = true;
+              SplashAudio.playNaramLink(idx);
+            }
             const x1 = pts[a][0], y1 = pts[a][1];
             const x2 = pts[b][0], y2 = pts[b][1];
             const cx = x1 + (x2 - x1) * p;
@@ -3785,6 +3978,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
     const showStage = (name) => {
       stages.forEach((stage) => stage.classList.toggle('is-active', stage.dataset.splashStage === name));
+      SplashAudio.playStage(name);
       if (name === 'naram') animateNaramMemoryMap();
     };
 
@@ -4035,6 +4229,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const MORPH_MS = 4600;
       const REVEAL_START_MS = HOLD_MS + 3750;
       const TOTAL_MS = HOLD_MS + MORPH_MS + 1350;
+      SplashAudio.playMorphSequence(MORPH_MS, REVEAL_START_MS);
       const t0 = performance.now();
       let revealed = false;
       let done = false;

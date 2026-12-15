@@ -120,6 +120,15 @@ const BIOME_DETAIL = {
   },
   forest: {
     marks: [['tuft', '#3E6B34'], ['tuft', '#4E8040'], ['pebble', '#5E6B4A'], ['flower', '#C8D890']]
+  },
+  deep_desert: {
+    marks: [['ripple', 'rgba(130,96,50,0.22)'], ['ripple', 'rgba(255,244,210,0.26)'], ['pebble', '#B3935B'], ['pebble', '#EDE0BA']]
+  },
+  badlands: {
+    marks: [['rock', '#684F3C'], ['rock', '#4E3A2C'], ['crack', 'rgba(42,28,18,0.30)'], ['pebble', '#9B7C60']]
+  },
+  oasis: {
+    marks: [['tuft', '#3E8A44'], ['tuft', '#68B462'], ['flower', '#F2D86B'], ['pebble', '#88B480']]
   }
 };
 

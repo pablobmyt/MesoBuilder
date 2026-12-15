@@ -75,6 +75,7 @@ import { drawCrocodile, vectorToCrocDir8 } from './crocodile-art.js';
 import { drawBird, vectorToBirdDir8 } from './bird-art.js';
 import { drawWildlife, vectorToWildlifeDir8 } from './wildlife-art.js';
 import { mesoHorseProvider, vectorToHorseDir8 } from './horse-art.js';
+import { drawLivestock, vectorToLivestockDir8 } from './livestock-art.js';
 import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
 import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
 import { drawAnimatedWater, drawWaterTile, preloadWaterSheet, waterNeighboursFor } from './water/water-art.js';
@@ -1814,11 +1815,11 @@ try {
 
 function getBiomeFillColor(biome) {
   const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
-  if (biome === 'oasis_water') return '#4D91A8';
-  if (biome === 'oasis') return '#5D9A64';
-  if (biome === 'deep_desert') return '#B8AA7B';
-  if (biome === 'badlands') return '#62564E';
   if (isUrss) {
+    if (biome === 'oasis_water') return '#4D91A8';
+    if (biome === 'oasis')       return '#5D9A64';
+    if (biome === 'deep_desert') return '#B8AA7B';
+    if (biome === 'badlands')    return '#6E6258';
     if (biome === 'water')    return '#4F6B87';
     if (biome === 'riparian') return '#5E8A5F';
     if (biome === 'marsh')    return '#4F7A63';
@@ -2045,7 +2046,7 @@ function biomeEdgeNeighbours(r, c) {
 }
 
 const NATURAL_BIOMES = new Set([
-  'sand', 'alluvial', 'grass', 'steppe', 'riparian', 'marsh', 'saline', 'hills', 'forest'
+  'sand', 'alluvial', 'grass', 'steppe', 'riparian', 'marsh', 'saline', 'hills', 'forest', 'deep_desert', 'badlands', 'oasis'
 ]);
 const _biomeRgbCache = new Map();
 
@@ -2711,15 +2712,29 @@ function ensureSheepfoldLivestock(info) {
     if (!info || info.type !== 'sheepfold') return;
     const key = sheepfoldKey(info);
     const existing = entities.filter(e => e && e._sheepfoldId === key);
+    const size = getBuildingSize('sheepfold');
+    // Suelo de HIERBA verde en todo el interior del redil en vez de arena
+    try {
+      let paintedGrass = false;
+      for (let rr = info.baseRow; rr < info.baseRow + size.h; rr++) {
+        for (let cc = info.baseCol; cc < info.baseCol + size.w; cc++) {
+          if (tileBiome[rr] && tileBiome[rr][cc] !== 'grass') {
+            tileBiome[rr][cc] = 'grass';
+            paintedGrass = true;
+          }
+        }
+      }
+      if (paintedGrass) { mapCacheDirty = true; }
+    } catch (e) {}
     const gate = grid[info.baseRow] && grid[info.baseRow][info.baseCol];
     const gateOpen = !!(gate && gate.gateOpen);
-    if (existing.some(e => e.animalType === 'cow' || e.animalType === 'pig')) {
+    if (existing.length >= 10 && existing.some(e => e.animalType === 'sheep' || e.animalType === 'goat')) {
       if (!gateOpen) {
         existing.forEach((animal, i) => {
           animal._released = false;
           animal.moveTarget = null;
-          animal.x = info.baseCol + 1.2 + ((i % 3) * 1.85);
-          animal.y = info.baseRow + 1.0 + (Math.floor(i / 3) * 2.1);
+          animal.x = info.baseCol + 1.5 + ((i % 4) * ((size.w - 3) / 3));
+          animal.y = info.baseRow + 1.5 + (Math.floor(i / 4) * ((size.h - 3) / 2));
           animal.col = Math.floor(animal.x);
           animal.row = Math.floor(animal.y);
         });
@@ -2729,23 +2744,26 @@ function ensureSheepfoldLivestock(info) {
     for (let i = entities.length - 1; i >= 0; i--) {
       if (entities[i] && entities[i]._sheepfoldId === key) entities.splice(i, 1);
     }
-    const size = getBuildingSize('sheepfold');
     const released = gateOpen;
-    for (let i = 0; i < 6; i++) {
-      const kind = i < 3 ? 'cow' : 'pig';
-      const x = info.baseCol + 1.2 + ((i % 3) * 1.85);
-      const y = info.baseRow + 1.0 + (Math.floor(i / 3) * 2.1);
+    const roster = ['cow', 'cow', 'cow', 'pig', 'pig', 'pig', 'sheep', 'sheep', 'sheep', 'goat', 'goat', 'goat'];
+    const nameMap = { cow: 'Vaca', pig: 'Cerdo', sheep: 'Oveja', goat: 'Cabra' };
+    const sizeMap = { cow: 1.55, pig: 0.92, sheep: 1.0, goat: 1.02 };
+    const speedMap = { cow: 0.34, pig: 0.46, sheep: 0.42, goat: 0.56 };
+    for (let i = 0; i < roster.length; i++) {
+      const kind = roster[i];
+      const x = info.baseCol + 1.5 + ((i % 4) * ((size.w - 3) / 3)) + (Math.random() - 0.5) * 0.4;
+      const y = info.baseRow + 1.5 + (Math.floor(i / 4) * ((size.h - 3) / 2)) + (Math.random() - 0.5) * 0.4;
       entities.push({
         id: `${key}-${kind}-${i}`,
         kind: 'livestock',
         animalType: kind,
-        name: kind === 'cow' ? 'Vaca' : 'Cerdo',
+        name: nameMap[kind] || 'Animal',
         _sheepfoldId: key,
         _fold: { c: info.baseCol, r: info.baseRow, w: size.w, h: size.h },
         _released: released,
         x, y, col: Math.floor(x), row: Math.floor(y),
-        size: kind === 'cow' ? 1.5 : 0.75,
-        speed: kind === 'cow' ? 0.34 : 0.46
+        size: sizeMap[kind] || 1.0,
+        speed: speedMap[kind] || 0.42
       });
     }
   } catch (e) {}
@@ -3534,7 +3552,7 @@ BUILDINGS.soviet_monument = { name:'Monumento soviético', costBrick:10, costWhe
 BUILDINGS.soviet_streetlight = { name:'Farola soviética', costBrick:3, costWheat:0, prodPop:0, prodWheat:0, prodBrick:0, color:'#4A4A52', roofColor:'#FFE87A', desc:'Farola de acero.', size:{ w:1, h:1 } };
 BUILDINGS.reed_hut = { name:'Choza de caña', costBrick:0, costWheat:0, prodPop:2, prodWheat:0, prodBrick:0, color:'#B8956A', roofColor:'#8A7A55', desc:'Choza ligera de caña y barro.', size:{ w:2, h:2 } };
 BUILDINGS.pottery = { name:'Alfarería', costBrick:6, costWheat:2, prodPop:2, prodWheat:0, prodBrick:2, color:'#C97A4A', roofColor:'#8A5A2A', desc:'Taller de alfarería: produce ladrillos.', size:{ w:2, h:2 } };
-BUILDINGS.sheepfold = { name:'Redil', costBrick:2, costWheat:1, prodPop:0, prodWheat:2, prodBrick:0, color:'#C8B080', roofColor:'#A08860', desc:'Corral amplio para ganado.', size:{ w:7, h:5 } };
+BUILDINGS.sheepfold = { name:'Redil', costBrick:2, costWheat:1, prodPop:0, prodWheat:2, prodBrick:0, color:'#C8B080', roofColor:'#A08860', desc:'Corral amplio con hierba para ganado.', size:{ w:12, h:9 } };
 BUILDINGS.dock = { name:'Embarcadero', costBrick:8, costWheat:2, prodPop:1, prodWheat:1, prodBrick:1, color:'#8B7355', roofColor:'#6B5335', desc:'Muelle fluvial para comercio y transporte.', size:{ w:2, h:1 } };
 BUILDINGS.watchtower = { name:'Atalaya', costBrick:4, costWheat:0, prodPop:0, prodWheat:0, prodBrick:0, color:'#8A7A60', roofColor:'#6A5A40', desc:'Pequeña torre de vigilancia.', size:{ w:1, h:1 }, attackRange:4, attackDmg:2, attackCooldown:1200 };
 
@@ -3579,6 +3597,7 @@ let _buildingRenderIndexDirty = true;
 
 function invalidateBuildingRenderIndex() {
   _buildingRenderIndexDirty = true;
+  try { if (typeof limpiarCacheColisionEdificios === 'function') limpiarCacheColisionEdificios(); } catch (e) {}
 }
 
 function getBuildingRenderIndex() {
@@ -7698,10 +7717,26 @@ function spawnFishermenInBand(r0, r1, c0, c1) {
         if (spans.length > 1 && fisherRoll(stableR, i + 1) > 0.5) continue;  // rara vez en los dos cauces
         const s = spans[i];
         const signo = (fisherRoll(stableR, i + 7) < 0.5) ? -1 : 1;
-        const col = Math.round(s.center + signo * (s.half + 2) + _worldOriginShiftC);
-        if (col < desdeC || col >= hastaC) continue;
-        if (isWaterPaintCell(col, r)) continue;      // tiene que ser orilla, no agua
+        // Buscar la PRIMERA celda seca cuya vecina hacia el cauce sea agua real
+        // (tras el suavizado del mapa, `s.half + 2` dejaba a los pescadores a 1-2
+        // celdas tierra adentro con el corcho clavado en el césped).
+        let col = -1;
+        const baseC = Math.round(s.center + _worldOriginShiftC);
+        const minOff = Math.max(1, Math.floor(s.half) - 1);
+        const maxOff = Math.ceil(s.half) + 4;
+        for (let off = minOff; off <= maxOff; off++) {
+          const cand = baseC + signo * off;
+          if (cand < desdeC || cand >= hastaC) continue;
+          if (cand - signo < 0 || cand - signo >= COLS) continue;
+          if (isWaterPaintCell(cand, r) || isWaterCell(cand, r)) continue;
+          if (!isWaterPaintCell(cand - signo, r)) continue;
+          col = cand;
+          break;
+        }
+        if (col < 0) continue;
         if (grid[r][col]) continue;
+        // Evitar duplicados si la banda solapa con pescadores ya creados
+        if (entities.some(e => e && e.isFisher && e.col === col && e.row === r)) continue;
         const b = tileBiome[r][col];
         if (b === 'road' || b === 'concrete_road' || b === 'canal_road') continue;
         if (player && Math.hypot((player.col || 0) - col, (player.row || 0) - r) < 10) continue;
@@ -9722,12 +9757,22 @@ function advanceCollectionToMoveTargets(collection, dt, now) {
     const distance = Math.hypot(dx, dy) || 0.0001;
     const step = (entity.speed || 1) * dt;
     if (distance <= step) {
-      entity.x = target.x;
-      entity.y = target.y;
+      const tc = Math.floor(target.x), tr = Math.floor(target.y);
+      if (canWalkTo(tc, tr)) {
+        entity.x = target.x;
+        entity.y = target.y;
+      }
       delete entity.moveTarget;
     } else {
-      entity.x += dx / distance * step;
-      entity.y += dy / distance * step;
+      const nx = entity.x + dx / distance * step;
+      const ny = entity.y + dy / distance * step;
+      const nc = Math.floor(nx), nr = Math.floor(ny);
+      if (canWalkTo(nc, nr)) {
+        entity.x = nx;
+        entity.y = ny;
+      } else {
+        delete entity.moveTarget;
+      }
     }
     entity.col = Math.floor(entity.x);
     entity.row = Math.floor(entity.y);
@@ -9755,7 +9800,7 @@ function simulateSmallAnimals(dt, now) {
         const nextCol = animal.col + Math.floor(Math.random() * 3) - 1;
         const nextRow = animal.row + Math.floor(Math.random() * 3) - 1;
         if (nextCol < 0 || nextRow < 0 || nextCol >= COLS || nextRow >= ROWS) continue;
-        if (grid[nextRow][nextCol] || isRiver(nextCol, nextRow)) continue;
+        if (!canWalkTo(nextCol, nextRow)) continue;
         animal.moveTarget = { x: nextCol + 0.5, y: nextRow + 0.5 };
         break;
       }
@@ -9820,13 +9865,19 @@ function simulateLivestock(dt, now) {
       const dy = ent.moveTarget.y - ent.y;
       const distance = Math.hypot(dx, dy);
       const step = (ent.speed || 0.42) * dt;
-      if (distance <= step || distance < 0.02) {
+      const nx = distance <= step || distance < 0.02 ? ent.moveTarget.x : ent.x + dx / distance * step;
+      const ny = distance <= step || distance < 0.02 ? ent.moveTarget.y : ent.y + dy / distance * step;
+      const nc = Math.floor(nx), nr = Math.floor(ny);
+      const blocked = ent._released && !canWalkTo(nc, nr);
+      if (blocked) {
+        delete ent.moveTarget;
+      } else if (distance <= step || distance < 0.02) {
         ent.x = ent.moveTarget.x;
         ent.y = ent.moveTarget.y;
         delete ent.moveTarget;
       } else {
-        ent.x += dx / distance * step;
-        ent.y += dy / distance * step;
+        ent.x = nx;
+        ent.y = ny;
       }
       ent.col = Math.floor(ent.x);
       ent.row = Math.floor(ent.y);
@@ -9835,9 +9886,16 @@ function simulateLivestock(dt, now) {
     updateLivestockState(ent, now);
     const resting = ent._livestockState && ent._livestockState !== 'idle';
     if (ent._released && !ent.moveTarget && !resting && (ent._outsideTurnAt || 0) < now) {
-      const angle = Math.random() * Math.PI * 2;
-      const radius = 1.1 + Math.random() * 2.2;
-      ent.moveTarget = { x: ent.x + Math.cos(angle) * radius, y: ent.y + Math.sin(angle) * radius };
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 1.1 + Math.random() * 2.2;
+        const tx = ent.x + Math.cos(angle) * radius;
+        const ty = ent.y + Math.sin(angle) * radius;
+        if (canWalkTo(Math.floor(tx), Math.floor(ty))) {
+          ent.moveTarget = { x: tx, y: ty };
+          break;
+        }
+      }
       ent._outsideTurnAt = now + 2200 + Math.random() * 2800;
     } else if (!ent._released && !ent.moveTarget && ent._livestockState === 'idle' &&
                ent._fold && Math.random() < 0.003) {
@@ -9850,24 +9908,68 @@ function simulateLivestock(dt, now) {
   }
 }
 
-function advancePlayerMoveTiles(dxTiles, dyTiles) {
-  const distance = Math.hypot(dxTiles, dyTiles);
-  if (!distance) return false;
-  const steps = Math.max(1, Math.ceil(distance / 0.45));
-  const stepX = dxTiles / steps;
-  const stepY = dyTiles / steps;
+// ── COLISIÓN DEL JUGADOR: HUELLA DE LOS PIES ──────────────────────────────────
+// (player.x, player.y) es la esquina SUPERIOR-IZQUIERDA de la celda: el sprite se
+// pinta centrado en x+0.5 y con los pies en y+1. Antes la colisión miraba SOLO
+// ese punto de la esquina, así que:
+//   · hacia la derecha / abajo el jugador se metía hasta media celda (derecha) o
+//     una celda entera (abajo) DENTRO de la pared antes de frenar;
+//   · hacia la izquierda / arriba se quedaba separado de ella;
+//   · al chocar se paraba en seco (sin deslizar por la pared).
+// Ahora se comprueba una CAJA bajo los pies (±0,3 en horizontal, de y+0,55 a
+// y+0,95 en vertical) y se desliza por cada eje. Es simétrica y deja el sprite
+// pegado a la pared por el lado que toca. col/row pasan a ser la celda de esa
+// caja (la que realmente pisa), que es siempre una celda caminable.
+// Solo vista de arriba: la isométrica conserva la comprobación de punto.
+const PIES_RX = 0.3, PIES_Y0 = 0.55, PIES_Y1 = 0.95, PIES_FILA = 0.6;
+function pisadaLibre(x, y) {
+  const c0 = Math.floor(x + 0.5 - PIES_RX), c1 = Math.floor(x + 0.5 + PIES_RX);
+  const r0 = Math.floor(y + PIES_Y0), r1 = Math.floor(y + PIES_Y1);
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      if (!canWalkTo(c, r, { allowWater: true })) return false;
+    }
+  }
+  return true;
+}
+// Celda que pisa el jugador (para col/row, agua, profundidad...).
+function columnaDePies(x) { return (viewMode === 'ortho' && !window.currentInterior) ? Math.floor(x + 0.5) : Math.floor(x); }
+function filaDePies(y) { return (viewMode === 'ortho' && !window.currentInterior) ? Math.floor(y + PIES_FILA) : Math.floor(y); }
+
+// Avanza al jugador (dx, dy) en sub-pasos para no saltarse colisiones al correr.
+function moverJugadorConColision(dxTiles, dyTiles) {
+  const dist = Math.hypot(dxTiles, dyTiles);
+  if (!dist) return false;
+  const steps = Math.max(1, Math.ceil(dist / 0.3));
+  const sx = dxTiles / steps, sy = dyTiles / steps;
+  const ortho = viewMode === 'ortho' && !window.currentInterior;
   let moved = false;
-  for (let step = 0; step < steps; step++) {
-    const nextX = player.x + stepX;
-    const nextY = player.y + stepY;
-    if (!canWalkTo(Math.floor(nextX), Math.floor(nextY), { allowWater: true })) break;
-    player.x = nextX;
-    player.y = nextY;
-    player.col = Math.floor(nextX);
-    player.row = Math.floor(nextY);
+  // Si ya está atrapado (aparición dentro de algo) se le deja salir como siempre.
+  const atrapado = ortho && !pisadaLibre(player.x, player.y);
+  for (let s = 0; s < steps; s++) {
+    let nx = player.x + sx, ny = player.y + sy;
+    let ok;
+    if (!ortho || atrapado) {
+      ok = canWalkTo(Math.floor(nx), Math.floor(ny), { allowWater: true });
+    } else if (pisadaLibre(nx, ny)) {
+      ok = true;
+    } else if (sx && pisadaLibre(nx, player.y)) {      // desliza en horizontal
+      ny = player.y; ok = true;
+    } else if (sy && pisadaLibre(player.x, ny)) {      // desliza en vertical
+      nx = player.x; ok = true;
+    } else {
+      ok = false;
+    }
+    if (!ok) break;
+    player.x = nx; player.y = ny;
+    player.col = columnaDePies(nx); player.row = filaDePies(ny);
     moved = true;
   }
   return moved;
+}
+
+function advancePlayerMoveTiles(dxTiles, dyTiles) {
+  return moverJugadorConColision(dxTiles, dyTiles);
 }
 
 function simulatePlayerMovement(dt, now) {
@@ -14487,10 +14589,14 @@ function closeHorizonView() {
   _horizonView = null;
 }
 
-function playerRadialRadii() {
-  return playerRadialMode === 'more'
-    ? { inner: 46, outer: 158, hitOuter: 168 }
-    : { inner: 38, outer: 118, hitOuter: 128 };
+function playerRadialRadii(optionCount) {
+  const n = Number.isFinite(optionCount) ? optionCount : (typeof playerRadialOptions === 'function' ? playerRadialOptions().length : 6);
+  const minDim = Math.max(320, Math.min(anchoVista(), altoVista()));
+  const baseOuter = playerRadialMode === 'more' ? 174 : 152;
+  const extra = Math.max(0, n - 6) * 14;
+  const outer = Math.min(Math.floor(minDim * 0.42), baseOuter + extra);
+  const inner = Math.max(52, Math.min(66, Math.round(outer * 0.34)));
+  return { inner, outer, hitOuter: outer + 20 };
 }
 
 function canRunPlayerGesture(id) {
@@ -14563,53 +14669,77 @@ function playerRadialOptions() {
     options.push({ id: 'back', label: 'Volver', icon: 'volver', run: () => { playerRadialMode = 'main'; } });
     return options;
   }
-  const main = visible.slice(0, 6).map(asOption);
-  // Acciones contextuales con animales en la rueda del click derecho:
-  // si llevas un bicho encima -> Lanzar / Soltar; si hay uno cerca -> Coger / Alimentar
+  // Reorganizado para no apelotonar la rueda principal (máximo 8 huecos):
+  // primero las acciones contextuales (coger/alimentar/lanzar/montar), luego
+  // los gestos principales que quepan, y siempre «Más» al final.
+  const ctxOpts = [];
   if (window._carriedCritter) {
-    main.push({ id: 'throw-critter', label: 'Lanzar', icon: 'diana', run: () => startThrowAim('critter') });
-    main.push({ id: 'drop-critter', label: 'Soltar', icon: 'mano', run: () => dropCarriedCritter() });
+    ctxOpts.push({ id: 'throw-critter', label: 'Lanzar', icon: 'diana', run: () => startThrowAim('critter') });
+    ctxOpts.push({ id: 'drop-critter', label: 'Soltar', icon: 'mano', run: () => dropCarriedCritter() });
   } else {
     if (_isHoldingStone()) {
-      main.push({ id: 'throw-stone', label: 'Lanzar piedra', icon: 'diana', run: () => startThrowAim('stone') });
+      ctxOpts.push({ id: 'throw-stone', label: 'Lanzar piedra', icon: 'diana', run: () => startThrowAim('stone') });
     }
     const nearCrit = findNearestGrabbableCritter(3.2);
     if (nearCrit) {
-      main.push({ id: 'grab-critter', label: 'Coger', icon: 'mano', run: () => grabCritter(nearCrit) });
+      ctxOpts.push({ id: 'grab-critter', label: 'Coger', icon: 'mano', run: () => grabCritter(nearCrit) });
       if (nearCrit.kind === 'bird') {
-        main.push({ id: 'feed-bird', label: nearCrit.species === 'falcon' ? 'Observar' : 'Alimentar', icon: 'sol', run: () => tryInteractNearbyBird() });
+        ctxOpts.push({ id: 'feed-bird', label: 'Alimentar', icon: 'sol', run: () => feedNearbyBirds() });
       } else if (nearCrit.kind === 'dog') {
-        main.push({ id: 'pet-dog', label: 'Acariciar', icon: 'sol', run: () => { try { runPetDogAction('pet'); } catch (e) {} } });
+        ctxOpts.push({ id: 'pet-dog', label: 'Acariciar', icon: 'sol', run: () => { try { runPetDogAction('pet'); } catch (e) {} } });
       } else {
-        main.push({ id: 'feed-wildlife', label: 'Alimentar', icon: 'sol', run: () => interactWithWildlife(nearCrit) });
+        ctxOpts.push({ id: 'feed-wildlife', label: 'Alimentar', icon: 'sol', run: () => interactWithWildlife(nearCrit) });
+      }
+    } else {
+      const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+      const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+      const bird = (typeof _nearestInteractableBird === 'function') ? _nearestInteractableBird(px, py, 3.8) : null;
+      if (bird) {
+        ctxOpts.push({ id: 'feed-bird', label: 'Alimentar', icon: 'sol', run: () => feedNearbyBirds() });
       }
     }
   }
   if (estaMontado() || nearestHorse(3.5)) {
-    main.push({ id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') });
+    ctxOpts.push({ id: 'mount', label: estaMontado() ? 'Bajar' : 'Montar', icon: 'herradura', run: () => runPlayerGesture('montar') });
   }
+  const gestureSlots = Math.max(2, 7 - ctxOpts.length);
+  const main = ctxOpts.concat(visible.slice(0, gestureSlots).map(asOption));
   main.push({ id: 'more', label: 'Más', icon: 'lista', run: () => { playerRadialMode = 'more'; } });
   return main;
 }
 
-function getPlayerRadialCenterScreen() {
+function getPlayerRadialCenterScreen(radiiOpt) {
+  let x = anchoVista() * 0.5;
+  let y = altoVista() * 0.5;
   try {
     const p = worldToScreen(player.x + 0.5, player.y + 0.5);
-    return { x: p.x, y: p.y };
-  } catch (e) {
-    return { x: anchoVista() * 0.5, y: altoVista() * 0.5 };
-  }
+    x = p.x; y = p.y;
+  } catch (e) {}
+  // Evitar que la rueda se corte contra los bordes de la pantalla
+  try {
+    const r = (radiiOpt && radiiOpt.outer) ? radiiOpt.outer : 160;
+    const padX = r + 18;
+    const padYTop = r + 18;
+    const padYBot = r + 34;
+    const W = anchoVista(), H = altoVista();
+    if (W > padX * 2) x = Math.max(padX, Math.min(W - padX, x));
+    else x = W * 0.5;
+    if (H > padYTop + padYBot) y = Math.max(padYTop, Math.min(H - padYBot, y));
+    else y = H * 0.5;
+  } catch (e) {}
+  return { x, y };
 }
 
-function playerRadialHoverIndex(px, py, cx, cy) {
+function playerRadialHoverIndex(px, py, cx, cy, optionsOpt, radiiOpt) {
+  const options = optionsOpt || playerRadialOptions();
+  if (!options.length) return -1;
   const dx = px - cx;
   const dy = py - cy;
   const dist = Math.hypot(dx, dy);
-  const radii = playerRadialRadii();
+  const radii = radiiOpt || playerRadialRadii(options.length);
   if (dist < radii.inner || dist > radii.hitOuter) return -1;
-  const options = playerRadialOptions();
-  if (!options.length) return -1;
-  const angle = (Math.atan2(dy, dx) + Math.PI * 2.5) % (Math.PI * 2);
+  // Alineado con `startOffset = -Math.PI / 2 - step / 2` de `drawPlayerRadialMenu`
+  const angle = (Math.atan2(dy, dx) + Math.PI * 2.5 + Math.PI / options.length) % (Math.PI * 2);
   return Math.floor((angle / (Math.PI * 2)) * options.length) % options.length;
 }
 
@@ -18644,7 +18774,53 @@ const INTERIOR_SOLID_TILES = new Set([
   'bed', 'table', 'bookshelf', 'chest', 'counter', 'pot', 'firepit', 'chair', 'plant', 'oven', 'barrel'
 ]);
 
+// ── COLISIÓN POR ARTE: CACHÉ ────────────────────────────────────────────────
+// `isBuildingSpritePaintedAt` se llama por cada celda de edificio que consulta
+// `canWalkTo` (jugador, NPC, rejilla de pathfinding, 4 esquinas del hitbox...).
+// Antes recorría TODOS los píxeles del sprite con `.some()` en cada llamada y
+// rehacía la proyección a pantalla. Ahora:
+//   1) la ocupación del sprite se pasa UNA vez a un Uint8Array (WeakMap por
+//      array de píxeles), y
+//   2) el resultado por celda se cachea mientras no cambien vista, tamaño de
+//      celda (zoom) ni escala del editor.
+const _ocupacionSprite = new WeakMap();
+function _ocupacionDePixeles(pixels, gw, gh) {
+  let rec = _ocupacionSprite.get(pixels);
+  if (rec && rec.gw === gw && rec.gh === gh && rec.n === pixels.length) return rec.bits;
+  const bits = new Uint8Array(Math.max(1, gw * gh));
+  for (let i = 0; i < pixels.length; i++) {
+    const p = pixels[i];
+    if (!p) continue;
+    const x = p[0] | 0, y = p[1] | 0;
+    if (x >= 0 && y >= 0 && x < gw && y < gh) bits[y * gw + x] = 1;
+  }
+  _ocupacionSprite.set(pixels, { gw, gh, n: pixels.length, bits });
+  return bits;
+}
+const _pintadoEnCelda = new Map();
+let _pintadoEnCeldaSig = '';
+function limpiarCacheColisionEdificios() { _pintadoEnCelda.clear(); _pintadoEnCeldaSig = ''; }
+try { window.limpiarCacheColisionEdificios = limpiarCacheColisionEdificios; } catch (e) {}
+
 function isBuildingSpritePaintedAt(col, row, cell) {
+  try {
+    const type = (typeof cell === 'string') ? cell : (cell.type || '');
+    if (!type) return true;
+    const sig = viewMode + '|' + getTileSize() + '|' + getStandaloneEditorBuildingScale();
+    if (sig !== _pintadoEnCeldaSig) { _pintadoEnCelda.clear(); _pintadoEnCeldaSig = sig; }
+    const bc = (typeof cell === 'object' && Number.isFinite(cell.baseCol)) ? cell.baseCol : col;
+    const br = (typeof cell === 'object' && Number.isFinite(cell.baseRow)) ? cell.baseRow : row;
+    const key = col + ',' + row + ',' + type + ',' + bc + ',' + br;
+    const hit = _pintadoEnCelda.get(key);
+    if (hit !== undefined) return hit;
+    const res = _isBuildingSpritePaintedAtRaw(col, row, cell);
+    if (_pintadoEnCelda.size > 30000) _pintadoEnCelda.clear();
+    _pintadoEnCelda.set(key, res);
+    return res;
+  } catch (e) { return true; }
+}
+
+function _isBuildingSpritePaintedAtRaw(col, row, cell) {
   try {
     const type = (typeof cell === 'string') ? cell : (cell.type || '');
     if (!type) return true;
@@ -18692,7 +18868,7 @@ function isBuildingSpritePaintedAt(col, row, cell) {
     const px = Math.floor((point.x - offX) / scale);
     const py = Math.floor((point.y - offY) / scale);
     if (px < 0 || py < 0 || px >= gw || py >= gh) return false;
-    return def.pixels.some(p => (p[0] | 0) === px && (p[1] | 0) === py);
+    return _ocupacionDePixeles(def.pixels, gw, gh)[py * gw + px] === 1;
   } catch (e) {
     return true;
   }
@@ -19511,6 +19687,113 @@ function drawBuildingFlames(ctx, x, y, W, H, badj, col, row) {
 function drawBuilding(col, row, type, alpha) {
   const b = getBuildingDef(type);
   if (!b) return;
+  // Sprites PNG dedicados para edificios/objetos sin hoja propia (Mesopotamia + URSS)
+  if (!window._extraBuildingSprites) {
+    window._extraBuildingSprites = {};
+    const map = {
+      well: 'data/sheets/Pozo.png',
+      fountain: 'data/sheets/Fuente.png',
+      party_hq: 'data/sheets/Casa_soviet.png',
+      factory: 'data/sheets/Fabrica_soviet.png',
+      soviet_monument: 'data/sheets/Monumento_soviet.png',
+      soviet_streetlight: 'data/sheets/Farola_soviet.png'
+    };
+    for (const [k, src] of Object.entries(map)) {
+      const im = new Image();
+      im.src = src;
+      window._extraBuildingSprites[k] = im;
+    }
+  }
+  const _extImg = window._extraBuildingSprites[type];
+  if (_extImg && _extImg.complete && _extImg.naturalWidth > 0) {
+    const _baseT = getTileSize();
+    const _sz = getBuildingSize(type);
+    const _pos = worldToScreen(col, row);
+    const _wFoot = (viewMode === 'iso' ? getIsoTileSize().w : _baseT) * BUILDING_SCALE * _sz.w;
+    const _hFoot = (viewMode === 'iso' ? getIsoTileSize().h : _baseT) * BUILDING_SCALE * _sz.h;
+    const _aspect = _extImg.naturalHeight / _extImg.naturalWidth;
+    const _dw = Math.max(12, Math.round(_wFoot * (type === 'soviet_streetlight' ? 0.55 : (viewMode === 'iso' ? 0.92 : 1.05))));
+    const _dh = Math.round(_dw * _aspect);
+    const _cx = viewMode === 'iso' ? _pos.x : (_pos.x + _wFoot * 0.5);
+    const _by = _pos.y + _hFoot * (viewMode === 'iso' ? 0.9 : 1.0);
+    const _bx = Math.round(_cx - _dw / 2);
+    const _ty = Math.round(_by - _dh);
+    const _nowA = Date.now();
+    const _hDay = (typeof dayHour === 'number') ? ((dayHour % 24) + 24) % 24 : 12;
+    const _isDuskNight = (_hDay >= 18.5 || _hDay <= 6.5);
+    ctx.save();
+    if (typeof alpha === 'number') ctx.globalAlpha = alpha;
+    // Sombra suave bajo el edificio/prop
+    ctx.fillStyle = 'rgba(18,14,10,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(_cx, _by - _dh * 0.04, _dw * 0.44, Math.max(2, _dw * 0.11), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(_extImg, _bx, _ty, _dw, _dh);
+
+    // ── Animaciones en vivo (60 fps, tanto en ortho como en iso) ────────────
+    if (type === 'factory') {
+      // Penachos de humo saliendo de las dos chimeneas de ladrillo
+      const stacks = [[0.65, 0.12], [0.78, 0.12]];
+      for (let si = 0; si < stacks.length; si++) {
+        const sx0 = _bx + _dw * stacks[si][0];
+        const sy0 = _ty + _dh * stacks[si][1];
+        for (let k = 0; k < 5; k++) {
+          const p = ((_nowA * 0.00042 + k * 0.2 + si * 0.35) % 1);
+          const smX = sx0 + p * _dw * 0.16 + Math.sin(_nowA * 0.002 + k + si) * 3;
+          const smY = sy0 - p * _dh * 0.34;
+          const smR = Math.max(2, _dw * (0.025 + p * 0.055));
+          ctx.globalAlpha = Math.max(0, (1 - p) * 0.42);
+          ctx.fillStyle = p < 0.4 ? '#D0D4D8' : '#E8ECEE';
+          ctx.fillRect(Math.round(smX - smR), Math.round(smY - smR), Math.round(smR * 2), Math.round(smR * 2));
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else if (type === 'soviet_streetlight' && _isDuskNight) {
+      // Halo cálido de farola de sodio por la tarde/noche
+      const lx = _bx + _dw * 0.72;
+      const ly = _ty + _dh * 0.22;
+      const flick = 1 + Math.sin(_nowA * 0.008 + col * 1.7) * 0.05;
+      const gr = Math.max(18, _dw * 2.4 * flick);
+      const grad = ctx.createRadialGradient(lx, ly, 2, lx, ly, gr);
+      grad.addColorStop(0, 'rgba(255, 224, 118, 0.45)');
+      grad.addColorStop(0.5, 'rgba(240, 178, 68, 0.16)');
+      grad.addColorStop(1, 'rgba(240, 178, 68, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(lx, ly, gr, 0, Math.PI * 2); ctx.fill();
+    } else if (type === 'fountain') {
+      // Destellos y gotas de agua saltando en la fuente octogonal
+      for (let i = 0; i < 6; i++) {
+        const p = ((_nowA * 0.0018 + i * 0.17) % 1);
+        const fx = _cx + Math.sin(i * 1.1 + _nowA * 0.002) * _dw * 0.18;
+        const fy = _ty + _dh * (0.26 + Math.sin(p * Math.PI) * -0.06 + (i % 2) * 0.12);
+        ctx.globalAlpha = Math.max(0, Math.sin(p * Math.PI) * 0.85);
+        ctx.fillStyle = '#E4F7FC';
+        ctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+      }
+      ctx.globalAlpha = 1;
+    } else if (type === 'well') {
+      // Suave brillo del agua en el interior del pozo
+      const pulse = 0.25 + 0.55 * Math.abs(Math.sin(_nowA * 0.0022 + col));
+      ctx.globalAlpha = pulse * 0.65;
+      ctx.fillStyle = '#9ED8F0';
+      ctx.fillRect(Math.round(_cx - _dw * 0.12), Math.round(_by - _dh * 0.42), Math.max(2, Math.round(_dw * 0.1)), 2);
+      ctx.globalAlpha = 1;
+    } else if (type === 'soviet_monument') {
+      // Destello sutil en la estrella roja
+      const gl = Math.max(0, Math.sin(_nowA * 0.0026 + col * 0.7));
+      if (gl > 0.6) {
+        const sx = _cx, sy = _ty + _dh * 0.11;
+        ctx.globalAlpha = (gl - 0.6) * 2.1;
+        ctx.fillStyle = '#FFF0B8';
+        ctx.fillRect(Math.round(sx - 4), Math.round(sy), 8, 1);
+        ctx.fillRect(Math.round(sx), Math.round(sy - 4), 1, 8);
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+    return;
+  }
   let { x, y } = worldToScreen(col, row);
   const baseT = getTileSize();
   const editorScale = getStandaloneEditorBuildingScale();
@@ -21845,27 +22128,32 @@ function _drawPixelRope(ctx, x0, y0, x1, y1, sag, pxSize, alpha = 1) {
 
 // Poste de madera pixel-art para atar caballos cerca de las casas
 function _drawPixelHitchingPost(ctx, sx, sy, tileSize) {
-  const pw = Math.max(4, Math.round(tileSize * 0.14));
-  const ph = Math.max(12, Math.round(tileSize * 0.44));
+  if (tileSize < 5) return { x: sx, y: sy };
+  const pw = Math.max(1.5, tileSize * 0.14);
+  const ph = Math.max(4, tileSize * 0.44);
   const x0 = Math.round(sx - pw / 2);
   const y0 = Math.round(sy - ph);
   ctx.save();
   // Sombra
   ctx.fillStyle = 'rgba(20,14,8,0.28)';
   ctx.beginPath();
-  ctx.ellipse(Math.round(sx), Math.round(sy + 1), Math.max(3, pw * 0.9), Math.max(1.5, pw * 0.35), 0, 0, Math.PI * 2);
+  ctx.ellipse(Math.round(sx), Math.round(sy + 1), Math.max(1.5, pw * 0.9), Math.max(0.8, pw * 0.35), 0, 0, Math.PI * 2);
   ctx.fill();
-  // Contorno
-  ctx.fillStyle = '#24160E';
-  ctx.fillRect(x0 - 1, y0 - 1, pw + 2, ph + 2);
+  // Contorno (solo si el poste es suficientemente grande en pantalla)
+  if (tileSize >= 10) {
+    ctx.fillStyle = '#24160E';
+    ctx.fillRect(x0 - 1, y0 - 1, Math.round(pw) + 2, Math.round(ph) + 2);
+  }
   // Madera base y cara iluminada
   ctx.fillStyle = '#6E4624';
-  ctx.fillRect(x0, y0, pw, ph);
+  ctx.fillRect(x0, y0, Math.max(1, Math.round(pw)), Math.max(2, Math.round(ph)));
   ctx.fillStyle = '#9C6B3C';
-  ctx.fillRect(x0, y0, Math.max(1, Math.floor(pw * 0.5)), ph);
+  ctx.fillRect(x0, y0, Math.max(1, Math.floor(pw * 0.5)), Math.max(2, Math.round(ph)));
   // Tope / anilla de bronce
-  ctx.fillStyle = '#DAA520';
-  ctx.fillRect(x0 - 1, y0 + Math.round(ph * 0.24), pw + 2, Math.max(2, Math.round(pw * 0.45)));
+  if (tileSize >= 9) {
+    ctx.fillStyle = '#DAA520';
+    ctx.fillRect(x0 - 1, y0 + Math.round(ph * 0.24), Math.round(pw) + 2, Math.max(1, Math.round(pw * 0.45)));
+  }
   ctx.restore();
   return { x: sx, y: y0 + Math.round(ph * 0.28) };
 }
@@ -21875,7 +22163,8 @@ function drawFisherKit(ctx, px, py, scale, opts) {
     const o = opts || {};
     const dir = (o.dir === 'left') ? -1 : 1;
     const now = o.now || Date.now();
-    const s = Math.max(1, scale || 1);
+    const s = Math.max(0.15, scale || 0.5);
+    if (s < 0.22) return;
     const anim = o.anim || null;
     const bobAnim = anim ? (anim.bob || 0) : 0;
     const seedStr = String(o.seed || 'f');
@@ -23248,27 +23537,7 @@ function render(frame = null) {
     // move player by tiles in small steps to avoid skipping collisions when sprinting
     function applyPlayerMoveTiles(dxTiles, dyTiles) {
       try {
-        const maxStep = 0.45; // tiles per sub-step
-        const dist = Math.hypot(dxTiles, dyTiles);
-        if (!dist || dist <= 0) return false;
-        const steps = Math.max(1, Math.ceil(dist / maxStep));
-        const stepDx = dxTiles / steps;
-        const stepDy = dyTiles / steps;
-        let moved = false;
-        for (let s = 0; s < steps; s++) {
-          const tryX = player.x + stepDx;
-          const tryY = player.y + stepDy;
-          const tcol = Math.floor(tryX);
-          const trow = Math.floor(tryY);
-          if (canWalkTo(tcol, trow, { allowWater: true })) {
-            player.x = tryX; player.y = tryY;
-            player.col = Math.floor(player.x); player.row = Math.floor(player.y);
-            moved = true;
-          } else {
-            break;
-          }
-        }
-        return moved;
+        return moverJugadorConColision(dxTiles, dyTiles);
       } catch (e) { return false; }
     }
     // If there's a computed path (A*), follow it first
@@ -24635,10 +24904,10 @@ function render(frame = null) {
   // Limites visibles para el trigo de las parcelas (se dibuja tras los edificios).
   _cropBounds = { c0: bMinC, c1: bMaxC, r0: bMinR, r1: bMaxR };
 
-  // Depth key: in iso, col+row (higher = closer to camera); in top-down, row
+  // Depth key: in iso, col+row (higher = closer to camera); in top-down, row of feet
   const _playerDepthKey = (viewMode === 'iso')
     ? Math.floor(player.x) + Math.floor(player.y)
-    : Math.floor(player.y);
+    : filaDePies(player.y);
 
   window._deferredBuildings = [];
   const buildingRenderBases = _staticOverviewActive ? [] : getBuildingRenderIndex();
@@ -24767,7 +25036,7 @@ function render(frame = null) {
       if (window._gameStarted && !editMode && ((typeof player.hp === 'number' && player.hp <= 0) || (typeof char !== 'undefined' && char && typeof char.hp === 'number' && char.hp <= 0))) {
         if (!isPlayerDowned(now)) markPlayerDowned('Has caído en Mesopotamia');
       }
-      drawPlayer(); updateAndDrawCarriedCritter(now); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); updateAndDrawAmbientBirds(now);
+      drawPlayer(); updateAndDrawCarriedCritter(now); updateAndDrawRealismParticles(now); updateAndDrawLivingAtmosphere(now); drawPlayerHealth(); drawCrocodileEscapeHUD(); updateAndDrawFreeModeSandbox(); updateAndDrawArrows(); updateAndDrawAmbientBirds(now);
     } catch (e) {}
   };
   _entityList.forEach(ent => {
@@ -25305,25 +25574,42 @@ function render(frame = null) {
       const px = x + tile * 0.5;
       const py = y + tile * 0.82;
       const idleBob = Math.sin(now * 0.002 + (String(ent.id).length % 7)) * tile * 0.025;
-      const livestockSize = ent.animalType === 'cow' ? 1.5
-        : ent.animalType === 'pig' ? 0.75
-        : (ent.size || 0.62);
+      const livestockSize = ent.animalType === 'cow' ? 1.55
+        : ent.animalType === 'pig' ? 0.92
+        : ent.animalType === 'sheep' ? 1.0
+        : ent.animalType === 'goat' ? 1.02
+        : (ent.size || 0.9);
       const sw = tile * livestockSize;
       const direction = livestockDirection(ent);
-      const livestockState = ent._livestockState || 'idle';
+      const mt = ent.moveTarget;
+      let dir8L = direction === 'left' ? 'w' : direction === 'back' ? 'n' : direction === 'front' ? 's' : 'e';
+      if (mt) {
+        const dxL = mt.x - ent.x, dyL = mt.y - ent.y;
+        const sdxL = (viewMode === 'iso') ? (dxL - dyL) : dxL;
+        const sdyL = (viewMode === 'iso') ? (dxL + dyL) * 0.5 : dyL;
+        dir8L = vectorToLivestockDir8(sdxL, sdyL);
+      }
+      const livestockState = mt ? 'walk' : (ent._livestockState === 'eat' || ent._livestockState === 'graze' ? 'graze' : 'idle');
       spriteSinFiltro(_entitySortKey(ent), () => {
-        if (ent.animalType === 'cow' || ent.animalType === 'pig') {
-          const drawn = drawLivestockFrame(ctx, ent.animalType, px, py, sw, {
-            now,
-            dir: direction,
-            direction,
-            moving: !!ent.moveTarget,
-            state: livestockState,
-            startedAt: ent._livestockStateStartedAt,
-            phase: swayPhaseOf(ent) * 0.13
-          });
-          if (drawn) return;
-        }
+        // Sombra solar dinámica según la hora del día (larga al amanecer/atardecer, corta al mediodía)
+        const sunH = (typeof dayHour === 'number' && Number.isFinite(dayHour)) ? ((dayHour % 24) + 24) % 24 : 12;
+        const sunT = Math.max(-1, Math.min(1, (sunH - 12.5) / 6.5));
+        const sunNight = (sunH < 5.5 || sunH > 20.5);
+        const shAlpha = sunNight ? 0.10 : (0.26 - Math.abs(sunT) * 0.08);
+        const shLenX = sunNight ? 0.06 : sunT * 0.42;
+        ctx.save();
+        ctx.fillStyle = `rgba(20,14,8,${shAlpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(px + tile * shLenX, py + Math.max(1, tile * 0.04), sw * (0.36 + Math.abs(shLenX) * 0.35), Math.max(2, sw * 0.11), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        drawLivestock(ctx, ent.animalType, px, py, sw, {
+          dir8: dir8L,
+          state: livestockState,
+          now,
+          phase01: ((now * (mt ? 0.0028 : 0.0011) + (swayPhaseOf(ent) * 0.13)) % 1)
+        });
+        return;
         ctx.save();
         ctx.fillStyle = 'rgba(0,0,0,0.22)';
         ctx.beginPath();
@@ -25623,7 +25909,16 @@ function render(frame = null) {
           drawEntitySpriteAt('cueva', x + tileSize * 0.5, y + tileSize * 0.98, tileSize * 1.3, tileSize * 1.1, { ent });
         }
       } catch (e) {}
-    } else if (ent.kind === 'tree') {
+    } else if (ent.kind === 'building' && ent.type === 'sheepfold') {
+    const foldCell = grid[ent.baseRow] && grid[ent.baseRow][ent.baseCol];
+    const isOpen = !!(foldCell && foldCell.gateOpen);
+    opts.push({
+      id: 'toggle-sheepfold',
+      label: isOpen ? 'Cerrar redil' : 'Abrir redil',
+      icon: 'actions',
+      run: () => { try { toggleSheepfoldGate(ent); } catch (e) {} }
+    });
+  } else if (ent.kind === 'tree') {
       if (advanceTreeChopAndFall(ent, nowEnt)) return;
       if (isOffscreen) return;
       try { fx.onAmbientTree(ent, nowEnt); } catch (e) {}
@@ -25888,6 +26183,7 @@ function render(frame = null) {
         const foxCx = x + tileSize * 0.5;
         const foxBase = y + tileSize * 0.88;
         const foxW = Math.max(9, tileSize * 1.25 * (size || 0.7));
+        spriteSinFiltro(_entitySortKey(fox), () => {
         try {
           ctx.save();
           ctx.fillStyle = 'rgba(0,0,0,0.22)';
@@ -25903,6 +26199,7 @@ function render(frame = null) {
             now
           });
         } catch (e) {}
+        });
       }
       // highlight if selected
       try {
@@ -26426,6 +26723,7 @@ function render(frame = null) {
       cola.sort((A, B) => (A.d - B.d) || (A.p - B.p) || (A.s - B.s));
       window._occlusionMarkers = [];
       const _tapado = [];      // rectangulos en pantalla de OBRAS que tapan al jugador
+      window._tapadoEdificios = _tapado;
       // Los árboles NO entran en `_tapado`: si entrasen, el "circulo de rescate"
       // redibujaba al personaje translucido ENCIMA de la copa y parecia que los
       // arboles eran transparentes. Un árbol tapa al jugador y punto (queda el
@@ -26472,13 +26770,13 @@ function render(frame = null) {
           try {
             const tamB = getBuildingSize(it.b.type);
             const pb = worldToScreen(it.b.col, it.b.row);
-            // OJO: los EDIFICIOS no se re-pintan (`_apuntarTapa` no se llama aquí).
-            // Ellos ya tienen su propio remedio cuando tapan al jugador: el
-            // «círculo de rescate» de `drawOccludedReveals`, que lo enseña
-            // translúcido a través del muro. Si se re-pintara el edificio encima
-            // del sprite nítido, ese rescate quedaría debajo y el jugador
-            // desaparecería otra vez.
-            _tapado.push({ x: pb.x, y: pb.y - _ts * 1.2, w: tamB.w * _ts, h: tamB.h * _ts * 2.2 });
+            const rectB = { x: pb.x, y: pb.y - _ts * 1.0, w: tamB.w * _ts, h: (tamB.h + 1.05) * _ts };
+            _tapado.push(rectB);
+            // Con el filtro de pixelado activo, el jugador se pinta después de
+            // la cola diferida; repintamos el edificio que lo tapa para que no
+            // flote delante del muro y luego el círculo de rescate lo revela
+            // translúcido detrás.
+            if (PIXELADO.activo) _apuntarTapa(rectB, it);
           } catch (e) {}
           continue;
         }
@@ -26508,38 +26806,17 @@ function render(frame = null) {
           }
         }
       } catch (e) {}
-      try { drawOccludedReveals(_tapado); } catch (e) {}
+      try { if (!PIXELADO.activo) drawOccludedReveals(_tapado); } catch (e) {}
+    } else {
+      window._tapadoEdificios = [];
     }
   } catch (e) {}
   _mark('cola');
   pixiTerrainRenderer.endSprites();
   ctx = baseCtx;
 
-  // ── NIGHT TORCH VIGNETTE ─────────────────────────────────
-  // Radial gradient: transparent at player centre → dark at edges.
-  // No compositing tricks needed – one fillRect does it all.
-  try {
-    if (zoom >= 0.30 && nightAlpha > 0.12 && !window.currentInterior) {
-      const { x: pvx, y: pvy } = worldToScreen(player.x + 0.5, player.y + 0.5);
-      const tileSize = getTileSize();
-      const flicker = 1 + 0.04 * Math.sin(now / 180) + 0.02 * Math.sin(now / 87);
-      const glowR = Math.max(90, tileSize * 5.5 * flicker * (1 - nightAlpha * 0.25));
-      const darkAlpha = Math.min(0.88, nightAlpha * 1.4);
-      const maxDim = Math.max(W, H) * 1.2;
-      // Outer darkness mask
-      const gVig = ctx.createRadialGradient(pvx, pvy, glowR * 0.35, pvx, pvy, maxDim);
-      gVig.addColorStop(0,   'rgba(1,3,10,0)');
-      gVig.addColorStop(0.15, `rgba(1,3,10,${(darkAlpha * 0.5).toFixed(3)})`);
-      gVig.addColorStop(1,   `rgba(1,3,10,${darkAlpha.toFixed(3)})`);
-      ctx.fillStyle = gVig; ctx.fillRect(0, 0, W, H);
-      // Warm amber tint right around the player
-      const gwarm = ctx.createRadialGradient(pvx, pvy, 0, pvx, pvy, glowR * 0.75);
-      gwarm.addColorStop(0,   `rgba(220,130,20,${(nightAlpha * 0.12).toFixed(3)})`);
-      gwarm.addColorStop(0.6, `rgba(180,80,10,${(nightAlpha * 0.05).toFixed(3)})`);
-      gwarm.addColorStop(1,   'rgba(0,0,0,0)');
-      ctx.fillStyle = gwarm; ctx.fillRect(0, 0, W, H);
-    }
-  } catch(e) {}
+  // La iluminación nocturna se aplica DESPUÉS de la cola de sprites (ver más abajo)
+  // para que afecte exactamente por igual al suelo, agua, edificios, árboles, NPCs y animales.
   _mark('noche');
   // ── FILTRO DE PIXELADO DEL MUNDO ────────────────────────────────────────
   // El mundo está TERMINADO en este punto (terreno, árboles, edificios,
@@ -26563,11 +26840,52 @@ function render(frame = null) {
   // Así el mundo queda uniforme y lo que hay que LEER (y a quien hay que ver) se
   // ve nítido. Además nada de esto queda tapado por el filtro.
   try {
+    // La cuerda pertenece al mundo, no al HUD: se dibuja dentro de la cola de
+    // sprites sin filtro ordenada DETRÁS del jugador/caballo y de los árboles en
+    // primer plano, para que copas y troncos la tapen correctamente.
+    if (window._gameStarted && !window.currentInterior && (_lasso.target || _lasso.aiming)) {
+      const t = _lasso.target;
+      const pKey = (viewMode === 'iso') ? (Math.floor(player.x) + Math.floor(player.y)) : (player.y || 0);
+      let ropeKey = pKey - 0.05;
+      if (t) {
+        const tx = Number(t.x !== undefined ? t.x : t.col);
+        const ty = Number(t.y !== undefined ? t.y : t.row);
+        if (Number.isFinite(tx) && Number.isFinite(ty)) {
+          const tKey = (viewMode === 'iso') ? (Math.floor(tx) + Math.floor(ty)) : ty;
+          ropeKey = Math.min(pKey, tKey) - 0.05;
+        }
+      }
+      spriteSinFiltro(ropeKey, () => { try { dibujarCuerda(ctx, { onlyRope: true }); } catch (e) {} });
+    }
     const _nSprites = dibujarColaSpritesSinFiltro();
-    if (_nSprites) redibujarTapasDelJugador();
+    if (_nSprites) {
+      redibujarTapasDelJugador();
+      try { if (PIXELADO.activo && window._tapadoEdificios && window._tapadoEdificios.length) drawOccludedReveals(window._tapadoEdificios); } catch (e) {}
+    }
   } catch (e) {}
   try { drawLocustSwarm(now); } catch (e) {}
   try { drawRaidersLooting(now); } catch (e) {}
+  // ── NIGHT TORCH VIGNETTE (uniforme sobre TODO el mundo y todos los sprites) ──
+  try {
+    if (nightAlpha > 0.12 && !window.currentInterior) {
+      const { x: pvx, y: pvy } = worldToScreen(player.x + 0.5, player.y + 0.5);
+      const tileSizeN = getTileSize();
+      const flicker = 1 + 0.04 * Math.sin(now / 180) + 0.02 * Math.sin(now / 87);
+      const glowR = Math.max(90, tileSizeN * 5.5 * flicker * (1 - nightAlpha * 0.25));
+      const darkAlpha = Math.min(0.88, nightAlpha * 1.4);
+      const maxDim = Math.max(W, H) * 1.2;
+      const gVig = ctx.createRadialGradient(pvx, pvy, glowR * 0.35, pvx, pvy, maxDim);
+      gVig.addColorStop(0,    'rgba(1,3,10,0)');
+      gVig.addColorStop(0.18, `rgba(1,3,10,${(darkAlpha * 0.52).toFixed(3)})`);
+      gVig.addColorStop(1,    `rgba(1,3,10,${darkAlpha.toFixed(3)})`);
+      ctx.fillStyle = gVig; ctx.fillRect(0, 0, W, H);
+      const gwarm = ctx.createRadialGradient(pvx, pvy, 0, pvx, pvy, glowR * 0.75);
+      gwarm.addColorStop(0,   `rgba(220,130,20,${(nightAlpha * 0.12).toFixed(3)})`);
+      gwarm.addColorStop(0.6, `rgba(180,80,10,${(nightAlpha * 0.05).toFixed(3)})`);
+      gwarm.addColorStop(1,   'rgba(0,0,0,0)');
+      ctx.fillStyle = gwarm; ctx.fillRect(0, 0, W, H);
+    }
+  } catch (e) {}
   _mark('sprites');
   try { dibujarColaTextoMundo(); } catch (e) {}
   try { dibujarTextosFlotantes(W, H, tileSize, now, cinematicActive); } catch (e) {}
@@ -26696,7 +27014,16 @@ function render(frame = null) {
             if (dist < bestPetDist && dist <= 1.6) { bestPet = ent; bestPetDist = dist; }
           } else if (ent.kind === 'resource') {
             if (dist < bestResDist && dist <= 1.6) { bestRes = ent; bestResDist = dist; }
-          } else if (ent.kind === 'tree') {
+          } else if (ent.kind === 'building' && ent.type === 'sheepfold') {
+    const foldCell = grid[ent.baseRow] && grid[ent.baseRow][ent.baseCol];
+    const isOpen = !!(foldCell && foldCell.gateOpen);
+    opts.push({
+      id: 'toggle-sheepfold',
+      label: isOpen ? 'Cerrar redil' : 'Abrir redil',
+      icon: 'actions',
+      run: () => { try { toggleSheepfoldGate(ent); } catch (e) {} }
+    });
+  } else if (ent.kind === 'tree') {
             if (dist < bestTreeDist && dist <= 1.6) { bestTree = ent; bestTreeDist = dist; }
           }
         }
@@ -27280,6 +27607,7 @@ function render(frame = null) {
   try { if (!window.currentInterior && !worldMapOverlayVisible) drawLightningBolts(ctx); } catch (e) {}
   try { drawThrowAimOverlay(now); } catch (e) {}
   try { drawZoomHudBar(now); } catch (e) {}
+  try { if (!window._lastHotbarTick || now - window._lastHotbarTick > 700) { window._lastHotbarTick = now; renderQuickInvHotbar(); } } catch (e) {}
   camX -= _shakeOffX;
   camY -= _shakeOffY;
   // HUD dibujado en el lienzo (reloj, minimapa, objetivo, guía...): se pinta en
@@ -27315,7 +27643,7 @@ function render(frame = null) {
     try { ctx.drawImage(_focoHudCv, 0, 0); } catch (e) {}
     ctx.restore();
   }
-  try { if (window._gameStarted) dibujarCuerda(ctx); } catch (e) {}
+  try { if (window._gameStarted && _lasso.aiming) dibujarCuerda(ctx, { onlyTooltip: true }); } catch (e) {}
   try { if (window._gameStarted && !window._activeDialogue) drawPetRadialMenu(ctx, W, H); } catch (e) {}
   try { if (window._gameStarted && !window._activeDialogue) drawPlayerRadialMenu(ctx, W, H); } catch (e) {}
   try { if (window._gameStarted) drawHorizonView(ctx, W, H); } catch (e) {}
@@ -27857,6 +28185,113 @@ function demolishCell(col, row) {
   const type = info.type;
   const b = getBuildingDef(type);
   if (!b) return;
+  // Sprites PNG dedicados para edificios/objetos sin hoja propia (Mesopotamia + URSS)
+  if (!window._extraBuildingSprites) {
+    window._extraBuildingSprites = {};
+    const map = {
+      well: 'data/sheets/Pozo.png',
+      fountain: 'data/sheets/Fuente.png',
+      party_hq: 'data/sheets/Casa_soviet.png',
+      factory: 'data/sheets/Fabrica_soviet.png',
+      soviet_monument: 'data/sheets/Monumento_soviet.png',
+      soviet_streetlight: 'data/sheets/Farola_soviet.png'
+    };
+    for (const [k, src] of Object.entries(map)) {
+      const im = new Image();
+      im.src = src;
+      window._extraBuildingSprites[k] = im;
+    }
+  }
+  const _extImg = window._extraBuildingSprites[type];
+  if (_extImg && _extImg.complete && _extImg.naturalWidth > 0) {
+    const _baseT = getTileSize();
+    const _sz = getBuildingSize(type);
+    const _pos = worldToScreen(col, row);
+    const _wFoot = (viewMode === 'iso' ? getIsoTileSize().w : _baseT) * BUILDING_SCALE * _sz.w;
+    const _hFoot = (viewMode === 'iso' ? getIsoTileSize().h : _baseT) * BUILDING_SCALE * _sz.h;
+    const _aspect = _extImg.naturalHeight / _extImg.naturalWidth;
+    const _dw = Math.max(12, Math.round(_wFoot * (type === 'soviet_streetlight' ? 0.55 : (viewMode === 'iso' ? 0.92 : 1.05))));
+    const _dh = Math.round(_dw * _aspect);
+    const _cx = viewMode === 'iso' ? _pos.x : (_pos.x + _wFoot * 0.5);
+    const _by = _pos.y + _hFoot * (viewMode === 'iso' ? 0.9 : 1.0);
+    const _bx = Math.round(_cx - _dw / 2);
+    const _ty = Math.round(_by - _dh);
+    const _nowA = Date.now();
+    const _hDay = (typeof dayHour === 'number') ? ((dayHour % 24) + 24) % 24 : 12;
+    const _isDuskNight = (_hDay >= 18.5 || _hDay <= 6.5);
+    ctx.save();
+    if (typeof alpha === 'number') ctx.globalAlpha = alpha;
+    // Sombra suave bajo el edificio/prop
+    ctx.fillStyle = 'rgba(18,14,10,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(_cx, _by - _dh * 0.04, _dw * 0.44, Math.max(2, _dw * 0.11), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(_extImg, _bx, _ty, _dw, _dh);
+
+    // ── Animaciones en vivo (60 fps, tanto en ortho como en iso) ────────────
+    if (type === 'factory') {
+      // Penachos de humo saliendo de las dos chimeneas de ladrillo
+      const stacks = [[0.65, 0.12], [0.78, 0.12]];
+      for (let si = 0; si < stacks.length; si++) {
+        const sx0 = _bx + _dw * stacks[si][0];
+        const sy0 = _ty + _dh * stacks[si][1];
+        for (let k = 0; k < 5; k++) {
+          const p = ((_nowA * 0.00042 + k * 0.2 + si * 0.35) % 1);
+          const smX = sx0 + p * _dw * 0.16 + Math.sin(_nowA * 0.002 + k + si) * 3;
+          const smY = sy0 - p * _dh * 0.34;
+          const smR = Math.max(2, _dw * (0.025 + p * 0.055));
+          ctx.globalAlpha = Math.max(0, (1 - p) * 0.42);
+          ctx.fillStyle = p < 0.4 ? '#D0D4D8' : '#E8ECEE';
+          ctx.fillRect(Math.round(smX - smR), Math.round(smY - smR), Math.round(smR * 2), Math.round(smR * 2));
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else if (type === 'soviet_streetlight' && _isDuskNight) {
+      // Halo cálido de farola de sodio por la tarde/noche
+      const lx = _bx + _dw * 0.72;
+      const ly = _ty + _dh * 0.22;
+      const flick = 1 + Math.sin(_nowA * 0.008 + col * 1.7) * 0.05;
+      const gr = Math.max(18, _dw * 2.4 * flick);
+      const grad = ctx.createRadialGradient(lx, ly, 2, lx, ly, gr);
+      grad.addColorStop(0, 'rgba(255, 224, 118, 0.45)');
+      grad.addColorStop(0.5, 'rgba(240, 178, 68, 0.16)');
+      grad.addColorStop(1, 'rgba(240, 178, 68, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(lx, ly, gr, 0, Math.PI * 2); ctx.fill();
+    } else if (type === 'fountain') {
+      // Destellos y gotas de agua saltando en la fuente octogonal
+      for (let i = 0; i < 6; i++) {
+        const p = ((_nowA * 0.0018 + i * 0.17) % 1);
+        const fx = _cx + Math.sin(i * 1.1 + _nowA * 0.002) * _dw * 0.18;
+        const fy = _ty + _dh * (0.26 + Math.sin(p * Math.PI) * -0.06 + (i % 2) * 0.12);
+        ctx.globalAlpha = Math.max(0, Math.sin(p * Math.PI) * 0.85);
+        ctx.fillStyle = '#E4F7FC';
+        ctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+      }
+      ctx.globalAlpha = 1;
+    } else if (type === 'well') {
+      // Suave brillo del agua en el interior del pozo
+      const pulse = 0.25 + 0.55 * Math.abs(Math.sin(_nowA * 0.0022 + col));
+      ctx.globalAlpha = pulse * 0.65;
+      ctx.fillStyle = '#9ED8F0';
+      ctx.fillRect(Math.round(_cx - _dw * 0.12), Math.round(_by - _dh * 0.42), Math.max(2, Math.round(_dw * 0.1)), 2);
+      ctx.globalAlpha = 1;
+    } else if (type === 'soviet_monument') {
+      // Destello sutil en la estrella roja
+      const gl = Math.max(0, Math.sin(_nowA * 0.0026 + col * 0.7));
+      if (gl > 0.6) {
+        const sx = _cx, sy = _ty + _dh * 0.11;
+        ctx.globalAlpha = (gl - 0.6) * 2.1;
+        ctx.fillStyle = '#FFF0B8';
+        ctx.fillRect(Math.round(sx - 4), Math.round(sy), 8, 1);
+        ctx.fillRect(Math.round(sx), Math.round(sy - 4), 1, 8);
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+    return;
+  }
   if (!window._standaloneEditorMode) {
     res.brick += Math.floor(b.costBrick * 0.5);
     res.wheat += Math.floor(b.costWheat * 0.5);
@@ -30087,6 +30522,7 @@ function createAbilityBarAndMissions() {
 
   // update equipped UI helper
   function updateEquippedUI() {
+    try { renderQuickInvHotbar(); } catch (e) {}
     const icon = document.getElementById('equipped-icon');
     const label = document.getElementById('equipped-label');
     const invIcon = document.getElementById('inventory-equip-icon');
@@ -31843,8 +32279,11 @@ function findEntityAtWorld(x, y) {
   try {
     // Use SceneManager spatial index when available for fast nearby entity lookup
     if (window.SceneManager && typeof window.SceneManager.findAtPoint === 'function') {
-      const found = window.SceneManager.findAtPoint(x, y, { radius: 0.9 });
-      if (found && !(found.nonInteractive || found.kind === 'ambient')) return found;
+      const found = window.SceneManager.findAtPoint(x, y, {
+        radius: 0.9,
+        filter: (e) => e && e !== player && !(e.kind === 'player' && !e.id) && !isDownedEntity(e) && !(e.nonInteractive || e.kind === 'ambient')
+      });
+      if (found) return found;
     }
   } catch (e) {}
   // fallback: choose nearest entity within click radius (more precise than first-hit scan)
@@ -31859,7 +32298,7 @@ function findEntityAtWorld(x, y) {
   };
   for (let i = entities.length - 1; i >= 0; i--) {
     const ent = entities[i];
-    if (!ent) continue;
+    if (!ent || ent === player || (ent.kind === 'player' && !ent.id)) continue;
     if (isDownedEntity(ent)) continue;
     if (ent.nonInteractive || ent.kind === 'ambient') continue;
     const ex = (typeof ent.x === 'number') ? (ent.x + 0.5) : (ent.col + 0.5);
@@ -31876,7 +32315,7 @@ function findEntityAtWorld(x, y) {
         if (dist < nearestDist) { nearest = ent; nearestDist = dist; }
       }
     } else {
-      const clickRadius = 0.42 * sizeFactor;
+      const clickRadius = (ent.kind === 'pet' ? 0.72 : 0.48) * sizeFactor;
       updateNearest(ent, ex, ey, clickRadius);
     }
   }
@@ -31898,9 +32337,23 @@ function findEntityAtWorld(x, y) {
     const clickRadius = Math.max(0.32, (fox.size || 0.7) * 0.55);
     updateNearest(fox, fx, fy, clickRadius);
   }
-  // check player
-  const pdx = (player.x) - x; const pdy = (player.y) - y;
-  if (Math.hypot(pdx, pdy) < 0.55 && nearestDist > 0.45) return { kind: 'player', name: player.name, col: Math.floor(player.x), row: Math.floor(player.y), hp: char.hp, maxHp: char.maxHp };
+  // check player (usando el centro del sprite, no la esquina superior izquierda)
+  const pdx = (player.x + 0.5) - x;
+  const pdy = (player.y + 0.45) - y;
+  const pDist = Math.hypot(pdx, pdy);
+  if (pDist < 0.7 && pDist <= nearestDist) {
+    return {
+      kind: 'player',
+      isSelf: true,
+      name: player.name || 'Tú',
+      x: player.x,
+      y: player.y,
+      col: Math.floor(player.x),
+      row: Math.floor(player.y),
+      hp: char.hp,
+      maxHp: char.maxHp
+    };
+  }
   return nearest;
 }
 
@@ -32274,7 +32727,28 @@ function opcionesRuedaEntidad(ent) {
   const ex = Number.isFinite(ent.x) ? ent.x : (Number.isFinite(ent.col) ? ent.col + 0.5 : player.x);
   const ey = Number.isFinite(ent.y) ? ent.y : (Number.isFinite(ent.row) ? ent.row + 0.5 : player.y);
 
-  if (ent.kind === 'player' && typeof isDownedEntity === 'function' && !isDownedEntity(ent)) {
+  if (ent.isSelf || ent === player || (ent.kind === 'player' && !ent.id)) {
+    opts.push({
+      id: 'self-actions',
+      label: 'Acciones',
+      icon: 'actions',
+      run: () => { setTimeout(() => { try { if (typeof openPlayerRadialMenu === 'function') openPlayerRadialMenu(); } catch (e) {} }, 0); }
+    });
+    opts.push({
+      id: 'self-dog',
+      label: 'Kidu',
+      icon: 'dog',
+      run: () => { setTimeout(() => { try { if (typeof openPetRadialMenu === 'function') openPetRadialMenu(); } catch (e) {} }, 0); }
+    });
+    if (typeof estaMontado === 'function' && (estaMontado() || (typeof nearestHorse === 'function' && nearestHorse(4.5)))) {
+      opts.push({
+        id: 'self-horse',
+        label: estaMontado() ? 'Bajar' : 'Montar',
+        icon: 'horse',
+        run: () => { try { if (typeof interactWithHorse === 'function') interactWithHorse(); } catch (e) {} }
+      });
+    }
+  } else if (ent.kind === 'player' && typeof isDownedEntity === 'function' && !isDownedEntity(ent)) {
     opts.push({
       id: 'talk',
       label: 'Hablar',
@@ -32292,7 +32766,7 @@ function opcionesRuedaEntidad(ent) {
       id: 'dog-wheel',
       label: 'Órdenes',
       icon: 'actions',
-      run: () => { try { if (typeof openPetRadialMenu === 'function') openPetRadialMenu(); } catch (e) {} }
+      run: () => { setTimeout(() => { try { if (typeof openPetRadialMenu === 'function') openPetRadialMenu(); } catch (e) {} }, 0); }
     });
   } else if (ent.kind === 'horse' || ent.kind === 'mount') {
     opts.push({
@@ -32330,6 +32804,15 @@ function opcionesRuedaEntidad(ent) {
       label: ent.species === 'falcon' ? 'Observar' : 'Alimentar',
       icon: 'eye',
       run: () => { try { interactWithWildlife(ent._critInfo || { kind: ent.kind, species: ent.species || ent.kind, ref: ent._critRef || ent, x: ex, y: ey }); } catch (e) {} }
+    });
+  } else if (ent.kind === 'building' && ent.type === 'sheepfold') {
+    const foldCell = grid[ent.baseRow] && grid[ent.baseRow][ent.baseCol];
+    const isOpen = !!(foldCell && foldCell.gateOpen);
+    opts.push({
+      id: 'toggle-sheepfold',
+      label: isOpen ? 'Cerrar redil' : 'Abrir redil',
+      icon: 'actions',
+      run: () => { try { toggleSheepfoldGate(ent); } catch (e) {} }
     });
   } else if (ent.kind === 'tree') {
     opts.push({
@@ -32395,20 +32878,21 @@ function iniciarEsperaDeFoco(ev) {
       const s0 = worldToScreen(ex, ey);
       const offX = ev.clientX - s0.x;
       const offY = ev.clientY - s0.y;
-      const title = ent.name || ent.label || ent.type || (ent.kind === 'pet' ? 'Perro' : (ent.kind === 'tree' ? 'Árbol' : 'Entidad'));
+      const title = ent.isSelf ? (player.name || 'Tú') : (ent.name || ent.label || ent.type || (ent.kind === 'pet' ? 'Perro' : (ent.kind === 'tree' ? 'Árbol' : 'Entidad')));
       window.MESO_PIXI_HUD.openEntityWheel({
         title: String(title),
         subtitle: 'Suelta sobre opción',
         getScreenCenter: () => {
           try {
-            const tx = Number.isFinite(ent.x) ? ent.x : ex;
-            const ty = Number.isFinite(ent.y) ? ent.y : ey;
+            const tx = ent.isSelf ? (player.x + 0.5) : (Number.isFinite(ent.x) ? ent.x : ex);
+            const ty = ent.isSelf ? (player.y + 0.45) : (Number.isFinite(ent.y) ? ent.y : ey);
             const sc = worldToScreen(tx, ty);
             return { x: sc.x + offX, y: sc.y + offY };
           } catch (e) { return { x: ev.clientX, y: ev.clientY }; }
         },
         options: opcionesRuedaEntidad(ent)
       });
+      try { window.MESO_PIXI_HUD.updateEntityWheelPointer(ev.clientX, ev.clientY); } catch (e) {}
       return;
     }
     const esNpc = ent && ent.kind === 'player' && !isDownedEntity(ent);
@@ -33375,7 +33859,7 @@ function drawOccludedReveals(rects) {
     const choca = (x, y, w, h) => rects.some(r => x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y);
     // Revela un personaje dentro de un circulo DIFUMINADO (borde suave, no un
     // aro duro): se ve lo que hay detras sin cortar el dibujado del obstaculo.
-    const revelar = (cx, cy, radio, pintar) => {
+    const revelar = (cx, cy, radio, pintar, alpha = 0.85) => {
       ctx.save();
       try {
         const g = ctx.createRadialGradient(cx, cy, radio * 0.25, cx, cy, radio);
@@ -33388,12 +33872,21 @@ function drawOccludedReveals(rects) {
         ctx.fillStyle = g;
         ctx.fill();
         ctx.clip();
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = alpha;
         pintar();
       } finally {
         ctx.restore();
       }
     };
+    // Si el jugador está DETRÁS de un edificio diferido, se revela como
+    // silueta translúcida dentro de un círculo suave para que se note que pasa
+    // por detrás del muro en vez de desaparecer o flotar por delante.
+    if (_playerScreenBox && _playerScreenBox.w > 0 && choca(_playerScreenBox.x, _playerScreenBox.y, _playerScreenBox.w, _playerScreenBox.h)) {
+      const pb = _playerScreenBox;
+      revelar(pb.x + pb.w / 2, pb.y + pb.h / 2, Math.max(pb.w, pb.h) * 0.95, () => {
+        try { drawPlayer(); } catch (e) {}
+      }, 0.52);
+    }
     for (const [ent, sprite] of _occlusionSprites) {
       if (ent === player || ent === player._mount) continue;
       const ex = (typeof ent.x === 'number') ? ent.x : ent.col;
@@ -33401,7 +33894,7 @@ function drawOccludedReveals(rects) {
       if (Math.abs(ex - player.x) > 9 || Math.abs(ey - player.y) > 9) continue;
       if (!choca(sprite.x, sprite.y, sprite.w, sprite.h)) continue;
       revelar(sprite.x + sprite.w / 2, sprite.y + sprite.h / 2,
-        Math.max(sprite.w, sprite.h) * 1.05, sprite.draw);
+        Math.max(sprite.w, sprite.h) * 1.05, sprite.draw, 0.72);
     }
   } catch (error) {
     console.warn('[render] No se pudo dibujar la oclusión de personajes', error);
@@ -34229,9 +34722,14 @@ function showStartupParams() {
         generateMap('random', { freshSeed: true });
         saveAppStateDebounced();
         try { rebuildMapCache(); mapCacheDirty = false; } catch (e) {}
-        hideLoadingOverlay();
+        showLoadingOverlay('Cargando agua, nubes, sprites y vecinos...');
+        try { await preloadWaterSheet(); } catch (e) {}
+        try { ensureCloudSheets(); } catch (e) {}
         await preloadAllBeforeStart();
         postMapInit();
+        try { rebuildMapCache(); mapCacheDirty = false; } catch (e) {}
+        await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+        hideLoadingOverlay();
         // Mark that the cinematic intro is pending — MUST be set before setupCharacterSelection
         // so closeCharacterSelect() can trigger it even when the modal auto-closes with a saved preset
         window._pendingIntro = true;
@@ -38639,15 +39137,15 @@ function drawPetRadialMenu(ctx, W, H) {
 function drawPlayerRadialMenu(ctx, W, H) {
   try {
     if (!playerRadialMenuActive || editMode || worldMapOverlayVisible || isCinematicActive()) return;
-    const center = getPlayerRadialCenterScreen();
-    const cx = center.x;
-    const cy = center.y;
-    const radii = playerRadialRadii();
-    const innerR = radii.inner;
-    const outerR = radii.outer;
     const options = playerRadialOptions();
     if (!options.length) return;
-    const hoverIdx = playerRadialHoverIndex(playerRadialPointer.x, playerRadialPointer.y, cx, cy);
+    const radii = playerRadialRadii(options.length);
+    const center = getPlayerRadialCenterScreen(radii);
+    const cx = center.x;
+    const cy = center.y;
+    const innerR = radii.inner;
+    const outerR = radii.outer;
+    const hoverIdx = playerRadialHoverIndex(playerRadialPointer.x, playerRadialPointer.y, cx, cy, options, radii);
 
     if (!_petRadialBlurCanvas) _petRadialBlurCanvas = document.createElement('canvas');
     if (_petRadialBlurCanvas.width !== canvas.width || _petRadialBlurCanvas.height !== canvas.height) {
@@ -38737,15 +39235,29 @@ function drawPlayerRadialMenu(ctx, W, H) {
       const textRadius = (innerR + outerR) * 0.5;
       const tx = cx + Math.cos(mid) * textRadius;
       const ty = cy + Math.sin(mid) * textRadius;
+      const chordW = Math.max(48, Math.min(outerR - innerR + 18, 2 * textRadius * Math.sin(step * 0.5) - 10));
+      const fontSize = n >= 10 ? 11.5 : 13;
       ctx.fillStyle = active ? '#f7e6be' : '#f5eddc';
-      ctx.font = `${active ? '700' : '600'} ${playerRadialMode === 'more' ? 11 : 12}px ${wheelFont}`;
+      ctx.font = `${active ? '700' : '600'} ${fontSize}px ${wheelFont}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      if (options[i].id === 'horizon') {
-        ctx.fillText('Mirar al', tx, ty - 6);
-        ctx.fillText('horizonte', tx, ty + 7);
+      const label = String(options[i].label || '');
+      if (ctx.measureText(label).width > chordW && label.includes(' ')) {
+        const words = label.split(/\s+/);
+        let l1 = '', l2 = '';
+        for (const w of words) {
+          const test = l1 ? l1 + ' ' + w : w;
+          if (!l1 || ctx.measureText(test).width <= chordW) l1 = test;
+          else l2 = l2 ? l2 + ' ' + w : w;
+        }
+        if (l2) {
+          ctx.fillText(l1, tx, ty - fontSize * 0.56);
+          ctx.fillText(l2, tx, ty + fontSize * 0.56);
+        } else {
+          ctx.fillText(label, tx, ty);
+        }
       } else {
-        ctx.fillText(options[i].label, tx, ty);
+        ctx.fillText(label, tx, ty);
       }
     }
 
@@ -38768,15 +39280,15 @@ function drawPlayerRadialMenu(ctx, W, H) {
     ctx.stroke();
     const baseTitle = playerRadialMode === 'turn' ? 'Acciones' : (playerRadialMode === 'horse' ? 'Caballo' : 'Personaje');
     const centerLabel = (hoverIdx >= 0 && options[hoverIdx]) ? (options[hoverIdx].id === 'horizon' ? 'Horizonte' : options[hoverIdx].label) : baseTitle;
-    const centerSub = (hoverIdx >= 0 && options[hoverIdx]) ? 'Suelta V' : 'Elige opción';
+    const centerSub = (hoverIdx >= 0 && options[hoverIdx]) ? 'Suelta V / clic' : 'Elige opción';
     ctx.fillStyle = '#f7e6be';
-    ctx.font = `700 11px ${wheelFont}`;
+    ctx.font = `700 12.5px ${wheelFont}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(centerLabel, cx, cy - 6);
+    ctx.fillText(centerLabel, cx, cy - 7);
     ctx.fillStyle = '#c9bca4';
-    ctx.font = `400 9.5px ${wheelFont}`;
-    ctx.fillText(centerSub, cx, cy + 9);
+    ctx.font = `400 10.5px ${wheelFont}`;
+    ctx.fillText(centerSub, cx, cy + 10);
     ctx.fillStyle = 'rgba(201, 188, 164, 0.9)';
     ctx.font = `500 11px ${wheelFont}`;
     ctx.fillText('Apunta y suelta V · clic para elegir', cx, cy + outerR + 19);
@@ -38868,34 +39380,40 @@ function drawHorizonView(ctx, W, H) {
   ctx.restore();
 }
 
-function dibujarCuerda(ctx) {
+function dibujarCuerda(ctx, opts = {}) {
   const target = _lasso.target;
   if (!target && !_lasso.aiming) return;
+  const onlyRope = !!opts.onlyRope;
+  const onlyTooltip = !!opts.onlyTooltip;
   const originWorld = estaMontado()
-    ? { x: player.x + 0.3, y: player.y + 0.05 }
-    : { x: player.x + 0.5, y: player.y + 0.22 };
+    ? { x: player.x + 0.42, y: player.y + 0.28 }
+    : { x: player.x + 0.5, y: player.y + 0.42 };
   const origin = worldToScreen(originWorld.x, originWorld.y);
   let end = null;
   if (target) {
     const x = Number(target.x !== undefined ? target.x : target.col);
     const y = Number(target.y !== undefined ? target.y : target.row);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    end = worldToScreen(x + 0.5, y + 0.45);
+    // En árboles se ata a la base del tronco (no flotando en la copa de la palmera).
+    const anchorY = target.kind === 'tree' ? 0.82 : 0.55;
+    end = worldToScreen(x + 0.5, y + anchorY);
   } else {
     end = { x: Number(window._mouseCanvasX) || origin.x, y: Number(window._mouseCanvasY) || origin.y };
   }
-  _drawPixelRope(ctx, origin.x, origin.y, end.x, end.y, 12, 2, _lasso.target ? 1 : 0.72);
-  ctx.save();
-  // Nudo / lazo pixel-art en el extremo de la cuerda
-  ctx.fillStyle = '#24160E';
-  ctx.fillRect(Math.round(end.x - 4), Math.round(end.y - 4), 8, 8);
-  ctx.fillStyle = '#D4B072';
-  ctx.fillRect(Math.round(end.x - 3), Math.round(end.y - 3), 6, 6);
-  ctx.fillStyle = '#24160E';
-  ctx.fillRect(Math.round(end.x - 1), Math.round(end.y - 1), 2, 2);
-  ctx.restore();
-  ctx.save();
-  if (_lasso.aiming) {
+  if (!onlyTooltip) {
+    _drawPixelRope(ctx, origin.x, origin.y, end.x, end.y, 12, 2, _lasso.target ? 1 : 0.72);
+    ctx.save();
+    // Nudo / lazo pixel-art en el extremo de la cuerda
+    ctx.fillStyle = '#24160E';
+    ctx.fillRect(Math.round(end.x - 4), Math.round(end.y - 4), 8, 8);
+    ctx.fillStyle = '#D4B072';
+    ctx.fillRect(Math.round(end.x - 3), Math.round(end.y - 3), 6, 6);
+    ctx.fillStyle = '#24160E';
+    ctx.fillRect(Math.round(end.x - 1), Math.round(end.y - 1), 2, 2);
+    ctx.restore();
+  }
+  if (!onlyRope && _lasso.aiming) {
+    ctx.save();
     ctx.fillStyle = 'rgba(12,16,21,0.88)';
     ctx.strokeStyle = 'rgba(227,201,140,0.5)';
     ctx.lineWidth = 1;
@@ -38907,8 +39425,8 @@ function dibujarCuerda(ctx) {
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('Clic: enlazar · Esc', end.x + 20, end.y - 11);
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -39584,6 +40102,16 @@ canvas.addEventListener('mousedown', e => {
     // del botón derecho, que si no abriría la ficha de la entidad.
     _focoTragarClicHasta = performance.now() + 400;
     _focoConsumirClic = performance.now() + 400;
+    e.preventDefault();
+    return;
+  }
+  if (e.button === 0 && window.MESO_PIXI_HUD && window.MESO_PIXI_HUD.isEntityWheelOpen && window.MESO_PIXI_HUD.isEntityWheelOpen()) {
+    try {
+      window.MESO_PIXI_HUD.updateEntityWheelPointer(e.clientX, e.clientY);
+      const ran = window.MESO_PIXI_HUD.confirmEntityWheel();
+      if (!ran) window.MESO_PIXI_HUD.closeEntityWheel(false);
+    } catch (err) {}
+    _focoTragarClicHasta = performance.now() + 260;
     e.preventDefault();
     return;
   }
@@ -41879,7 +42407,7 @@ function tryInteractNearbyBird() {
   if ((window._currentEpoch || 'mesopotamia') === 'urss') return false;
   const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
   const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
-  const hit = _nearestInteractableBird(px, py, 2.4);
+  const hit = _nearestInteractableBird(px, py, 3.8);
   if (!hit) return false;
 
   const now = Date.now();
@@ -41887,22 +42415,15 @@ function tryInteractNearbyBird() {
     player._pose = { name: 'pet', until: now + 900, ms: 900, side: hit.x >= px ? 1 : -1 };
   } catch (e) {}
 
-  // Si tienes grano/comida, alimentas al ave; si no, la acaricias u observas
-  const hasFood = (() => {
-    try {
-      const inv = player.inventory || [];
-      return inv.some(it => it && it.qty > 0 && /wheat|bread|grain|seed|barley|berry|berries|apple|fish|food|trigo|pan|grano|fruta/i.test(String(it.id || it.name || '')));
-    } catch (e) { return false; }
-  })();
+  // No es obligatorio llevar grano/comida: para palomas y garzas «Alimentar»
+  // siempre lanza granos y las aves se los comen hasta no quedar ninguno.
+  if (hit.species !== 'falcon') {
+    return feedNearbyBirds();
+  }
 
-  const label = hit.species === 'heron'
-    ? (hasFood ? '¡Compartes pescado con la garza!' : '¡La garza inclina su cuello!')
-    : hit.species === 'falcon'
-      ? '¡El halcón te observa curioso!'
-      : (hasFood ? '¡Le das grano a la paloma!' : '¡Arrrrú! (Acaricias a la paloma)');
-  try { spawnFloatingText(hit.x, hit.y - 0.55, label, { color: '#FFE8A0', force: true }); } catch (e) {}
+  try { spawnFloatingText(hit.x, hit.y - 0.55, '¡El halcón te observa curioso!', { color: '#FFE8A0', force: true }); } catch (e) {}
 
-  // Marca el ave / bandada como confiada para que se quede más tiempo posada
+  // Marca el halcón como confiado para que se quede más tiempo posado
   if (hit.kind === 'solo') {
     hit.ref.tamedUntil = now + 18000;
     hit.ref.happyUntil = now + 2200;
@@ -41916,6 +42437,234 @@ function tryInteractNearbyBird() {
     hit.ref.happyUntil = now + 2200;
   }
   return true;
+}
+
+// ── DAR DE COMER A LOS PÁJAROS (el jugador tira granos en arco y las aves se los comen todos) ──
+window._birdCrumbs = window._birdCrumbs || [];
+
+function feedNearbyBirds() {
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+  const now = Date.now();
+  const [dx, dy] = _playerDir8Vec();
+  // Punto de la mano del jugador y zona de caída delante
+  const handX = px + 0.5 + dx * 0.28;
+  const handY = py + 0.52 + dy * 0.18;
+  const cx = px + dx * 1.25 + 0.5;
+  const cy = py + dy * 1.05 + 0.5;
+  const usedFood = (typeof inventory !== 'undefined' && inventory && inventory.food > 0);
+  if (usedFood) {
+    inventory.food = Math.max(0, inventory.food - 1);
+    try { updateUI(); } catch (e) {}
+  }
+  // Lanzar un puñado de 10 granos en arco parabólico (salen de la mano y botan una vez)
+  const grainColors = ['#F2CF68', '#E2B44F', '#C9963A', '#F7DC84'];
+  const count = 10;
+  for (let i = 0; i < count; i++) {
+    const spreadAng = Math.atan2(dy, dx) + (Math.random() - 0.5) * 1.35;
+    const dist = 0.25 + Math.random() * 0.85;
+    const tx = cx + Math.cos(spreadAng) * dist * 0.72;
+    const ty = cy + Math.sin(spreadAng) * dist * 0.58;
+    const delay = i * 24 + Math.random() * 20;
+    const flightMs = 340 + Math.random() * 190;
+    window._birdCrumbs.push({
+      startX: handX,
+      startY: handY,
+      startZ: 0.52,
+      x: handX,
+      y: handY,
+      z: 0.52,
+      targetX: tx,
+      targetY: ty,
+      arcH: 0.42 + Math.random() * 0.36,
+      delay,
+      flightMs,
+      bounce: false,
+      landed: false,
+      reservedBy: null,
+      born: now,
+      life: 60000, // tope de seguridad si no hay aves cerca; mientras coman no expiran
+      sz: 2 + (i % 2),
+      color: grainColors[i % grainColors.length]
+    });
+  }
+  try { player._pose = { name: 'pick', until: now + 520, ms: 520, side: dx >= 0 ? 1 : -1 }; } catch (e) {}
+  try {
+    spawnFloatingText(cx, cy - 0.55, usedFood ? '¡Tiras un puñado de granos!' : '¡Esparces unos granos!', { color: '#FFE8A0', force: true });
+  } catch (e) {}
+
+  // Atraer aves posadas cercanas y dirigir bandadas en vuelo hacia los granos
+  const st = window._ambientBirds;
+  if (st) {
+    for (const b of (st.perched || [])) {
+      if (b.state === 'perched' && Math.hypot(b.x - cx, b.y - cy) < 8.5) {
+        b.targetCrumb = { x: cx, y: cy };
+        b.tamedUntil = now + 35000;
+      }
+    }
+    for (const fl of (st.flocks || [])) {
+      if (Math.hypot(fl.x - cx, fl.y - cy) < 14) {
+        fl.targetCrumb = { x: cx, y: cy };
+        fl.flightPhase = 'landing';
+        fl.tamedUntil = now + 35000;
+        fl.phaseUntil = now + 30000;
+      }
+    }
+  }
+  return true;
+}
+
+function updateAndDrawBirdCrumbs(now, dtArg) {
+  const crumbs = window._birdCrumbs;
+  if (!crumbs || !crumbs.length) return;
+  const st = window._ambientBirds;
+  const dt = Math.min(0.08, Math.max(0.008, Number.isFinite(dtArg) ? dtArg : 0.016));
+  const ts = getTileSize();
+
+  // 1. Actualizar trayectoria de los granos recién lanzados (arco + pequeño bote)
+  for (let i = 0; i < crumbs.length; i++) {
+    const cr = crumbs[i];
+    if (cr.landed) continue;
+    const elapsed = now - cr.born - (cr.delay || 0);
+    if (elapsed < 0) {
+      cr.x = cr.startX; cr.y = cr.startY; cr.z = cr.startZ;
+      continue;
+    }
+    const t = Math.min(1, elapsed / Math.max(1, cr.flightMs || 400));
+    cr.x = cr.startX + (cr.targetX - cr.startX) * t;
+    cr.y = cr.startY + (cr.targetY - cr.startY) * t;
+    const baseZ = cr.startZ * (1 - t);
+    const arc = Math.sin(t * Math.PI) * (cr.arcH || 0.5);
+    cr.z = Math.max(0, baseZ + arc);
+    if (t >= 1) {
+      if (!cr.bounce) {
+        // Un pequeño bote al tocar la tierra
+        cr.bounce = true;
+        cr.startX = cr.targetX;
+        cr.startY = cr.targetY;
+        cr.startZ = 0;
+        cr.targetX = cr.targetX + (Math.random() - 0.5) * 0.14;
+        cr.targetY = cr.targetY + (Math.random() - 0.5) * 0.1;
+        cr.arcH = 0.1 + Math.random() * 0.08;
+        cr.delay = 0;
+        cr.born = now;
+        cr.flightMs = 130 + Math.random() * 70;
+      } else {
+        cr.landed = true;
+        cr.x = cr.targetX;
+        cr.y = cr.targetY;
+        cr.z = 0;
+      }
+    }
+  }
+
+  // 2. Las aves posadas caminan hacia cada grano aterrizado, picotean y lo comen hasta no quedar ninguno
+  const anyLanded = crumbs.some(c => c.landed);
+  if (st && anyLanded) {
+    const eaters = [];
+    for (const b of (st.perched || [])) {
+      if (b.state === 'perched') {
+        eaters.push({
+          ref: b,
+          get: () => [b.x, b.y],
+          move: (nx, ny, d) => { b.x = nx; b.y = ny; b.dir8 = d; },
+          happy: (ms) => { b.happyUntil = now + (ms || 900); }
+        });
+      }
+    }
+    for (const fl of (st.flocks || [])) {
+      if (fl.flightPhase === 'perched') {
+        // Mantener la bandada posada mientras queden granos cerca
+        const nearFood = crumbs.some(c => c.landed && Math.hypot(c.x - fl.x, c.y - fl.y) < 7.5);
+        if (nearFood) {
+          fl.phaseUntil = Math.max(fl.phaseUntil || 0, now + 4000);
+          fl.tamedUntil = Math.max(fl.tamedUntil || 0, now + 4000);
+        }
+        for (const m of fl.members) {
+          if (m._carried || m._dead) continue;
+          eaters.push({
+            ref: m,
+            get: () => [fl.x + (m.gx || 0), fl.y + (m.gy || 0)],
+            move: (nx, ny, d) => { m.gx = nx - fl.x; m.gy = ny - fl.y; m.pDir = d; },
+            happy: (ms) => { m.happyUntil = now + (ms || 900); }
+          });
+        }
+      }
+    }
+    for (const e of eaters) {
+      if (!crumbs.length) break;
+      const [ex, ey] = e.get();
+      // Si el ave ya está picoteando un grano, completa el picotazo antes de comerlo
+      if (e.ref._peckCrumb) {
+        const idx = crumbs.indexOf(e.ref._peckCrumb);
+        if (idx < 0) {
+          e.ref._peckCrumb = null;
+          e.ref._peckUntil = 0;
+        } else if (now >= (e.ref._peckUntil || 0)) {
+          const eaten = crumbs.splice(idx, 1)[0];
+          e.ref._peckCrumb = null;
+          e.ref._peckUntil = 0;
+          e.happy(crumbs.length === 0 ? 1800 : 700);
+          try {
+            if (crumbs.length === 0) {
+              spawnFloatingText(eaten.x, eaten.y - 0.4, '♥', { color: '#F29898', force: true, life: 1100 });
+            } else if (typeof spawnHitParticles === 'function') {
+              const pg = worldToScreen(eaten.x, eaten.y);
+              spawnHitParticles(pg.x, pg.y, 'rgba(242,207,104,0.9)', 2);
+            }
+          } catch (_e) {}
+          continue;
+        } else {
+          continue;
+        }
+      }
+      // Buscar el grano aterrizado más cercano
+      let bestIdx = -1, bestD = 9.0;
+      for (let i = 0; i < crumbs.length; i++) {
+        if (!crumbs[i].landed) continue;
+        const d = Math.hypot(crumbs[i].x - ex, crumbs[i].y - ey);
+        if (d < bestD) { bestD = d; bestIdx = i; }
+      }
+      if (bestIdx >= 0) {
+        const cr = crumbs[bestIdx];
+        if (bestD < 0.24) {
+          // Llega al grano: se inclina y picotea
+          e.ref._peckCrumb = cr;
+          e.ref._peckUntil = now + 240 + Math.random() * 140;
+          e.ref._peckStart = now;
+        } else {
+          const dx = (cr.x - ex) / bestD, dy = (cr.y - ey) / bestD;
+          e.move(ex + dx * 1.45 * dt, ey + dy * 1.45 * dt, dx >= 0 ? 'e' : 'w');
+        }
+      }
+    }
+  }
+
+  // 3. Dibujar los granos (en vuelo con sombra y en el suelo como grano dorado pixel-art)
+  for (let i = crumbs.length - 1; i >= 0; i--) {
+    const cr = crumbs[i];
+    if (cr.landed && !anyLanded && now - cr.born > cr.life) { crumbs.splice(i, 1); continue; }
+    if (now - cr.born > cr.life && !(st && ((st.perched || []).some(b => b.state === 'perched' && Math.hypot(b.x - cr.x, b.y - cr.y) < 9)))) {
+      crumbs.splice(i, 1);
+      continue;
+    }
+    const g = worldToScreen(cr.x, cr.y);
+    const gx = Math.round(g.x);
+    const gy = Math.round(g.y);
+    const airOff = Math.round((cr.z || 0) * ts);
+    ctx.save();
+    if (!cr.landed && cr.z > 0.03) {
+      ctx.fillStyle = 'rgba(20,14,8,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(gx, gy + 1, Math.max(1.5, cr.sz * 0.7), Math.max(1, cr.sz * 0.35), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#24160E';
+    ctx.fillRect(gx - 1, gy - airOff - 1, cr.sz + 2, cr.sz + 2);
+    ctx.fillStyle = cr.color || '#E8C47A';
+    ctx.fillRect(gx, gy - airOff, cr.sz, cr.sz);
+    ctx.restore();
+  }
 }
 
 function updateAndDrawAmbientBirds(now) {
@@ -41936,7 +42685,7 @@ function updateAndDrawAmbientBirds(now) {
     return vectorToBirdDir8(sdx, sdy);
   };
   const flyingQueue = [];
-  const drawOne = (species, wx, wy, alt, vx, vy, state, phase01, baseWidth, happyUntil) => {
+  const drawOne = (species, wx, wy, alt, vx, vy, state, phase01, baseWidth, happyUntil, peckUntil) => {
     const g = worldToScreen(wx, wy);
     const sx = g.x;
     const sy = g.y - alt * ts;
@@ -41953,13 +42702,15 @@ function updateAndDrawAmbientBirds(now) {
       ctx.restore();
     }
     const dir8 = (state === 'perched') ? (vx || 'e') : toBirdDir(vx, vy);
-    const hopY = (state === 'perched' && happyUntil && now < happyUntil) ? -Math.abs(Math.sin(now * 0.015)) * 4 : 0;
+    const pecking = state === 'perched' && peckUntil && now < peckUntil;
+    const peckY = pecking ? Math.abs(Math.sin(now * 0.032)) * 3.5 : 0;
+    const hopY = (state === 'perched' && !pecking && happyUntil && now < happyUntil) ? -Math.abs(Math.sin(now * 0.015)) * 4 : 0;
     const wDraw = Math.max(10, Math.round(baseWidth * (alt > 0.2 ? (1 + Math.min(0.18, alt * 0.04)) : 1)));
     if (alt > 0.06) {
       // Se encola para dibujarse en la capa aérea (encima de árboles, casas y NPCs)
       flyingQueue.push({ species, sx, sy: sy + hopY, wDraw, dir8, state, phase01, now, alt });
     } else {
-      drawBird(ctx, species, sx, sy + hopY, wDraw, { dir8, state, phase01, now });
+      drawBird(ctx, species, sx, sy + hopY + peckY, wDraw, { dir8, state, phase01, now });
     }
     // Pequeño corazón cálido tras interactuar
     if (happyUntil && now < happyUntil) {
@@ -42006,11 +42757,22 @@ function updateAndDrawAmbientBirds(now) {
       }
     } else if (fl.flightPhase === 'landing') {
       fl.alt = Math.max(0, fl.alt - dt * 1.15);
-      const slow = Math.max(0.18, fl.alt / Math.max(0.5, fl.cruiseAlt));
-      fl.vx = Math.cos(ang) * fl.speed * slow;
-      fl.vy = Math.sin(ang) * fl.speed * slow;
-      fl.x += fl.vx * dt;
-      fl.y += fl.vy * dt;
+      if (fl.targetCrumb) {
+        const tdx = fl.targetCrumb.x - fl.x;
+        const tdy = fl.targetCrumb.y - fl.y;
+        const td = Math.hypot(tdx, tdy) || 1;
+        const steer = Math.min(td, Math.max(1.2, fl.speed * 0.85) * dt);
+        fl.vx = (tdx / td) * steer / Math.max(0.008, dt);
+        fl.vy = (tdy / td) * steer / Math.max(0.008, dt);
+        fl.x += (tdx / td) * steer;
+        fl.y += (tdy / td) * steer;
+      } else {
+        const slow = Math.max(0.18, fl.alt / Math.max(0.5, fl.cruiseAlt));
+        fl.vx = Math.cos(ang) * fl.speed * slow;
+        fl.vy = Math.sin(ang) * fl.speed * slow;
+        fl.x += fl.vx * dt;
+        fl.y += fl.vy * dt;
+      }
       if (fl.alt <= 0.02) {
         fl.alt = 0;
         fl.flightPhase = 'perched';
@@ -42020,6 +42782,7 @@ function updateAndDrawAmbientBirds(now) {
           m.gy = m.oy * 1.15 + (Math.random() - 0.5) * 0.7;
           m.pDir = ['e', 'se', 's', 'sw', 'w', 'ne'][idx % 6];
         });
+        fl.targetCrumb = null;
       }
     } else if (fl.flightPhase === 'perched') {
       // Si el jugador corre muy cerca sin haberla confiado, la bandada despega
@@ -42048,7 +42811,7 @@ function updateAndDrawAmbientBirds(now) {
         if (m._carried) continue;
         const mx = fl.x + (m.gx || 0);
         const my = fl.y + (m.gy || 0);
-        drawOne(fl.species, mx, my, 0, m.pDir || 'e', 0, 'perched', ((now * 0.0011 + m.phaseOff) % 1), birdW, m.happyUntil);
+        drawOne(fl.species, mx, my, 0, m.pDir || 'e', 0, 'perched', ((now * 0.0011 + m.phaseOff) % 1), birdW, m.happyUntil, m._peckUntil);
       } else {
         let mx, my;
         if (fl.formationV) {
@@ -42136,7 +42899,7 @@ function updateAndDrawAmbientBirds(now) {
           }
         }
       }
-      drawOne(b.species, b.x, b.y, 0, b.dir8, 0, 'perched', ((now * 0.0012 + b.phaseOff) % 1), ts * 0.42, b.happyUntil);
+      drawOne(b.species, b.x, b.y, 0, b.dir8, 0, 'perched', ((now * 0.0012 + b.phaseOff) % 1), ts * 0.42, b.happyUntil, b._peckUntil);
     } else {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
@@ -42155,6 +42918,7 @@ function updateAndDrawAmbientBirds(now) {
   }
 
   // La interacción con fauna silvestre y aves ahora vive en la rueda radial (clic derecho / K).
+  try { updateAndDrawBirdCrumbs(now, dt); } catch (e) {}
 
 }
 
@@ -42813,6 +43577,7 @@ function updateAndDrawCarriedCritter(now) {
       player._dolphinDive = null;
       if (!dive.dusted) {
         dive.dusted = true;
+        try { _spawnRealismBurst(player.x + 0.5, player.y + 0.5, 'dust', 9); } catch (e) {}
         try { spawnFloatingText(player.x, player.y - 0.25, '¡Pum!', { color: '#E8DAC0', force: true, life: 600 }); } catch (e) {}
       }
     } else {
@@ -42852,6 +43617,475 @@ function updateAndDrawCarriedCritter(now) {
 // ── INDICADOR DE ZOOM (barra + porcentaje con fundido suave) ───────────────
 window._lastZoomHudVal = null;
 window._zoomHudChangedAt = 0;
+
+// ── FASE 1 REALISMO: polvo, salpicaduras, ondas e impacto real de piedras ───
+window._realismParticles = window._realismParticles || [];
+window._realismRipples = window._realismRipples || [];
+window._realismLastDustAt = 0;
+
+function _spawnRealismBurst(wx, wy, kind, count) {
+  const n = count || 6;
+  const now = Date.now();
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = (kind === 'splash' ? 1.1 : 0.65) + Math.random() * (kind === 'splash' ? 1.8 : 0.9);
+    window._realismParticles.push({
+      x: wx + (Math.random() - 0.5) * 0.25,
+      y: wy + (Math.random() - 0.5) * 0.18,
+      z: 0.05,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp * 0.55,
+      vz: (kind === 'splash' ? 2.4 : 0.85) + Math.random() * 1.1,
+      born: now,
+      life: (kind === 'splash' ? 420 : 520) + Math.random() * 240,
+      kind,
+      sz: kind === 'splash' ? 2.2 : (2.6 + Math.random() * 2.2)
+    });
+  }
+  if (kind === 'splash') {
+    window._realismRipples.push({ x: wx, y: wy, born: now, life: 950 });
+  }
+}
+
+function _handleProjectileImpact(wx, wy, kind, power) {
+  const now = Date.now();
+  const inWater = (typeof isWaterPaintCell === 'function') && isWaterPaintCell(Math.floor(wx), Math.floor(wy));
+  if (inWater) {
+    _spawnRealismBurst(wx, wy, 'splash', 10);
+    try { spawnFloatingText(wx, wy - 0.35, '¡Chof!', { color: '#BCE6F8', force: true, life: 800 }); } catch (e) {}
+    // Alertar a cocodrilos cercanos
+    for (const cr of (window._riverCrocs || [])) {
+      if (cr && Math.hypot(cr.x - wx, cr.y - wy) < 6.5) {
+        cr.aggressive = true;
+        cr.targetX = wx; cr.targetY = wy;
+      }
+    }
+  } else {
+    _spawnRealismBurst(wx, wy, 'dust', 7);
+  }
+  // Espantar bandadas y palomas posadas cercanas
+  const birds = window._ambientBirds;
+  if (birds && Array.isArray(birds.perched)) {
+    for (const b of birds.perched) {
+      if (b.state === 'perched' && Math.hypot(b.x - wx, b.y - wy) < 3.6) {
+        const a = Math.atan2(b.y - wy, b.x - wx) + (Math.random() - 0.5) * 0.5;
+        b.state = 'fly';
+        b.vx = Math.cos(a) * (3.2 + Math.random() * 0.8);
+        b.vy = Math.sin(a) * (3.2 + Math.random() * 0.8);
+        b.respawnAt = now + 11000 + Math.random() * 5000;
+      }
+    }
+  }
+  // Si es piedra y golpea a un NPC o enemigo cercano: daño, enfado (aura roja) y memoria en NARAM
+  if (kind === 'stone') {
+    const p = Math.max(0.2, Math.min(1, power || 0.5));
+    for (const en of (entities || [])) {
+      if (!en || en === player || en.kind !== 'player' || isDownedEntity(en)) continue;
+      const ex = (typeof en.x === 'number' ? en.x : en.col) + 0.5;
+      const ey = (typeof en.y === 'number' ? en.y : en.row) + 0.5;
+      if (Math.hypot(ex - wx, ey - wy) <= 1.2) {
+        en._fxShake = { born: now, ms: 260 };
+        en._hostile = true;
+        en._alertedAt = now;
+        try { if (window.MesoNaram && window.MesoNaram.recordEvent) window.MesoNaram.recordEvent(en, 'insulted', { reason: 'hit_by_stone' }); } catch (e) {}
+        try { spawnFloatingText(ex, ey - 0.8, '¡AUCH! ¿Estúpido?!', { color: '#FF7A6A', force: true }); } catch (e) {}
+        break;
+      }
+    }
+    for (const foe of (enemies || [])) {
+      if (!foe || isDownedEntity(foe)) continue;
+      const fx = (typeof foe.x === 'number' ? foe.x : foe.col) + 0.5;
+      const fy = (typeof foe.y === 'number' ? foe.y : foe.row) + 0.5;
+      if (Math.hypot(fx - wx, fy - wy) <= 1.35) {
+        const dmg = Math.round(6 + p * 18);
+        foe.hp = Math.max(0, (foe.hp || 20) - dmg);
+        foe._fxShake = { born: now, ms: 260 };
+        try { spawnFloatingText(fx, fy - 0.8, `-${dmg}`, { color: '#FFD06A', force: true }); } catch (e) {}
+        break;
+      }
+    }
+  }
+}
+
+function updateAndDrawRealismParticles(now) {
+  // Motas suaves de polvo al correr (sprint)
+  if (typeof player !== 'undefined' && player && player._isSprinting && !estaMontado() && (now - (window._realismLastDustAt || 0) > 130)) {
+    const pCol = Math.floor(player.x), pRow = Math.floor(player.y);
+    const wet = (typeof isWaterPaintCell === 'function') && isWaterPaintCell(pCol, pRow);
+    window._realismLastDustAt = now;
+    _spawnRealismBurst(player.x + 0.5, player.y + 0.82, wet ? 'splash' : 'dust', 2);
+  }
+  const ts = getTileSize();
+  // Ondas concéntricas de agua
+  const rips = window._realismRipples;
+  for (let i = rips.length - 1; i >= 0; i--) {
+    const r = rips[i];
+    const age = (now - r.born) / r.life;
+    if (age >= 1) { rips.splice(i, 1); continue; }
+    const g = worldToScreen(r.x, r.y);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, (1 - age) * 0.72);
+    ctx.strokeStyle = '#DCF3FC';
+    ctx.lineWidth = Math.max(1, ts * 0.03);
+    const rx = ts * (0.14 + age * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(g.x, g.y, rx, rx * 0.42, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Partículas de polvo y salpicadura
+  const pts = window._realismParticles;
+  const dt = 0.016;
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const pt = pts[i];
+    const age = (now - pt.born) / pt.life;
+    if (age >= 1) { pts.splice(i, 1); continue; }
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    pt.vz -= 6.5 * dt;
+    pt.z = Math.max(0, pt.z + pt.vz * dt);
+    const g = worldToScreen(pt.x, pt.y);
+    const sz = Math.max(1.5, pt.sz * (pt.kind === 'dust' ? (0.8 + age * 0.8) : (1 - age * 0.35)));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, (1 - age) * (pt.kind === 'splash' ? 0.82 : 0.48));
+    ctx.fillStyle = pt.kind === 'splash' ? '#D6EFFA' : '#D9C8A6';
+    ctx.fillRect(Math.round(g.x - sz / 2), Math.round(g.y - pt.z * ts - sz / 2), Math.round(sz), Math.round(sz));
+    ctx.restore();
+  }
+}
+
+// ── BARRA FINA CASI TRANSPARENTE DE OBJETOS EQUIPABLES ─────────────────────
+window._quickInvHotbarSig = '';
+
+function renderQuickInvHotbar() {
+  try {
+    const show = !!(window._gameStarted && !editMode && !worldMapOverlayVisible && !window._standaloneEditorMode);
+    let bar = document.getElementById('quick-inv-hotbar');
+    if (!show) {
+      if (bar) bar.style.display = 'none';
+      return;
+    }
+    const items = [];
+    const inv = (typeof inventory === 'object' && inventory) ? inventory : {};
+    for (const k of Object.keys(inv)) {
+      const q = Number(inv[k]) || 0;
+      if (q <= 0) continue;
+      const canEq = (typeof isEquippableItem === 'function' && isEquippableItem(k)) || k === 'stone' || k === 'rock';
+      if (canEq) items.push({ id: k, qty: q });
+    }
+    if (window._carriedCritter) {
+      items.unshift({ id: 'critter_' + window._carriedCritter.species, qty: 1, isCrit: true });
+    }
+    if (!items.length) {
+      if (bar) bar.style.display = 'none';
+      window._quickInvHotbarSig = '';
+      return;
+    }
+    const eq = (typeof player !== 'undefined' && player) ? String(player.equipped || '') : '';
+    const sig = items.map(i => `${i.id}:${i.qty}`).join('|') + '#' + eq;
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'quick-inv-hotbar';
+      bar.style.cssText = [
+        'position:fixed',
+        'left:50%',
+        'bottom:78px',
+        'transform:translateX(-50%)',
+        'display:flex',
+        'align-items:center',
+        'gap:4px',
+        'padding:4px 8px',
+        'border-radius:999px',
+        'background:rgba(16,13,10,0.34)',
+        'border:1px solid rgba(218,165,32,0.34)',
+        'backdrop-filter:blur(4px)',
+        'z-index:2600',
+        'transition:background 0.18s ease, opacity 0.18s ease',
+        'opacity:0.78',
+        'pointer-events:auto'
+      ].join(';');
+      bar.addEventListener('mouseenter', () => { bar.style.background = 'rgba(16,13,10,0.58)'; bar.style.opacity = '1'; });
+      bar.addEventListener('mouseleave', () => { bar.style.background = 'rgba(16,13,10,0.26)'; bar.style.opacity = '0.78'; });
+      document.body.appendChild(bar);
+    }
+    bar.style.display = 'flex';
+    if (window._quickInvHotbarSig === sig) return;
+    window._quickInvHotbarSig = sig;
+    bar.innerHTML = '';
+
+    const critNames = { rabbit: 'Conejo', fox: 'Zorro', dog: 'Kidu', turtle: 'Tortuga', gazelle: 'Gacela', dove: 'Paloma', heron: 'Garza', falcon: 'Halcón' };
+    items.slice(0, 10).forEach((it) => {
+      const slot = document.createElement('button');
+      slot.type = 'button';
+      const active = eq === it.id;
+      slot.title = it.isCrit
+        ? (critNames[it.id.slice(8)] || 'Animal')
+        : (typeof etiquetaBotin === 'function' ? (etiquetaBotin(it.id) || it.id) : it.id);
+      slot.style.cssText = [
+        'position:relative',
+        'width:30px',
+        'height:30px',
+        'padding:2px',
+        'border-radius:7px',
+        'cursor:pointer',
+        'display:flex',
+        'align-items:center',
+        'justify-content:center',
+        'background:' + (active ? 'rgba(218,165,32,0.28)' : 'rgba(255,255,255,0.06)'),
+        'border:1px solid ' + (active ? 'rgba(235,190,72,0.9)' : 'rgba(255,255,255,0.14)')
+      ].join(';');
+      const cv = document.createElement('canvas');
+      cv.width = 24; cv.height = 24;
+      cv.style.width = '24px'; cv.style.height = '24px';
+      cv.style.imageRendering = 'pixelated';
+      const cctx = cv.getContext('2d');
+      if (it.isCrit) {
+        const sp = it.id.slice(8);
+        if (sp === 'dove' || sp === 'heron' || sp === 'falcon') drawBird(cctx, sp, 12, 12, 20, { dir8: 'e', state: 'perched', phase01: 0 });
+        else if (sp === 'turtle' || sp === 'gazelle') drawWildlife(cctx, sp, 12, 20, 20, { dir8: 'e', state: 'idle', phase01: 0 });
+        else drawAnimal(cctx, sp, 12, 21, 21, { dir8: 'e', state: 'idle', phase01: 0 });
+      } else {
+        drawItemIcon(cctx, it.id, 24, 24);
+      }
+      slot.appendChild(cv);
+      if (!it.isCrit && it.qty > 1) {
+        const badge = document.createElement('span');
+        badge.textContent = it.qty > 99 ? '99+' : String(it.qty);
+        badge.style.cssText = 'position:absolute;right:1px;bottom:0;font-size:9px;font-weight:700;color:#F5E8C4;text-shadow:0 1px 2px #000;pointer-events:none;line-height:1;';
+        slot.appendChild(badge);
+      }
+      slot.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (it.isCrit) {
+          if (typeof dropCarriedCritter === 'function') dropCarriedCritter();
+        } else if (player.equipped === it.id) {
+          if (typeof window.unequipItem === 'function') window.unequipItem();
+        } else if (it.id === 'stone' || it.id === 'rock') {
+          player.equipped = it.id;
+          if (typeof updateEquippedUI === 'function') updateEquippedUI();
+          try { notify('Equipado: Piedra'); } catch (e) {}
+        } else {
+          if (typeof window.equipItem === 'function') window.equipItem(it.id);
+        }
+      });
+      bar.appendChild(slot);
+    });
+  } catch (e) {}
+}
+
+// ── ATMÓSFERA VIVA SIN SPRITES COMPLEJOS ────────────────────────────────────
+// · Peces saltando en el Éufrates (arco plateado + ondas concéntricas)
+// · Luciérnagas / polillas cálidas al anochecer
+// · Brisa seca con granos de arena y hojas en días despejados
+window._ambientFishJumps = window._ambientFishJumps || [];
+window._ambientFireflies = window._ambientFireflies || [];
+window._ambientBreeze = window._ambientBreeze || [];
+window._lastFishJumpAt = 0;
+
+function updateAndDrawLivingAtmosphere(now) {
+  if (window.currentInterior || worldMapOverlayVisible) return;
+  const W = anchoVista(), H = altoVista();
+  const ts = getTileSize();
+  const px = (typeof player !== 'undefined' && player) ? (player.x || 12) : 12;
+  const py = (typeof player !== 'undefined' && player) ? (player.y || 12) : 12;
+
+  // 1. Peces saltando ocasionalmente en el Éufrates
+  if (now - (window._lastFishJumpAt || 0) > 2600 && window._ambientFishJumps.length < 3) {
+    window._lastFishJumpAt = now + Math.random() * 2200;
+    try {
+      for (let t = 0; t < 14; t++) {
+        const rx = Math.floor(px + (Math.random() - 0.5) * 24);
+        const ry = Math.floor(py + (Math.random() - 0.5) * 18);
+        if (rx >= 1 && ry >= 1 && rx < COLS - 1 && ry < ROWS - 1 && typeof isWaterPaintCell === 'function' && isWaterPaintCell(rx, ry)) {
+          window._ambientFishJumps.push({ x: rx + 0.5, y: ry + 0.5, born: now, dur: 620, dir: Math.random() < 0.5 ? 1 : -1 });
+          if (typeof _spawnRealismBurst === 'function') _spawnRealismBurst(rx + 0.5, ry + 0.5, 'splash', 5);
+          break;
+        }
+      }
+    } catch (e) {}
+  }
+  const fish = window._ambientFishJumps;
+  for (let i = fish.length - 1; i >= 0; i--) {
+    const f = fish[i];
+    const t01 = (now - f.born) / f.dur;
+    if (t01 >= 1) {
+      if (typeof _spawnRealismBurst === 'function') _spawnRealismBurst(f.x, f.y, 'splash', 4);
+      fish.splice(i, 1);
+      continue;
+    }
+    const g = worldToScreen(f.x + (t01 - 0.5) * 0.55 * f.dir, f.y);
+    const arcY = Math.sin(t01 * Math.PI) * Math.max(6, ts * 0.48);
+    ctx.save();
+    ctx.fillStyle = '#21343E';
+    ctx.fillRect(Math.round(g.x - 3), Math.round(g.y - arcY - 2), 6, 4);
+    ctx.fillStyle = '#CDE8F5';
+    ctx.fillRect(Math.round(g.x - 2), Math.round(g.y - arcY - 1), 4, 2);
+    ctx.restore();
+  }
+
+  // 2. Luciérnagas cálidas al anochecer
+  let nAlpha = 0;
+  try {
+    const h = (typeof dayHour === 'number') ? ((dayHour % 24) + 24) % 24 : 12;
+    nAlpha = (h >= 19 || h <= 6) ? 1 : 0;
+  } catch (e) {}
+  const flies = window._ambientFireflies;
+  if (nAlpha > 0) {
+    while (flies.length < 18) {
+      flies.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        seed: Math.random() * 100,
+        vx: (Math.random() - 0.5) * 0.35,
+        vy: (Math.random() - 0.5) * 0.25
+      });
+    }
+    ctx.save();
+    for (let i = 0; i < flies.length; i++) {
+      const f = flies[i];
+      f.x = (f.x + f.vx + Math.sin(now * 0.0012 + f.seed) * 0.28 + W) % W;
+      f.y = (f.y + f.vy + Math.cos(now * 0.0015 + f.seed) * 0.22 + H) % H;
+      const pulse = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(now * 0.0038 + f.seed), 2);
+      ctx.globalAlpha = pulse * 0.85;
+      ctx.fillStyle = '#FFE488';
+      ctx.fillRect(Math.round(f.x), Math.round(f.y), 2, 2);
+      ctx.globalAlpha = pulse * 0.22;
+      ctx.beginPath();
+      ctx.arc(f.x + 1, f.y + 1, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (flies.length) {
+    flies.length = 0;
+  }
+
+  // 3. Brisa del desierto (partículas suaves de arena/hojas en días secos)
+  let wind = 0.4, rain = 0;
+  try {
+    const ws = weather && weather.state ? weather.state() : null;
+    if (ws) { wind = ws.wind || 0.3; rain = ws.rain || 0; }
+  } catch (e) {}
+  const breeze = window._ambientBreeze;
+  if (rain < 0.08 && nAlpha === 0) {
+    const want = Math.max(6, Math.round(10 + wind * 12));
+    while (breeze.length < want) {
+      breeze.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        spd: 0.7 + Math.random() * 1.4,
+        len: 2 + Math.random() * 4,
+        a: 0.14 + Math.random() * 0.2,
+        leaf: Math.random() < 0.18
+      });
+    }
+    ctx.save();
+    for (let i = 0; i < breeze.length; i++) {
+      const b = breeze[i];
+      b.x += b.spd * (1.0 + wind * 1.6);
+      b.y += Math.sin(now * 0.002 + i) * 0.35 + 0.15;
+      if (b.x > W + 12) { b.x = -8; b.y = Math.random() * H; }
+      if (b.y > H + 8) { b.y = -6; }
+      ctx.globalAlpha = b.a;
+      ctx.fillStyle = b.leaf ? '#6E8E4A' : '#E8D6A8';
+      ctx.fillRect(Math.round(b.x), Math.round(b.y), Math.round(b.len), b.leaf ? 2 : 1);
+    }
+    ctx.restore();
+  } else if (breeze.length) {
+    breeze.length = 0;
+  }
+
+  // 4. Sprites PNG mesopotámicos: barcas de junco en el Éufrates y braseros de bronce en la plaza
+  if ((window._currentEpoch || 'mesopotamia') !== 'urss') {
+    if (!window._mesoExtraSprites) {
+      window._mesoExtraSprites = {};
+      for (const [k, src] of [['boat', 'data/sheets/Barca_junco.png'], ['boatIso', 'data/sheets/Barca_junco_iso.png'], ['brazier', 'data/sheets/Antorcha_brasero.png'], ['board', 'data/sheets/Tablon_encargos.png']]) {
+        const im = new Image();
+        im.src = src;
+        window._mesoExtraSprites[k] = im;
+      }
+    }
+    const boatImg = (viewMode === 'iso' && window._mesoExtraSprites.boatIso && window._mesoExtraSprites.boatIso.complete)
+      ? window._mesoExtraSprites.boatIso
+      : window._mesoExtraSprites.boat;
+    if (boatImg && boatImg.complete && boatImg.naturalWidth > 0) {
+      if (!window._riverBoats) {
+        const riverSpots = [];
+        try {
+          for (let dy = -22; dy <= 22; dy += 3) {
+            for (let dx = -22; dx <= 22; dx += 2) {
+              const cx = Math.floor(px + dx), cy = Math.floor(py + dy);
+              if (cx >= 1 && cy >= 1 && cx < COLS - 1 && cy < ROWS - 1 && typeof isWaterPaintCell === 'function' && isWaterPaintCell(cx, cy)) {
+                riverSpots.push({ x: cx + 0.5, y: cy + 0.5 });
+              }
+            }
+          }
+        } catch (e) {}
+        window._riverBoats = [0, 1].map(i => {
+          const sp = riverSpots.length ? riverSpots[Math.floor((i * 0.55 + 0.15) * riverSpots.length) % riverSpots.length] : { x: px + 8, y: py - 4 + i * 8 };
+          return { x: sp.x, y: sp.y, baseY: sp.y, seed: i * 3.1 + 1.2 };
+        });
+      }
+      for (const bt of window._riverBoats) {
+        const by = bt.baseY + Math.sin(now * 0.00018 + bt.seed) * 3.6;
+        const g = worldToScreen(bt.x, by);
+        if (g.x < -80 || g.x > W + 80 || g.y < -60 || g.y > H + 60) continue;
+        const bob = Math.sin(now * 0.0024 + bt.seed) * 1.8;
+        const bw = Math.max(24, Math.round(ts * 1.75));
+        const bh = Math.round(bw * (boatImg.naturalHeight / boatImg.naturalWidth));
+        // Estela suave en el agua
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.strokeStyle = '#DCF3FC';
+        ctx.lineWidth = Math.max(1, ts * 0.03);
+        ctx.beginPath();
+        ctx.ellipse(g.x, g.y + 3, bw * 0.52, bh * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(boatImg, Math.round(g.x - bw / 2), Math.round(g.y - bh * 0.68 + bob), bw, bh);
+        ctx.restore();
+      }
+    }
+    const brzImg = window._mesoExtraSprites.brazier;
+    if (brzImg && brzImg.complete && brzImg.naturalWidth > 0) {
+      if (!window._plazaBraziers) {
+        const bd = (typeof _ensureFreeModeBoard === 'function') ? _ensureFreeModeBoard() : { x: px, y: py };
+        window._plazaBraziers = [
+          { x: bd.x - 2.2, y: bd.y + 0.5 },
+          { x: bd.x + 2.2, y: bd.y + 0.5 },
+          { x: bd.x - 2.2, y: bd.y + 3.2 },
+          { x: bd.x + 2.2, y: bd.y + 3.2 }
+        ];
+      }
+      for (let i = 0; i < window._plazaBraziers.length; i++) {
+        const br = window._plazaBraziers[i];
+        const g = worldToScreen(br.x, br.y);
+        if (g.x < -50 || g.x > W + 50 || g.y < -50 || g.y > H + 50) continue;
+        const bh = Math.max(16, Math.round(ts * 1.05));
+        const bw = Math.round(bh * (brzImg.naturalWidth / brzImg.naturalHeight));
+        // Halo cálido al atardecer / noche
+        if (nAlpha > 0) {
+          const flick = 1 + Math.sin(now * 0.015 + i * 2) * 0.08;
+          const gr = ts * 2.1 * flick;
+          const grad = ctx.createRadialGradient(g.x, g.y - bh * 0.65, 2, g.x, g.y - bh * 0.65, gr);
+          grad.addColorStop(0, 'rgba(255, 196, 84, 0.38)');
+          grad.addColorStop(0.5, 'rgba(240, 120, 32, 0.14)');
+          grad.addColorStop(1, 'rgba(240, 120, 32, 0)');
+          ctx.save();
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(g.x, g.y - bh * 0.65, gr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(brzImg, Math.round(g.x - bw / 2), Math.round(g.y - bh), bw, bh);
+        ctx.restore();
+      }
+    }
+  }
+}
 
 function drawZoomHudBar(now) {
   if (worldMapOverlayVisible) return;
@@ -42937,6 +44171,7 @@ function updateAndDrawThrownCritters(now) {
         t.spin *= (0.3 + Math.random() * 0.45) * (Math.random() < 0.2 ? -1 : 1);
         t.bounced = true;
         try { spawnFloatingText(t.x, t.y - 0.3, '¡Plof!', { color: '#F5E0A0', force: true }); } catch (e) {}
+        try { _handleProjectileImpact(t.x, t.y, t.kind, t.power); } catch (e) {}
         try { notifyNpcsOfThrownCritter(t.species, t.x, t.y, 'land'); } catch (e) {}
       } else {
         if (t.kind !== 'stone') {
@@ -43105,9 +44340,11 @@ function updateAndDrawMesoWildlife(now) {
     }
     const nx = g.x + g.vx * dt;
     const ny = g.y + g.vy * dt;
+    const nCol = Math.floor(nx), nRow = Math.floor(ny);
     const inBounds = nx >= 2 && ny >= 2 && nx < COLS - 2 && ny < ROWS - 2;
-    const wet = (typeof isWaterPaintCell === 'function') && isWaterPaintCell(Math.floor(nx), Math.floor(ny));
-    if (inBounds && !wet) { g.x = nx; g.y = ny; } else { g.vx = -g.vx * 0.6; g.vy = -g.vy * 0.6; }
+    const wet = (typeof isWaterPaintCell === 'function') && isWaterPaintCell(nCol, nRow);
+    const solid = !!(grid[nRow] && grid[nRow][nCol]);
+    if (inBounds && !wet && !solid) { g.x = nx; g.y = ny; } else { g.vx = -g.vx * 0.6; g.vy = -g.vy * 0.6; }
     if (Math.hypot(g.vx, g.vy) > 0.15) g.dir8 = toWDir(g.vx, g.vy);
     const sc = worldToScreen(g.x, g.y);
     if (sc.x > -40 && sc.x < vw + 40 && sc.y > -40 && sc.y < vh + 40) {
@@ -43137,7 +44374,10 @@ function updateAndDrawMesoWildlife(now) {
       }
     }
     const nx = t.x + t.vx * dt, ny = t.y + t.vy * dt;
-    if (nx >= 2 && ny >= 2 && nx < COLS - 2 && ny < ROWS - 2) { t.x = nx; t.y = ny; }
+    const tCol = Math.floor(nx), tRow = Math.floor(ny);
+    const tInBounds = nx >= 2 && ny >= 2 && nx < COLS - 2 && ny < ROWS - 2;
+    const tInWater = (typeof isWaterPaintCell !== 'function') || isWaterPaintCell(tCol, tRow);
+    if (tInBounds && tInWater) { t.x = nx; t.y = ny; } else { t.vx = -t.vx * 0.7; t.vy = -t.vy * 0.7; }
     if (Math.hypot(t.vx, t.vy) > 0.05) t.dir8 = toWDir(t.vx, t.vy);
     const sc = worldToScreen(t.x, t.y);
     if (sc.x > -30 && sc.x < vw + 30 && sc.y > -30 && sc.y < vh + 30) {
@@ -43208,19 +44448,20 @@ function updateAndDrawFreeModeSandbox() {
     const ts = getTileSize();
     if (sc.x > -40 && sc.y > -40 && sc.x < anchoVista() + 40 && sc.y < altoVista() + 40) {
       ctx.save();
-      // Postes y tablero de madera mesopotámico
-      ctx.fillStyle = '#4A2F12';
-      ctx.fillRect(Math.round(sc.x - ts * 0.24), Math.round(sc.y - ts * 0.35), Math.max(2, Math.round(ts * 0.08)), Math.round(ts * 0.48));
-      ctx.fillRect(Math.round(sc.x + ts * 0.16), Math.round(sc.y - ts * 0.35), Math.max(2, Math.round(ts * 0.08)), Math.round(ts * 0.48));
-      ctx.fillStyle = '#8B6232';
-      ctx.fillRect(Math.round(sc.x - ts * 0.32), Math.round(sc.y - ts * 0.72), Math.round(ts * 0.64), Math.round(ts * 0.42));
-      ctx.strokeStyle = '#DAA520';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(Math.round(sc.x - ts * 0.32), Math.round(sc.y - ts * 0.72), Math.round(ts * 0.64), Math.round(ts * 0.42));
-      // Tablillas / pergaminos clavados
-      ctx.fillStyle = '#EDE2C4';
-      ctx.fillRect(Math.round(sc.x - ts * 0.22), Math.round(sc.y - ts * 0.62), Math.round(ts * 0.18), Math.round(ts * 0.22));
-      ctx.fillRect(Math.round(sc.x + ts * 0.04), Math.round(sc.y - ts * 0.60), Math.round(ts * 0.18), Math.round(ts * 0.20));
+      const boardImg = window._mesoExtraSprites && window._mesoExtraSprites.board;
+      if (boardImg && boardImg.complete && boardImg.naturalWidth > 0) {
+        const bw = Math.max(24, Math.round(ts * 1.12));
+        const bh = Math.round(bw * (boardImg.naturalHeight / boardImg.naturalWidth));
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(boardImg, Math.round(sc.x - bw / 2), Math.round(sc.y - bh + ts * 0.14), bw, bh);
+      } else {
+        // Respaldo mientras carga Tablon_encargos.png
+        ctx.fillStyle = '#4A2F12';
+        ctx.fillRect(Math.round(sc.x - ts * 0.24), Math.round(sc.y - ts * 0.35), Math.max(2, Math.round(ts * 0.08)), Math.round(ts * 0.48));
+        ctx.fillRect(Math.round(sc.x + ts * 0.16), Math.round(sc.y - ts * 0.35), Math.max(2, Math.round(ts * 0.08)), Math.round(ts * 0.48));
+        ctx.fillStyle = '#8B6232';
+        ctx.fillRect(Math.round(sc.x - ts * 0.32), Math.round(sc.y - ts * 0.72), Math.round(ts * 0.64), Math.round(ts * 0.42));
+      }
       // Indicador flotante '!'
       const bob = Math.sin(now * 0.005) * 3;
       ctx.fillStyle = st.activeQuest ? '#7EFF9A' : '#FFD25A';

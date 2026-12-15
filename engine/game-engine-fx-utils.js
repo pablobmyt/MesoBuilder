@@ -506,17 +506,28 @@ export function createFx(deps) {
         let to = worldToScreen(mark.x + v[0], mark.y + v[1]);
         angle = Math.atan2(to.y - sc.y, to.x - sc.x) - Math.PI / 2;
       }
-      const length = Math.max(1.5, tile * (bloody ? 0.16 : 0.14) * fpScale * fpLenScale);
-      const width = Math.max(1.0, tile * 0.075 * fpScale * fpWidScale);
+      // Pisada pixel-art de DOS pies (izquierdo y derecho ligeramente escalonados)
+      const px = Math.max(1, Math.round(tile * 0.042 * fpScale));
+      const sepX = Math.max(2, Math.round(px * 2.1 * fpWidScale));
+      const offY = Math.max(1, Math.round(px * 1.4 * fpLenScale));
+      const footCol = mark.color || (bloody ? '#681b1b' : '#625a4d');
+      const rimCol = bloody ? '#3b0e0e' : 'rgba(36, 22, 14, 0.42)';
+      const drawFoot = (fx, fy) => {
+        const x0 = Math.round(fx - px);
+        const y0 = Math.round(fy - px * 1.5);
+        // Sutil borde oscuro pixel-art
+        ctx.fillStyle = rimCol;
+        ctx.fillRect(x0 - 1, y0, px * 2 + 2, px * 3);
+        ctx.fillStyle = footCol;
+        // Planta (2×2 px) + talón (1×1 px) + dedos
+        ctx.fillRect(x0, y0, px * 2, Math.max(1, Math.round(px * 1.6)));
+        ctx.fillRect(x0, y0 + Math.round(px * 2), Math.max(1, Math.round(px * 1.4)), Math.max(1, Math.round(px * 1.1)));
+      };
       ctx.save();
-      ctx.translate(sc.x, sc.y);
+      ctx.translate(Math.round(sc.x), Math.round(sc.y));
       ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.ellipse(0, length * 0.08, width, length, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(0, -length * 0.95, width * 0.7, length * 0.46, 0, 0, Math.PI * 2);
-      ctx.fill();
+      drawFoot(-sepX, -offY * 0.5);
+      drawFoot(sepX, offY * 0.5);
       ctx.restore();
     }
     ctx.globalAlpha = 1;
