@@ -7,6 +7,7 @@ import {
   deleteIndexedSave
 } from './save-repository.js';
 import EventManager from './event-manager.js';
+import { HumanSimlishSynth, getVoiceProfileForNpc } from './naram/HumanSimlishSynth.js';
 import { buildTreeAtlas } from './atlas-builder.js';
 import { radixSortByKey } from './render-soa-buffer.js';
 import {
@@ -76,8 +77,29 @@ import { drawBird, vectorToBirdDir8 } from './bird-art.js';
 import { drawWildlife, vectorToWildlifeDir8 } from './wildlife-art.js';
 import { mesoHorseProvider, vectorToHorseDir8 } from './horse-art.js';
 import { drawLivestock, vectorToLivestockDir8 } from './livestock-art.js';
+import {
+  MEDIEVAL_ARAGON_CONFIG,
+  MEDIEVAL_ARAGON_BIOMES,
+  MEDIEVAL_ARAGON_ROLES,
+  MEDIEVAL_ARAGON_BUILDINGS,
+  MEDIEVAL_ARAGON_LANDMARKS,
+  MEDIEVAL_ARAGON_NPCS,
+  MEDIEVAL_ARAGON_STORY,
+  MEDIEVAL_ARAGON_RIVERS,
+  MEDIEVAL_ARAGON_ITEMS,
+  resolveMedievalItemKey,
+  drawMedievalItemInHand,
+  medievalBiomeColor,
+  drawMedievalCharacter,
+  drawMedievalBuildingMockup
+} from './medieval-aragon.js';
 import { initLivestockSheets, drawLivestockFrame } from './livestock-sheet-art.js';
 import { initFenceArt, drawSheepfoldFence } from './fence-art.js';
+import { drawWallSegmentArt, drawWallTowerArt, drawWallGateHArt, drawWallGateVArt } from './wall-art.js';
+import { createRiverEcosystem } from './river-ecosystem.js';
+import { createWorldRoutines } from './world-routines.js';
+import { createAmbientAudio } from './ambient-audio.js';
+import { createMusicManager } from './music-manager.js';
 import { drawAnimatedWater, drawWaterTile, preloadWaterSheet, waterNeighboursFor } from './water/water-art.js';
 // Iconos dibujados en lienzo (inventario y biblioteca de sprites). Puras: sólo
 // dependen de su `ctx` y de los caches globales, así que viven fuera del monolito.
@@ -486,7 +508,11 @@ function actualizarHudDeColonia() {
     const set = (id, txt) => { const n = document.getElementById(id); if (n) n.textContent = txt; };
     set('ch-hito', String(hito.nombre).toUpperCase());
     set('ch-dia', 'Día ' + dayCount + (crecidaActiva() ? ' · CRECIDA' : '') + (nivelSequiaActual() > 0.05 ? ' · SEQUÍA' : ''));
-    set('ch-cifras', `Adobes ${res.brick} · Cebada ${res.wheat} · Población ${res.pop}/${_coloniaCapacidad}`);
+    const _resUi = (typeof getEpochUiProfile === 'function' ? getEpochUiProfile(window._currentEpoch || 'mesopotamia').resources : null) || {};
+    const _lblBrick = (_resUi.brick && _resUi.brick.label) || 'Adobes';
+    const _lblWheat = (_resUi.wheat && _resUi.wheat.label) || 'Cebada';
+    const _lblPop = (_resUi.pop && _resUi.pop.label) || 'Población';
+    set('ch-cifras', `${_lblBrick} ${res.brick} · ${_lblWheat} ${res.wheat} · ${_lblPop} ${res.pop}/${_coloniaCapacidad}`);
     const act = objetivoActualDeColonia();
     set('ch-objetivo', act ? ('▸ ' + act.titulo) : 'Colonia terminada: sigue creciendo');
     set('ch-objetivo-n', 'Objetivo ' + Math.min(_objetivoColonia + 1, OBJETIVOS_COLONIA.length) + ' de ' + OBJETIVOS_COLONIA.length + (act ? '' : ' (completados)'));
@@ -1815,6 +1841,7 @@ try {
 
 function getBiomeFillColor(biome) {
   const isUrss = (window._currentEpoch || 'mesopotamia') === 'urss';
+  if ((window._currentEpoch || 'mesopotamia') === 'medieval') return medievalBiomeColor(biome);
   if (isUrss) {
     if (biome === 'oasis_water') return '#4D91A8';
     if (biome === 'oasis')       return '#5D9A64';
@@ -3918,12 +3945,12 @@ const EPOCH_PROFILES = {
   },
   medieval: {
     id: 'medieval',
-    label: 'Edad Media',
-    gameTitle: 'MesoBuilder · Medieval',
-    startTitle: 'Reino Medieval',
-    startSubtitle: 'Levanta tu villa, defiéndela y hazla prosperar',
-    welcomeLog: '¡Bienvenido al reino! Tu aldea debe prosperar.',
-    foundedLog: 'Villa fundada cerca del camino real.'
+    label: 'Corona de Aragón',
+    gameTitle: 'MesoBuilder · Corona de Aragón',
+    startTitle: 'Corona de Aragón (1479–1491)',
+    startSubtitle: 'Jura los Fueros, alza la Lonja y guarda las cartas de poniente',
+    welcomeLog: '¡Bienvenido a la Corona de Aragón! El Ebro riega tus huertas y los Fueros rigen la villa.',
+    foundedLog: 'Villa aragonesa fundada a orillas del Río Ebro.'
   }
 };
 
@@ -3987,34 +4014,34 @@ const EPOCH_UI_PROFILES = {
   },
   medieval: {
     resources: {
-      wheat: { label: 'Grano', productionLabel: 'grano' },
+      wheat: { label: 'Trigo', productionLabel: 'trigo' },
       brick: { label: 'Piedra', productionLabel: 'piedra' },
-      pop: { label: 'Población', productionLabel: 'población' }
+      pop: { label: 'Súbditos', productionLabel: 'súbditos' }
     },
     buildings: {
-      house: { name: 'Casa aldeana', desc: 'Aloja 5 habitantes.' },
-      mesopotamian_villa_detailed: { name: 'Manor', desc: 'Residencia amplia para la nobleza local.' },
-      farm: { name: 'Campo de cultivo', desc: 'Produce 4 grano/día.' },
-      temple: { name: 'Capilla', desc: '+5 población, +1 grano, +1 piedra.' },
-      market: { name: 'Plaza del mercado', desc: '+2 grano, +2 piedra.' },
-      granary: { name: 'Granero real', desc: '+3 piedra/día.' },
-      ziggurat: { name: 'Castillo', desc: 'Maravilla defensiva: +10 población, +3 de todo.' },
-      road: { name: 'Camino real', desc: 'Conecta edificios.' }
+      house: { name: 'Casa aragonesa', desc: 'Aloja 5 súbditos.' },
+      mesopotamian_villa_detailed: { name: 'Casona noble', desc: 'Residencia amplia con patio y alero mudéjar.' },
+      farm: { name: 'Huerta del Ebro', desc: 'Produce 4 trigo/día.' },
+      temple: { name: 'Iglesia gótica', desc: '+5 súbditos, +1 trigo, +1 piedra.' },
+      market: { name: 'Lonja de la Seda', desc: '+2 trigo, +2 piedra.' },
+      granary: { name: 'Molino harinero', desc: '+3 piedra/día.' },
+      ziggurat: { name: 'Castillo de la Aljafería', desc: 'Fortaleza real: +10 súbditos, +3 de todo.' },
+      road: { name: 'Calzada real', desc: 'Conecta villas del reino.' }
     },
     texts: {
       buildPanelTitle: 'Construcción',
       productionPanelTitle: 'Producción / Día',
       demolishName: 'Derribar',
       demolishDesc: 'Recupera 50%',
-      riverName: 'Río del reino',
-      riverDesc: 'Asegura agua y comercio.',
-      riverBonus: 'Construir cerca da +25% producción.',
-      guideQuickTips: 'Levanta viviendas cerca del río y apóyate en mercados y graneros para sostener el crecimiento.',
-      quickTipsTitle: 'Consejos'
+      riverName: 'Río Ebro',
+      riverDesc: 'Asegura huerta, agua y comercio hacia el Mediterráneo.',
+      riverBonus: 'Construir cerca del Ebro da +25% producción.',
+      guideQuickTips: 'Asienta tu villa junto al Ebro, levanta la Lonja y escucha a los cronistas antes de 1492.',
+      quickTipsTitle: 'Consejos del Reino'
     },
     quickTips: [
-      'Levanta viviendas cerca del río.',
-      'Mercados y graneros ayudan a sostener una villa grande.'
+      'Asienta tu villa a orillas del Río Ebro.',
+      'La Lonja y los molinos sostienen las cuatro barras.'
     ]
   }
 };
@@ -8995,13 +9022,15 @@ try { debugTools.init(); } catch (e) { console.warn('debugTools init failed', e)
 let keyState = {};
 let keyboardKeyState = {};
 let gamepadKeyState = {};
+let touchKeyState = {};
 function refreshMovementKey(code) {
-  keyState[code] = !!(keyboardKeyState[code] || gamepadKeyState[code]);
+  keyState[code] = !!(keyboardKeyState[code] || gamepadKeyState[code] || touchKeyState[code]);
 }
 function clearMovementInputState() {
   keyState = {};
   keyboardKeyState = {};
   gamepadKeyState = {};
+  touchKeyState = {};
 }
 let movePath = null;   // current A* path (array of nodes) or null
 let moveTarget = null; // simple x/y target when not using path
@@ -18982,8 +19011,14 @@ function generateMapInner(mapType, opts) {
     resizeWorldTo(NEW_MAP_COLS, NEW_MAP_ROWS);
     clearTerrainChunkCache();
     configureTerrainGenerator(COLS, ROWS);
-    RIVER_A_BASE = Math.round(COLS * 0.25);
-    RIVER_B_BASE = Math.round(COLS * 0.75);
+    if ((window._currentEpoch || 'mesopotamia') === 'medieval') {
+      // Corona de Aragón: el Ebro cruza cerca del centro (Zaragoza) y el Gállego al este.
+      RIVER_A_BASE = Math.round(COLS * 0.44);
+      RIVER_B_BASE = Math.round(COLS * 0.72);
+    } else {
+      RIVER_A_BASE = Math.round(COLS * 0.25);
+      RIVER_B_BASE = Math.round(COLS * 0.75);
+    }
   }
   // ── 1. Ríos (Río Don A/oeste, Río Ob Nord B/este) ────────────────────────
   // El cauce es una función PURA de la fila (senos de periodo largo), no un
@@ -19684,9 +19719,114 @@ function drawBuildingFlames(ctx, x, y, W, H, badj, col, row) {
   }
 }
 
+function _resolveMedievalDir8(dir, dir8) {
+  if (dir8 && ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'].includes(dir8)) return dir8;
+  if (dir === 'up') return 'n';
+  if (dir === 'left') return 'w';
+  if (dir === 'right') return 'e';
+  return 's';
+}
+
+function _resolveMedievalRoleForEntity(ent) {
+  if (ent && ent.medievalRole && MEDIEVAL_ARAGON_ROLES[ent.medievalRole]) return ent.medievalRole;
+  const name = String((ent && (ent.name || ent.id)) || '');
+  if ((ent && ent.armored) || /guard|soldad|capit|vig[ií]a/i.test(name)) return 'guardia';
+  if ((ent && ent.npcType === 'priestess') || /fraile|fray|monje|abad|sacerdot|cura/i.test(name)) return 'fraile';
+  if ((ent && ent.npcType === 'scribe') || /notari|escrib|sant[aá]ngel/i.test(name)) return 'notario';
+  if ((ent && ent.isMerchant) || /mercad|comerci|berenguer/i.test(name)) return 'mercader';
+  if (/herrer|compte|maestr/i.test(name)) return 'herrero';
+  if (/dama|sor\s|beatriz|do[ñn]a/i.test(name)) return 'dama';
+  if (/noble|justicia|lanuza|ancian|se[ñn]or|rey|fernando|isabel/i.test(name)) return 'noble';
+  const keys = Object.keys(MEDIEVAL_ARAGON_ROLES);
+  let h = 0;
+  const seed = String((ent && (ent.id || ent.name)) || 'aragon');
+  for (let i = 0; i < seed.length; i++) h = ((h * 31) + seed.charCodeAt(i)) >>> 0;
+  return keys[h % keys.length] || 'campesino';
+}
+
+const _MEDIEVAL_BUILDING_FALLBACK_MAP = {
+  house_isolated: 'casa_aragon',
+  house: 'casa_aragon',
+  hut: 'casa_aragon',
+  reed_hut: 'casa_aragon',
+  mesopotamian_villa_detailed: 'casa_aragon',
+  temple: 'iglesia_gotica',
+  ziggurat: 'iglesia_gotica',
+  observatory: 'torre_mudejar',
+  market: 'lonja',
+  state_warehouse: 'lonja',
+  warehouse: 'lonja',
+  granary: 'molino_harinero',
+  farm: 'molino_harinero',
+  watchtower: 'torre_mudejar',
+  barracks: 'castillo_alcazaba',
+  palace: 'castillo_alcazaba',
+  chief_house: 'castillo_alcazaba',
+  garrison: 'castillo_alcazaba',
+  castle: 'castillo_alcazaba',
+  tavern: 'posada_meson',
+  inn: 'posada_meson',
+  pottery: 'posada_meson',
+  fountain: 'fuente_plaza',
+  well: 'fuente_plaza'
+};
+
+function _resolveMedievalBuildingKey(type) {
+  if (MEDIEVAL_ARAGON_BUILDINGS[type]) return type;
+  if ((window._currentEpoch || 'mesopotamia') === 'medieval') {
+    return _MEDIEVAL_BUILDING_FALLBACK_MAP[type] || null;
+  }
+  return null;
+}
+
+function spawnMedievalStoryNpcs() {
+  try {
+    if ((window._currentEpoch || 'mesopotamia') !== 'medieval') return [];
+    if (typeof player === 'undefined' || !player || typeof spawnNPC !== 'function') return [];
+    const existingIds = new Set(
+      (typeof entities !== 'undefined' && Array.isArray(entities) ? entities : [])
+        .map(e => e && e.medievalNpcId)
+        .filter(Boolean)
+    );
+    const spawned = [];
+    const baseCol = Math.floor(player.x);
+    const baseRow = Math.floor(player.y);
+    MEDIEVAL_ARAGON_NPCS.forEach((def, idx) => {
+      if (existingIds.has(def.id)) return;
+      const angle = (idx / Math.max(1, MEDIEVAL_ARAGON_NPCS.length)) * Math.PI * 1.4 - Math.PI * 0.2;
+      const radius = 3.2;
+      const col = Math.max(2, Math.min(COLS - 3, Math.round(baseCol + Math.cos(angle) * radius)));
+      const row = Math.max(2, Math.min(ROWS - 3, Math.round(baseRow + Math.sin(angle) * radius)));
+      const npc = spawnNPC(def.name, col, row);
+      if (npc) {
+        npc.medievalNpcId = def.id;
+        npc.medievalRole = def.role;
+        npc.title = def.title;
+        npc.city = def.city;
+        npc.greeting = def.greeting;
+        npc.isStoryNpc = true;
+        spawned.push(npc);
+      }
+    });
+    return spawned;
+  } catch (e) {
+    return [];
+  }
+}
+
 function drawBuilding(col, row, type, alpha) {
   const b = getBuildingDef(type);
   if (!b) return;
+  const _mType = _resolveMedievalBuildingKey(type);
+  if (_mType) {
+    const _mBase = getTileSize();
+    const _mSz = getBuildingSize(type);
+    const _mPos = worldToScreen(col, row);
+    const _mW = (viewMode === 'iso' ? getIsoTileSize().w : _mBase) * BUILDING_SCALE * _mSz.w;
+    const _mH = (viewMode === 'iso' ? getIsoTileSize().h : _mBase) * BUILDING_SCALE * _mSz.h;
+    drawMedievalBuildingMockup(ctx, _mType, _mPos.x, _mPos.y, _mW, _mH, { iso: viewMode === 'iso', now: Date.now() });
+    return;
+  }
   // Sprites PNG dedicados para edificios/objetos sin hoja propia (Mesopotamia + URSS)
   if (!window._extraBuildingSprites) {
     window._extraBuildingSprites = {};
@@ -19999,6 +20139,14 @@ function drawBuilding(col, row, type, alpha) {
           } catch (e) { /* si algo falla, sigue con el sprite de siempre */ }
         }
       }
+      if (type === 'wall_tower' && drawWallTowerArt(ctx, x, y, W, H, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso' })) {
+        ctx.restore();
+        return;
+      }
+      if (type === 'mesopotamian_arch' && drawWallGateHArt(ctx, x, y, W, H, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso' })) {
+        ctx.restore();
+        return;
+      }
       let spriteW = W;
       let spriteH = H;
       let spriteAnchorY = y + H;
@@ -20020,6 +20168,10 @@ function drawBuilding(col, row, type, alpha) {
     }
     // Fallback pixel-art drawing for mesopotamian buildings without registered sprite
     if (type === 'mesopotamian_arch') {
+      if (drawWallGateHArt(ctx, x, y, W, H, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso' })) {
+        ctx.restore();
+        return;
+      }
       // Monumental arch: two towers with an arch bridge — city gate
       const tw = W * 0.28; // tower width
       const th = H * 0.82;
@@ -20108,6 +20260,10 @@ function drawBuilding(col, row, type, alpha) {
   if (type === 'wall_segment') {
     // Read stored orientation: 'h' = horizontal (N/S row), 'v' = vertical (E/W column)
     const _wallOrient = (grid[row] && grid[row][col] && grid[row][col].orient) ? grid[row][col].orient : 'h';
+    if (drawWallSegmentArt(ctx, x, y, W, H, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso', orient: _wallOrient })) {
+      ctx.restore();
+      return;
+    }
     if (_wallOrient === 'v') {
       if ((row & 1) === 1 &&
           grid[row - 1] && grid[row - 1][col] && grid[row - 1][col].type === 'wall_segment' && grid[row - 1][col].orient === 'v' &&
@@ -20227,6 +20383,10 @@ function drawBuilding(col, row, type, alpha) {
 
   // ── WALL TOWER ────────────────────────────────────────────────
   if (type === 'wall_tower') {
+    if (drawWallTowerArt(ctx, x, y, W, H, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso' })) {
+      ctx.restore();
+      return;
+    }
     // Igual que el muro: si hay arte recortado para la vista actual, manda él.
     const _towerVariante = 'wall_tower' + (viewMode === 'iso' ? '_iso' : '_sup');
     if (hasRegisteredSprite(_towerVariante)) {
@@ -21443,7 +21603,9 @@ function drawPlayer() {
         ctx.translate(handX, handY);
         ctx.scale(scale, scale);
         // simple pixel representations
-        if (it === 'stone-axe') {
+        if ((window._currentEpoch || 'mesopotamia') === 'medieval' && drawMedievalItemInHand(ctx, it, { now })) {
+          // Arma/herramienta aragonesa dibujada con pixel art propio
+        } else if (it === 'stone-axe') {
           ctx.fillStyle = '#6b6b6b'; ctx.fillRect(-3, -1, 6, 2); ctx.fillStyle='#7a4a2a'; ctx.fillRect(2,1,1,4);
         } else if (it === 'stone-pick') {
           ctx.fillStyle = '#6b6b6b'; ctx.fillRect(-3, -2, 5, 2); ctx.fillStyle='#7a4a2a'; ctx.fillRect(2,0,1,4);
@@ -21542,7 +21704,9 @@ function drawPlayer() {
         ctx.save();
         ctx.translate(handX, handY);
         ctx.scale(scale, scale);
-        if (it === 'stone-axe') {
+        if ((window._currentEpoch || 'mesopotamia') === 'medieval' && drawMedievalItemInHand(ctx, it, { now })) {
+          // Arma/herramienta aragonesa dibujada con pixel art propio
+        } else if (it === 'stone-axe') {
           ctx.fillStyle = '#6b6b6b'; ctx.fillRect(-3, -1, 6, 2); ctx.fillStyle='#7a4a2a'; ctx.fillRect(2,1,1,4);
         } else if (it === 'stone-pick') {
           ctx.fillStyle = '#6b6b6b'; ctx.fillRect(-3, -2, 5, 2); ctx.fillStyle='#7a4a2a'; ctx.fillRect(2,0,1,4);
@@ -21617,6 +21781,23 @@ function drawPlayerCharacter(ctx, palette, x, y, scale, opts) {
     } finally {
       ctx.restore();
     }
+    return;
+  }
+  if ((window._currentEpoch || 'mesopotamia') === 'medieval') {
+    if (!window._medievalStoryNpcsSpawned) {
+      window._medievalStoryNpcsSpawned = true;
+      setTimeout(() => { try { spawnMedievalStoryNpcs(); } catch (e) {} }, 0);
+    }
+    const _pGrid = (typeof getHumanoidSpriteGridSize === 'function' ? getHumanoidSpriteGridSize() : 24);
+    const _pSz = _pGrid * scale;
+    const _pRole = (typeof player !== 'undefined' && player && player.medievalRole) ? player.medievalRole : 'noble';
+    const _pDir8 = _resolveMedievalDir8(opts && opts.dir, opts && opts.dir8);
+    const _pMoving = !!(opts && opts.anim && opts.anim.moving);
+    drawMedievalCharacter(ctx, _pRole, x + _pSz * 0.5, y + _pSz, _pSz, {
+      dir8: _pDir8,
+      state: _pMoving ? 'walk' : 'idle',
+      now
+    });
     return;
   }
   ctx.save();
@@ -23296,9 +23477,14 @@ function render(frame = null) {
     try { ctx.clearRect(0,0,canvas.width, canvas.height); } catch (e) {}
     return;
   }
-  if (window._holdReadyForStart && !window.currentInterior &&
+  if (window._holdReadyForStart && !window.currentInterior && !window._spriteWarmupActive &&
       (window._mesoReleaseAfterFrame || window._mesoEngineReadyReported)) {
-    prepareLoadingReveal();
+    if (isLoadingOverlayVisible()) {
+      prepareLoadingReveal();
+    } else {
+      // Si la pantalla de carga ya desapareció, nunca bloquear zoom ni rueda.
+      window._holdReadyForStart = false;
+    }
   }
   timePortal.update(now, realDt);
   if (timePortal.isActive()) {
@@ -23362,12 +23548,17 @@ function render(frame = null) {
       fitTransition = null;
       if (typeof onDone === 'function') {
         try { onDone(); } catch (e) {}
-      } else if (loadingRevealZoomActive) {
+      }
+      if (!fitTransition && loadingRevealZoomActive) {
         targetZoom = zoom;
         loadingRevealZoomActive = false;
       }
       try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(zoom); } catch (e) {}
     }
+  } else if (loadingRevealZoomActive) {
+    // Salvaguarda: nunca dejar `loadingRevealZoomActive` bloqueando `targetZoom`
+    // si otra ruta canceló `fitTransition` a mitad del revelado.
+    loadingRevealZoomActive = false;
   }
   // smooth wheel-based zoom target (set by wheel handler)
   if (!loadingRevealZoomActive && typeof targetZoom !== 'undefined') {
@@ -24589,7 +24780,7 @@ function render(frame = null) {
   let _overviewTerrain = (viewMode === 'ortho' && _pixiTerrainFrame)
     ? stageTerrainOverviewInPixi()
     : drawTerrainOverview(ctx, W, H);
-  if (fullSpriteDetail && window._holdReadyForStart && !window.currentInterior && zoom < 0.40 &&
+  if (fullSpriteDetail && window._holdReadyForStart && !window._spriteWarmupActive && !window.currentInterior && zoom < 0.40 &&
       (!_overviewTerrain || _terrainOverviewDirty || _terrainOverviewBuilding)) return;
   let _terrainCached = zoom >= 0.40 && !_overviewTerrain &&
     (cacheCompleta || (_mcAlDia && _terrainPartialUsable)) &&
@@ -25460,14 +25651,25 @@ function render(frame = null) {
                 // animar cada uno obliga a rehacer su lienzo de muñeco todo el
                 // rato. Se congela la pose base y la caché acierta siempre.
                 const _animNpc = _staticOverviewActive ? null : characterAnimState(ent, now);
-                const _npcVariant = ent._variant || (ent._variant = resolveCharacterVariant(ent));
-                drawCharacterPixels(ctx, palette, px, py, scale, _staticOverviewActive
-                  ? { dir, dir8: ent.dir8, variant: _npcVariant, frame: 0 }
-                  : { dir, dir8: ent.dir8, variant: _npcVariant, frame: walkFrame, anim: _animNpc });
-                // Guardia de puerta: la armadura (casco, coraza y arma) se pinta
-                // ENCIMA del mismo sprite del personaje, en las mismas coordenadas.
-                if (ent.armored) {
-                  try { drawSoldierKit(ctx, px, py, scale, { dir, dir8: ent.dir8, epoch: window._currentEpoch || 'mesopotamia', anim: _animNpc }); } catch (e) {}
+                if ((window._currentEpoch || 'mesopotamia') === 'medieval') {
+                  const _mRole = _resolveMedievalRoleForEntity(ent);
+                  const _mDir8 = _resolveMedievalDir8(dir, ent.dir8);
+                  const _mState = (_animNpc && _animNpc.moving) ? 'walk' : 'idle';
+                  drawMedievalCharacter(ctx, _mRole, px + spriteW * 0.5, py + spriteH, spriteH, {
+                    dir8: _mDir8,
+                    state: _mState,
+                    now
+                  });
+                } else {
+                  const _npcVariant = ent._variant || (ent._variant = resolveCharacterVariant(ent));
+                  drawCharacterPixels(ctx, palette, px, py, scale, _staticOverviewActive
+                    ? { dir, dir8: ent.dir8, variant: _npcVariant, frame: 0 }
+                    : { dir, dir8: ent.dir8, variant: _npcVariant, frame: walkFrame, anim: _animNpc });
+                  // Guardia de puerta: la armadura (casco, coraza y arma) se pinta
+                  // ENCIMA del mismo sprite del personaje, en las mismas coordenadas.
+                  if (ent.armored) {
+                    try { drawSoldierKit(ctx, px, py, scale, { dir, dir8: ent.dir8, epoch: window._currentEpoch || 'mesopotamia', anim: _animNpc }); } catch (e) {}
+                  }
                 }
                 // Pescador: la caña y el corcho van encima, apuntando al agua.
                 if (ent.isFisher) {
@@ -25876,6 +26078,9 @@ function render(frame = null) {
           drawEntitySpriteAt(key, x + tileSize * 0.5, y + tileSize * 0.98, w, h, { ent });
         } else if (subtype === 'mesopotamian_arch' || subtype === 'checkpoint_gate') {
           // Puerta monumental (huella 2×1): el arco ocupa el vano de la muralla.
+          if (drawWallGateHArt(ctx, x, y, tileSize * 2, tileSize, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso' })) {
+            return;
+          }
           const customGate = subtype + (viewMode === 'iso' ? '_iso' : '_sup');
           const viewKey = hasRegisteredSprite(customGate)
             ? customGate
@@ -25895,6 +26100,9 @@ function render(frame = null) {
         } else if (subtype === 'mesopotamian_gate_v') {
           // Puerta vista de lado (huella 1×2): el vano va en vertical, así que
           // el sprite apoya en la base de la SEGUNDA celda.
+          if (drawWallGateVArt(ctx, x, y, tileSize, tileSize * 2, { epoch: window._currentEpoch || 'mesopotamia', iso: viewMode === 'iso' })) {
+            return;
+          }
           const viewKey = subtype + (viewMode === 'iso' ? '_iso' : '_sup');
           drawEntitySpriteAt(
             hasRegisteredSprite(viewKey) ? viewKey : subtype,
@@ -26865,6 +27073,94 @@ function render(frame = null) {
   } catch (e) {}
   try { drawLocustSwarm(now); } catch (e) {}
   try { drawRaidersLooting(now); } catch (e) {}
+  try { updateAndDrawWorldEvents(now); } catch (e) {}
+  try { updateAndDrawAmbientNpcChat(now); } catch (e) {}
+  // ── Fases 2, 3 y 4: Ecosistema del río, luciérnagas/caravanas y atmósfera/audio ──
+  try {
+    const _dtPh = Math.min(0.1, Math.max(0.001, (now - _lastPhaseFrameMs) / 1000));
+    _lastPhaseFrameMs = now;
+    if (!window.currentInterior && typeof COLS === 'number' && typeof ROWS === 'number') {
+      riverEco.init(COLS, ROWS);
+      worldRoutines.init(COLS, ROWS);
+      riverEco.update(_dtPh, now, ROWS);
+      worldRoutines.update(_dtPh, COLS);
+      const _tSzPh = getTileSize();
+      const _wObj = (typeof weather !== 'undefined' && weather) ? weather : {};
+      const _raining = (_wObj.state === 'rain' || _wObj.state === 'storm' || _wObj.raining);
+      const _wind = Number(_wObj.wind || 0.35);
+      const _dayH = (typeof dayHour === 'number') ? dayHour : 12;
+      riverEco.draw(ctx, worldToScreen, _tSzPh, now, {
+        width: W, height: H, iso: viewMode === 'iso', wind: _wind, minRow: minR, maxRow: maxR
+      });
+      worldRoutines.draw(ctx, worldToScreen, _tSzPh, now, {
+        width: W, height: H, dayHour: _dayH, playerCol: player ? player.x : 50, playerRow: player ? player.y : 50
+      });
+      ambientAudio.drawAtmosphere(ctx, W, H, _dtPh, { raining: _raining, wind: _wind });
+      // Proximidad al río más cercano para el murmullo posicional del agua
+      let _minRiverDist = 999;
+      if (player) {
+        for (const _md of [window._MEANDER_A, window._MEANDER_B]) {
+          if (!Array.isArray(_md) || !_md.length) continue;
+          const _ri = Math.max(0, Math.min(_md.length - 1, Math.floor(player.y)));
+          const _rc = _md[_ri] && typeof _md[_ri].center === 'number' ? _md[_ri].center : null;
+          if (_rc !== null) _minRiverDist = Math.min(_minRiverDist, Math.abs(player.x - _rc));
+        }
+      }
+      const _riverProx = _minRiverDist < 28 ? Math.max(0, 1 - (_minRiverDist / 28)) : 0;
+      const _rainLevel = _wObj.state === 'storm' ? 1 : (_raining ? 0.55 : 0);
+      ambientAudio.updateAmbient(_riverProx, _rainLevel);
+      // ── Música dinámica de Mesopotamia (Waters of Euphrates ↔ Mesopotamian Frenesí ↔ Sands of Pursuit) ──
+      if (typeof musicManager !== 'undefined' && musicManager && !window._standaloneEditorMode) {
+        const _curEpoch = window._currentEpoch || localStorage.getItem('meso.currentEpoch') || 'mesopotamia';
+        const _pxM = player ? (player.x || 0) : 0;
+        const _pyM = player ? (player.y || 0) : 0;
+        const _isHurtNow = !!(window._crocGrab || (typeof char !== 'undefined' && char && (char._flashUntil || 0) > now));
+        let _inPursuitNow = Number(window._wantedLevel || 0) > 0;
+        if (!_inPursuitNow && Array.isArray(window._riverCrocs)) {
+          for (let _ci = 0; _ci < window._riverCrocs.length; _ci++) {
+            const _cr = window._riverCrocs[_ci];
+            if (_cr && (_cr.state === 'snap' || _cr.state === 'chase' || _cr.state === 'attack' || _cr.state === 'grab' || _cr.aggressive)) {
+              _inPursuitNow = true;
+              break;
+            }
+          }
+        }
+        if (!_inPursuitNow && typeof enemies !== 'undefined' && Array.isArray(enemies)) {
+          for (let _ei = 0; _ei < enemies.length; _ei++) {
+            const _foe = enemies[_ei];
+            if (!_foe || (typeof isDownedEntity === 'function' && isDownedEntity(_foe))) continue;
+            const _fx = _foe.x !== undefined ? _foe.x : (_foe.col || 0);
+            const _fy = _foe.y !== undefined ? _foe.y : (_foe.row || 0);
+            if (Math.hypot(_fx - _pxM, _fy - _pyM) < 14) {
+              _inPursuitNow = true;
+              break;
+            }
+          }
+        }
+        if (!_inPursuitNow && typeof npcs !== 'undefined' && Array.isArray(npcs)) {
+          for (let _ni = 0; _ni < npcs.length; _ni++) {
+            const _n = npcs[_ni];
+            if (!_n) continue;
+            const _isHostile = !!_n._hostile || (typeof actitudNpc === 'function' && actitudNpc(_n) === 'hostile');
+            if (!_isHostile) continue;
+            const _nx = _n.x !== undefined ? _n.x : (_n.col || 0);
+            const _ny = _n.y !== undefined ? _n.y : (_n.row || 0);
+            if (Math.hypot(_nx - _pxM, _ny - _pyM) < 14) {
+              _inPursuitNow = true;
+              break;
+            }
+          }
+        }
+        musicManager.update(_dtPh, {
+          active: !!window._gameStarted,
+          epoch: _curEpoch,
+          inPursuit: _inPursuitNow,
+          isHurt: _isHurtNow,
+          playerHp: (typeof char !== 'undefined' && char && typeof char.hp === 'number') ? char.hp : null,
+        });
+      }
+    }
+  } catch (e) {}
   // ── NIGHT TORCH VIGNETTE (uniforme sobre TODO el mundo y todos los sprites) ──
   try {
     if (nightAlpha > 0.12 && !window.currentInterior) {
@@ -27196,7 +27492,7 @@ function render(frame = null) {
       ? window._RIVERS : [{ base: RIVER_A_BASE }, { base: RIVER_B_BASE }];
     const epoca = window._currentEpoch || 'mesopotamia';
     const nombres = (epoca === 'urss') ? ['CANAL PRINCIPAL', 'CANAL SECUNDARIO']
-      : (epoca === 'medieval') ? ['RÍO REAL', 'RÍO DEL MOLINO']
+      : (epoca === 'medieval') ? MEDIEVAL_ARAGON_RIVERS.slice(0, 2)
       : ['ÉUFRATES', 'TIGRIS'];
     for (let i = 0; i < caucesCfg.length && i < 2; i++) {
       const base = Number(caucesCfg[i] && caucesCfg[i].base) + _worldOriginShiftC;
@@ -28185,6 +28481,16 @@ function demolishCell(col, row) {
   const type = info.type;
   const b = getBuildingDef(type);
   if (!b) return;
+  const _mTypeIso = _resolveMedievalBuildingKey(type);
+  if (_mTypeIso) {
+    const _mBase = getTileSize();
+    const _mSz = getBuildingSize(type);
+    const _mPos = worldToScreen(col, row);
+    const _mW = (viewMode === 'iso' ? getIsoTileSize().w : _mBase) * BUILDING_SCALE * _mSz.w;
+    const _mH = (viewMode === 'iso' ? getIsoTileSize().h : _mBase) * BUILDING_SCALE * _mSz.h;
+    drawMedievalBuildingMockup(ctx, _mTypeIso, _mPos.x, _mPos.y, _mW, _mH, { iso: viewMode === 'iso', now: Date.now() });
+    return;
+  }
   // Sprites PNG dedicados para edificios/objetos sin hoja propia (Mesopotamia + URSS)
   if (!window._extraBuildingSprites) {
     window._extraBuildingSprites = {};
@@ -32740,6 +33046,18 @@ function opcionesRuedaEntidad(ent) {
       icon: 'dog',
       run: () => { setTimeout(() => { try { if (typeof openPetRadialMenu === 'function') openPetRadialMenu(); } catch (e) {} }, 0); }
     });
+    opts.push({
+      id: 'self-bag',
+      label: 'Inventario',
+      icon: 'bag',
+      run: () => { try { if (typeof toggleInventory === 'function') toggleInventory(); } catch (e) {} }
+    });
+    opts.push({
+      id: 'self-status',
+      label: 'Estado',
+      icon: 'char',
+      run: () => { try { if (typeof togglePlayerInfoPanel === 'function') togglePlayerInfoPanel(); } catch (e) {} }
+    });
     if (typeof estaMontado === 'function' && (estaMontado() || (typeof nearestHorse === 'function' && nearestHorse(4.5)))) {
       opts.push({
         id: 'self-horse',
@@ -32748,13 +33066,71 @@ function opcionesRuedaEntidad(ent) {
         run: () => { try { if (typeof interactWithHorse === 'function') interactWithHorse(); } catch (e) {} }
       });
     }
-  } else if (ent.kind === 'player' && typeof isDownedEntity === 'function' && !isDownedEntity(ent)) {
+  } else if (ent.kind === 'player' && typeof isDownedEntity === 'function' && isDownedEntity(ent)) {
     opts.push({
-      id: 'talk',
-      label: 'Hablar',
-      icon: 'talk',
-      run: () => { try { openNpcDialogue(ent); } catch (e) {} }
+      id: 'npc-revive',
+      label: 'Auxiliar',
+      icon: 'heal',
+      run: () => {
+        try {
+          if (typeof reviveEntity === 'function') reviveEntity(ent);
+          else openNpcDialogue(ent);
+        } catch (e) {}
+      }
     });
+  } else if (ent.kind === 'player' && typeof isDownedEntity === 'function' && !isDownedEntity(ent)) {
+    const _openApproach = (tone, openerText) => {
+      try {
+        openNpcDialogue(ent);
+        const dlg = window._activeDialogue;
+        if (dlg && window.MesoNaram && window.MesoNaram.enabled()) {
+          dlg._choiceTone = tone;
+          enviarTextoLibreANaram(dlg, ent, openerText);
+        }
+      } catch (e) {}
+    };
+    const isHostile = !!(ent.hostile || ent.isEnemy || ent.faction === 'enemy');
+    if (isHostile) {
+      opts.push({
+        id: 'npc-attack',
+        label: 'Atacar',
+        icon: 'attack',
+        danger: true,
+        run: () => {
+          try {
+            if (typeof useAbility === 'function') useAbility(1);
+            else document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', bubbles: true }));
+          } catch (e) {}
+        }
+      });
+    }
+    opts.push({
+      id: 'talk-saludar',
+      label: 'Saludar',
+      icon: 'talk',
+      run: () => _openApproach('friendly', 'Hola, ¿qué tal estás hoy?')
+    });
+    opts.push({
+      id: 'talk-preguntar',
+      label: 'Preguntar',
+      icon: 'question',
+      run: () => _openApproach('rumor', '¿Qué noticias o rumores corren por aquí?')
+    });
+    opts.push({
+      id: 'talk-comerciar',
+      label: 'Comerciar',
+      icon: 'trade',
+      run: () => _openApproach('trade', '¿Tienes algo para intercambiar o vender?')
+    });
+    if (!isHostile) {
+      opts.push({
+        id: 'talk-provocar',
+        label: 'Desafiar',
+        icon: 'attack',
+        danger: true,
+        run: () => _openApproach('rude', 'Oye, háblame claro y sin rodeos.')
+      });
+    }
   } else if (ent.kind === 'pet' && ent.petType === 'dog') {
     opts.push({
       id: 'dog-call',
@@ -32765,7 +33141,7 @@ function opcionesRuedaEntidad(ent) {
     opts.push({
       id: 'dog-wheel',
       label: 'Órdenes',
-      icon: 'actions',
+      icon: 'orders',
       run: () => { setTimeout(() => { try { if (typeof openPetRadialMenu === 'function') openPetRadialMenu(); } catch (e) {} }, 0); }
     });
   } else if (ent.kind === 'horse' || ent.kind === 'mount') {
@@ -32783,7 +33159,7 @@ function opcionesRuedaEntidad(ent) {
     opts.push({
       id: 'pickup',
       label: 'Recoger',
-      icon: 'actions',
+      icon: 'pickup',
       run: () => {
         try {
           if (typeof gatherResourceEntity === 'function') gatherResourceEntity(ent);
@@ -32796,13 +33172,13 @@ function opcionesRuedaEntidad(ent) {
     opts.push({
       id: 'grab-critter',
       label: 'Coger',
-      icon: 'actions',
+      icon: 'pickup',
       run: () => { try { grabCritter(ent._critInfo || { kind: ent.kind, species: ent.species || ent.kind, ref: ent._critRef || ent, x: ex, y: ey }); } catch (e) {} }
     });
     opts.push({
       id: 'interact-critter',
       label: ent.species === 'falcon' ? 'Observar' : 'Alimentar',
-      icon: 'eye',
+      icon: ent.species === 'falcon' ? 'eye' : 'food',
       run: () => { try { interactWithWildlife(ent._critInfo || { kind: ent.kind, species: ent.species || ent.kind, ref: ent._critRef || ent, x: ex, y: ey }); } catch (e) {} }
     });
   } else if (ent.kind === 'building' && ent.type === 'sheepfold') {
@@ -32811,8 +33187,20 @@ function opcionesRuedaEntidad(ent) {
     opts.push({
       id: 'toggle-sheepfold',
       label: isOpen ? 'Cerrar redil' : 'Abrir redil',
-      icon: 'actions',
+      icon: 'gate',
       run: () => { try { toggleSheepfoldGate(ent); } catch (e) {} }
+    });
+  } else if (ent.kind === 'building') {
+    opts.push({
+      id: 'enter-building',
+      label: 'Entrar',
+      icon: 'enter',
+      run: () => {
+        try {
+          if (typeof enterBuilding === 'function') enterBuilding(ent);
+          else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true }));
+        } catch (e) {}
+      }
     });
   } else if (ent.kind === 'tree') {
     opts.push({
@@ -32878,10 +33266,13 @@ function iniciarEsperaDeFoco(ev) {
       const s0 = worldToScreen(ex, ey);
       const offX = ev.clientX - s0.x;
       const offY = ev.clientY - s0.y;
-      const title = ent.isSelf ? (player.name || 'Tú') : (ent.name || ent.label || ent.type || (ent.kind === 'pet' ? 'Perro' : (ent.kind === 'tree' ? 'Árbol' : 'Entidad')));
+      const bldgName = (ent.kind === 'building' && ent.type && typeof BUILDINGS !== 'undefined' && BUILDINGS[ent.type] && BUILDINGS[ent.type].name)
+        ? BUILDINGS[ent.type].name
+        : null;
+      const title = ent.isSelf ? (player.name || 'Tú') : (ent.name || ent.label || bldgName || ent.type || (ent.kind === 'pet' ? 'Perro' : (ent.kind === 'tree' ? 'Árbol' : 'Entidad')));
       window.MESO_PIXI_HUD.openEntityWheel({
         title: String(title),
-        subtitle: 'Suelta sobre opción',
+        subtitle: 'Elige opción',
         getScreenCenter: () => {
           try {
             const tx = ent.isSelf ? (player.x + 0.5) : (Number.isFinite(ent.x) ? ent.x : ex);
@@ -35590,6 +35981,7 @@ function syncDialoguePresentation() {
       zoom = z;
       targetZoom = z;
       zoomAnimating = false;
+      loadingRevealZoomActive = false;
       fitTransition = null;
       if (!window.currentInterior) {
         const goalX = anchoVista() * 0.5;
@@ -35613,6 +36005,8 @@ function syncDialoguePresentation() {
     _dialoguePresentation = null;
     document.body.classList.remove('meso-dialogue-camera');
     if (!window._activeDialogue) document.body.classList.remove('dialogue-active');
+    _pararVozDialogo();
+    try { syncNaramInlineInputBar(); } catch (e) {}
     window._hudVisible = prev.hudVisible;
     followPlayer = prev.followPlayer;
     zoomAnchor = null;
@@ -37120,6 +37514,47 @@ function opcionesDialogoActivas(dlg) {
   } catch (e) { return false; }
 }
 
+const _naramVoiceSynth = new HumanSimlishSynth();
+const _ambientNpcSynth = new HumanSimlishSynth();
+try { window.MesoVoiceSynth = _naramVoiceSynth; } catch (e) {}
+try { window.MesoAmbientVoiceSynth = _ambientNpcSynth; } catch (e) {}
+
+function _pararVozDialogo() {
+  try { _naramVoiceSynth.stop(); } catch (e) {}
+}
+
+function _pararVozAmbiente() {
+  try { _ambientNpcSynth.stop(); } catch (e) {}
+}
+
+function _puedeHablarDialogo(dlg) {
+  if (!dlg) return false;
+  if (dlg.isCinematic || dlg.isPetInteraction) return false;
+  const npcType = String(dlg.npcType || '').toLowerCase();
+  if (npcType === 'cinematic' || npcType === 'narration' || npcType === 'pet') return false;
+  if (dlg.mapTriggerRef) return false;
+  return true;
+}
+
+function _hablarLineaDialogo(dlg, line) {
+  try {
+    const text = String(line || '').trim();
+    if (!text || !_puedeHablarDialogo(dlg)) {
+      _pararVozDialogo();
+      return;
+    }
+    if (window.MesoNaram && typeof window.MesoNaram.enabled === 'function' && !window.MesoNaram.enabled()) {
+      _pararVozDialogo();
+      return;
+    }
+    _pararVozAmbiente();
+    const npcRef = dlg.npcRef || dlg._npcRef || null;
+    const mood = dlg._voiceMood || 'neutral';
+    const profile = getVoiceProfileForNpc(dlg.npcType, dlg.npcName, npcRef, mood);
+    _naramVoiceSynth.speak(text, profile);
+  } catch (e) {}
+}
+
 function prepararEscrituraDialogo(dlg) {
   try {
     if (!dlg) return;
@@ -37130,6 +37565,7 @@ function prepararEscrituraDialogo(dlg) {
     dlg._typeStartedAt = performance.now();
     dlg._typeComplete = line.length === 0;
     dlg._typeChars = line.length === 0 ? 0 : 1;
+    _hablarLineaDialogo(dlg, line);
   } catch (e) {}
 }
 
@@ -37619,14 +38055,18 @@ function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
     const tone = dlg._choiceTone || 'friendly';
     aplicarConsecuenciaConversacion(npc, tone, texto);
     let finalResponse = respuestaSegunRelacion(npc, tone, respuesta);
+    let pendingMood = ({ aggressive: 'angry', joke: 'happy', gift: 'happy', rumor: 'whisper', curious: 'curious', helpful: 'happy' })[tone] || 'neutral';
     try {
       if (window.MesoNaram && window.MesoNaram.enabled()) {
         const naramResult = window.MesoNaram.reply(npc, texto);
         if (naramResult && typeof naramResult.text === 'string' && naramResult.text.trim()) {
           finalResponse = naramResult.text;
+          if (naramResult.mood) pendingMood = naramResult.mood;
         }
       }
     } catch (e) {}
+    dlg._pendingVoiceMood = pendingMood;
+    dlg._voiceMood = 'neutral';
     dlg.options = null;
     dlg.choiceAt = undefined;
     dlg.npcName = nombreDelJugador();
@@ -37639,23 +38079,144 @@ function decirDelJugadorYResponder(dlg, npc, texto, respuesta) {
   } catch (e) {}
 }
 
-function enviarTextoLibreANaram(dlg, npc) {
+function _cerrarNaramInlineInputBar() {
+  const dlg = window._activeDialogue;
+  if (dlg) dlg._naramInputOpen = false;
+  const bar = document.getElementById('naram-inline-input-bar');
+  if (bar) bar.style.display = 'none';
+  const inp = document.getElementById('naram-inline-input-field');
+  if (inp) {
+    inp.value = '';
+    try { inp.blur(); } catch (e) {}
+  }
+}
+
+function ensureNaramInlineInputBar() {
+  let bar = document.getElementById('naram-inline-input-bar');
+  if (bar) return bar;
+  bar = document.createElement('form');
+  bar.id = 'naram-inline-input-bar';
+  bar.style.cssText = 'position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:4200;display:none;align-items:center;gap:8px;width:min(620px,92vw);padding:8px 12px;border-radius:10px;background:rgba(16,13,10,0.92);border:1px solid rgba(212,175,95,0.6);box-shadow:0 8px 28px rgba(0,0,0,0.55);backdrop-filter:blur(6px);';
+  const input = document.createElement('input');
+  input.id = 'naram-inline-input-field';
+  input.type = 'text';
+  input.placeholder = 'Escribe lo que quieres decirle…';
+  input.autocomplete = 'off';
+  input.style.cssText = 'flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid rgba(212,175,95,0.35);background:rgba(28,22,16,0.9);color:#f3ebd7;font:14px Georgia,serif;outline:none;';
+  const btn = document.createElement('button');
+  btn.type = 'submit';
+  btn.textContent = 'Enviar';
+  btn.style.cssText = 'padding:8px 16px;border-radius:6px;border:1px solid rgba(212,175,95,0.6);background:linear-gradient(180deg,#5b4322,#3a2914);color:#f6e6be;font:bold 13px sans-serif;cursor:pointer;';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = '×';
+  closeBtn.title = 'Cerrar (Esc)';
+  closeBtn.setAttribute('aria-label', 'Cerrar cuadro de texto');
+  closeBtn.style.cssText = 'width:32px;height:34px;border-radius:6px;border:1px solid rgba(212,175,95,0.35);background:rgba(28,22,16,0.8);color:#d8c7a2;font:bold 16px/1 sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;';
+  closeBtn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    _cerrarNaramInlineInputBar();
+  });
+  bar.appendChild(input);
+  bar.appendChild(btn);
+  bar.appendChild(closeBtn);
+  bar.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const dlg = window._activeDialogue;
+    const npc = dlg && (dlg.npcRef || dlg._npcRef || dlg.npc);
+    const val = String(input.value || '').trim();
+    if (!val || !dlg) {
+      _cerrarNaramInlineInputBar();
+      return;
+    }
+    _cerrarNaramInlineInputBar();
+    enviarTextoLibreANaram(dlg, npc, val);
+  });
+  // Evitar que las teclas de movimiento del juego capturen lo que escribe el usuario
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      _cerrarNaramInlineInputBar();
+      return;
+    }
+    ev.stopPropagation();
+  });
+  input.addEventListener('keyup', (ev) => ev.stopPropagation());
+  input.addEventListener('keypress', (ev) => ev.stopPropagation());
+  document.body.appendChild(bar);
+  return bar;
+}
+
+function syncNaramInlineInputBar() {
+  const bar = document.getElementById('naram-inline-input-bar');
+  if (!bar) return;
+  const dlg = window._activeDialogue;
+  const show = !!(dlg && dlg._naramInputOpen && !dlg.isCinematic && !dlg.isPetInteraction && window.MesoNaram && window.MesoNaram.enabled());
+  bar.style.display = show ? 'flex' : 'none';
+  if (!show && dlg) dlg._naramInputOpen = false;
+}
+
+function enviarTextoLibreANaram(dlg, npc, directText) {
   try {
     if (!window.MesoNaram || !window.MesoNaram.enabled()) {
       if (typeof notify === 'function') notify('NARAM está desactivado.');
       return;
     }
-    const texto = prompt('Escribe lo que quieres decir al NPC:', '');
-    if (texto === null) return;
-    const limpio = String(texto).trim();
-    if (!limpio) return;
+    // Caja de texto integrada dentro del juego (solo visible al pulsar "Escribir…")
+    if (typeof directText !== 'string') {
+      if (dlg) dlg._naramInputOpen = true;
+      const bar = ensureNaramInlineInputBar();
+      bar.style.display = 'flex';
+      const inp = document.getElementById('naram-inline-input-field');
+      if (inp) setTimeout(() => { try { inp.focus(); } catch (e) {} }, 20);
+      return;
+    }
+    if (dlg) dlg._naramInputOpen = false;
+    const limpio = String(directText).trim();
+    if (!limpio) {
+      syncNaramInlineInputBar();
+      return;
+    }
     const resultado = window.MesoNaram.reply(npc, limpio);
     if (!resultado || typeof resultado.text !== 'string' || !resultado.text.trim()) {
-      if (typeof notify === 'function') notify('NARAM no pudo interpretar el mensaje.');
+      syncNaramInlineInputBar();
       return;
     }
     const npcId = npc && npc.id ? String(npc.id) : 'npc';
     window._npcTalkCounts[npcId] = (Number(window._npcTalkCounts[npcId]) || 0) + 1;
+    const intent = (resultado.analysis && resultado.analysis.intent) || 'unknown';
+    const intentToneMap = {
+      gift_food: 'gift',
+      compliment: 'friendly',
+      thanks: 'friendly',
+      apology: 'helpful',
+      offer_help: 'helpful',
+      comfort_support: 'helpful',
+      love_flirt: 'friendly',
+      praise_place: 'friendly',
+      music_song: 'joke',
+      joke: 'joke',
+      laugh: 'joke',
+      thrown_animal: 'joke',
+      brag_boast: 'joke',
+      insult: 'aggressive',
+      robbery_threat: 'aggressive',
+      betrayal_accuse: 'aggressive',
+      challenge_duel: 'aggressive',
+      bribe_offer: 'rumor',
+      secret_confession: 'rumor',
+      rumor_gossip: 'rumor',
+      bargain_haggle: 'trade',
+      trade_market: 'trade'
+    };
+    const mappedTone = intentToneMap[intent];
+    if (mappedTone && npc && typeof aplicarConsecuenciaConversacion === 'function') {
+      try { aplicarConsecuenciaConversacion(npc, mappedTone, limpio); } catch (e) {}
+    }
+    dlg._pendingVoiceMood = resultado.mood || 'neutral';
+    dlg._voiceMood = 'neutral';
     dlg.options = null;
     dlg.choiceAt = undefined;
     dlg.npcName = nombreDelJugador();
@@ -37668,7 +38229,9 @@ function enviarTextoLibreANaram(dlg, npc) {
       tipo: (npc && npc.npcType) || 'villager'
     };
     dlg._dialogueDepth = Number(dlg._dialogueDepth || 0) + 1;
+    syncNaramInlineInputBar();
   } catch (e) {
+    _cerrarNaramInlineInputBar();
     if (typeof notify === 'function') notify('No se pudo enviar el texto.');
   }
 }
@@ -37685,8 +38248,10 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
     const set = elegirRespuestaVisible(npc, dlg);
     if (!Array.isArray(set) || !set.length) return;
     dlg.choiceAt = Math.max(0, (dlg.lines || []).length - 1);
-    const options = set.slice(0, 3).map((r, i) => ({
-      num: i + 1, text: r.texto, tone: r.tone,
+    const options = set.slice(0, 2).map((r, i) => ({
+      num: i + 1,
+      text: r.texto.length > 34 ? (r.texto.slice(0, 32).trim() + '…') : r.texto,
+      tone: r.tone,
       action: () => {
         dlg._choiceTone = r.tone || 'friendly';
         decirDelJugadorYResponder(dlg, npc, r.texto, r.respuesta);
@@ -37745,7 +38310,7 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
     if (window.MesoNaram && window.MesoNaram.enabled()) {
       options.push({
         num: options.length + 1,
-        text: 'Escribir un mensaje propio...',
+        text: 'Escribir…',
         tone: 'naram',
         action: () => enviarTextoLibreANaram(dlg, npc)
       });
@@ -37760,6 +38325,7 @@ function adjuntarRespuestasAlDialogo(npc, dlg) {
 function prepararConversacionConOpciones(npc, dlg) {
   try {
     if (!npc || !dlg) return;
+    dlg._npcRef = npc;
     if (dlg.isCinematic || dlg.isPetInteraction) return;
     if (npc.isStoryNPC) return;
     dlg._dialogueDepth = Number(dlg._dialogueDepth || 0);
@@ -37782,6 +38348,43 @@ function prepararConversacionConOpciones(npc, dlg) {
 }
 
 // API de consola para probarlo sin depender del azar.
+window.MEDIEVAL_ARAGON = {
+  config: MEDIEVAL_ARAGON_CONFIG,
+  biomes: MEDIEVAL_ARAGON_BIOMES,
+  roles: MEDIEVAL_ARAGON_ROLES,
+  buildings: MEDIEVAL_ARAGON_BUILDINGS,
+  landmarks: MEDIEVAL_ARAGON_LANDMARKS,
+  npcs: MEDIEVAL_ARAGON_NPCS,
+  story: MEDIEVAL_ARAGON_STORY,
+  rivers: MEDIEVAL_ARAGON_RIVERS,
+  items: MEDIEVAL_ARAGON_ITEMS,
+  drawCharacter: drawMedievalCharacter,
+  drawBuilding: drawMedievalBuildingMockup,
+  drawItemInHand: drawMedievalItemInHand,
+  resolveItem: resolveMedievalItemKey,
+  spawnStoryNpcs: spawnMedievalStoryNpcs,
+  resolveRole: _resolveMedievalRoleForEntity,
+  resolveBuilding: _resolveMedievalBuildingKey
+};
+
+// ── Fases 2, 3 y 4: Ecosistema del río, rutinas/caravanas/luciérnagas y audio/atmósfera ──
+const riverEco = createRiverEcosystem();
+const worldRoutines = createWorldRoutines();
+const ambientAudio = createAmbientAudio();
+const musicManager = createMusicManager();
+window.MESO_ECOSYSTEM = riverEco;
+window.MESO_ROUTINES = worldRoutines;
+window.MESO_AUDIO = ambientAudio;
+window.MesoMusic = musicManager;
+let _lastPhaseFrameMs = Date.now();
+if (typeof window !== 'undefined') {
+  const _unlockAudioOnce = () => {
+    try { ambientAudio.unlock(); } catch (e) {}
+    try { musicManager.unlock(); } catch (e) {}
+  };
+  window.addEventListener('pointerdown', _unlockAudioOnce, { once: true, passive: true });
+  window.addEventListener('keydown', _unlockAudioOnce, { once: true, passive: true });
+}
 window.MESO_DIALOGO = {
   activo: () => window._activeDialogue,
   opcionesActivas: () => opcionesDialogoActivas(window._activeDialogue),
@@ -38081,12 +38684,14 @@ function advanceDialogue() {
   const dlg = window._activeDialogue;
   if (!dlg) return;
   if (revelarLineaDialogo(dlg)) {
+    _pararVozDialogo();
     _dialogoTragarClicHasta = performance.now() + 150;
     return;
   }
   // Con una decisión activa (misión o respuesta) no se pasa de línea: hay que
   // elegir. Antes, pulsar E cerraba el diálogo y se perdía la elección.
   if (opcionesDialogoActivas(dlg)) return;
+  _pararVozDialogo();
   dlg.idx++;
   if (dlg.npcRef) dlg.npcRef._dialogueLine = dlg.idx;
   if (dlg.idx >= dlg.lines.length) {
@@ -38097,6 +38702,8 @@ function advanceDialogue() {
       const quien = dlg._respuestaDeNpc || null;
       dlg.npcName = (quien && quien.nombre) || dlg.npcName;
       dlg.npcType = (quien && quien.tipo) || dlg.npcType;
+      dlg._voiceMood = dlg._pendingVoiceMood || 'neutral';
+      dlg._pendingVoiceMood = null;
       dlg.lines = [respuesta];
       dlg.idx = 0;
       dlg.options = null;
@@ -38126,6 +38733,8 @@ function advanceDialogue() {
       if (prologue && prologue.lockMovementForIntro) prologue.lockMovementForIntro = false;
     } catch (e) {}
     document.body.classList.remove('dialogue-active');
+    _pararVozDialogo();
+    _cerrarNaramInlineInputBar();
     syncDialoguePresentation();
     if (dlg._fromEntityFocus) {
       try { cerrarFocoEntidad(); } catch (e) {}
@@ -38137,12 +38746,14 @@ function rewindDialogue() {
   const dlg = window._activeDialogue;
   if (!dlg) return;
   if (dlg.idx > 0) {
+    _pararVozDialogo();
     dlg.idx--;
     if (dlg.npcRef) dlg.npcRef._dialogueLine = dlg.idx;
   }
 }
 
 function drawDialoguePanel(ctx, W, H) {
+  try { syncNaramInlineInputBar(); } catch (e) {}
   const dlg = window._activeDialogue;
   if (!dlg) return;
   // Si no hay opciones activas no hay nada que pulsar (se limpia cada fotograma
@@ -40878,6 +41489,7 @@ function irAlJugadorConZoom() {
   try {
     if (_focoEntidad) { try { cerrarFocoEntidad(); } catch (e) {} }
     zoomAnchor = null;
+    loadingRevealZoomActive = false;
     fitTransition = null;
     setCameraFollow(true, { silent: true });
     // Centrar YA en el personaje y animar SÓLO el zoom: si la cámara "viaja", el
@@ -40936,18 +41548,81 @@ function centerCameraOnPlayer() {
 }
 
 // Hace 3 ciclos automáticos de zoom in/out ocultos tras la pantalla de carga
+function getLoadingRevealBounds() {
+  const minZ = Math.max(0.45, getEffectiveMinZoom());
+  const maxZ = getEffectiveMaxZoom();
+  // Destino: justo por encima del umbral donde empieza a aparecer el HUD (HUD_ZOOM_CERCA).
+  const targetZ = Math.min(maxZ, Math.max(minZ, HUD_ZOOM_CERCA + 0.05));
+  // Inicio: ligeramente más lejano que el destino, pero siempre dentro de los límites válidos.
+  const startZ = Math.max(minZ, Math.min(HUD_ZOOM_LEJOS - 0.04, targetZ * 0.74));
+  return { minZ, maxZ, startZ, targetZ };
+}
+
+function countPendingRawImages() {
+  let count = 0;
+  const checkImg = (img) => {
+    if (img && typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement && img.src && !img.complete) {
+      count++;
+    }
+  };
+  const scanObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return;
+    if (obj instanceof Map) {
+      obj.forEach(checkImg);
+      return;
+    }
+    const vals = Object.values(obj);
+    for (let i = 0; i < vals.length; i++) checkImg(vals[i]);
+  };
+  try {
+    scanObj(window._extraBuildingSprites);
+    scanObj(window._mesoExtraSprites);
+    scanObj(window._interiorBaseImages);
+    scanObj(window._interiorCellImages);
+    scanObj(window._SPRITE_IMAGES);
+  } catch (e) {}
+  return count;
+}
+
+function getPendingSpriteLoadCount() {
+  let total = countPendingRawImages();
+  try {
+    const store = window.MESO_IMAGE_STORE;
+    if (store && typeof store.stats === 'function') {
+      const st = store.stats();
+      if (st) total += (st.pending || 0) + (st.queued || 0) + (st.active || 0);
+    }
+  } catch (e) {}
+  return total;
+}
+
+function hasPendingSpriteWarmup() {
+  if (getPendingSpriteLoadCount() > 0) return true;
+  try {
+    if (_terrainOverviewDirty || _terrainOverviewBuilding) return true;
+    if (_staticWorldOverviewBuilding) return true;
+    if (_rebuildMapAsyncRunning) return true;
+    if (terrainChunkCacheEnabled() && !terrainChunkCacheCoversVisible()) return true;
+  } catch (e) {}
+  return false;
+}
+
 // para materializar y cachear sprites, recortes lazy y chunks en todas las distancias.
 window._playSpriteWarmupZooms = function(onComplete) {
   let finished = false;
   let safetyTimer = null;
+  let settleRaf = 0;
+  let stableFrames = 0;
   const done = () => {
     if (finished) return;
     finished = true;
     if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+    if (settleRaf) { cancelAnimationFrame(settleRaf); settleRaf = 0; }
+    window._spriteWarmupActive = false;
     loadingRevealZoomActive = false;
     fitTransition = null;
     zoomAnchor = null;
-    const startZ = Math.min(1.5, ZOOM_MAX);
+    const { startZ } = getLoadingRevealBounds();
     zoom = startZ;
     targetZoom = startZ;
     try { centerCameraOnPlayer(); } catch (e) {}
@@ -40955,13 +41630,39 @@ window._playSpriteWarmupZooms = function(onComplete) {
       try { onComplete(); } catch (e) {}
     }
   };
+  const waitForAllSprites = () => {
+    if (finished) return;
+    const pending = hasPendingSpriteWarmup();
+    if (pending) {
+      stableFrames = 0;
+      if (window._onEngineProgress) {
+        try {
+          const count = getPendingSpriteLoadCount();
+          window._onEngineProgress(96, count > 0
+            ? `Cargando sprites pendientes (${count})...`
+            : 'Terminando de cachear el mapa...');
+        } catch (e) {}
+      }
+      settleRaf = requestAnimationFrame(waitForAllSprites);
+      return;
+    }
+    stableFrames++;
+    if (stableFrames >= 10) {
+      done();
+      return;
+    }
+    settleRaf = requestAnimationFrame(waitForAllSprites);
+  };
   try {
-    safetyTimer = setTimeout(done, 3000);
-    const minZ = Math.max(0.45, getEffectiveMinZoom());
-    const maxZ = Math.min(1.65, ZOOM_MAX);
+    // Red de seguridad amplia sólo ante bloqueos de red/recurso corrupto;
+    // nunca corta la carga normal de sprites a los pocos segundos.
+    safetyTimer = setTimeout(done, 45000);
+    window._spriteWarmupActive = true;
+    const { minZ, maxZ: effectiveMaxZ, startZ } = getLoadingRevealBounds();
+    const warmupMaxZ = Math.min(1.65, effectiveMaxZ);
     const focusX = (player.x || 0) + 0.5;
     const focusY = (player.y || 0) + 0.5;
-    const steps = [maxZ, minZ, maxZ, minZ, maxZ, Math.min(1.5, maxZ)];
+    const steps = [warmupMaxZ, minZ, warmupMaxZ, startZ];
     let idx = 0;
     zoomAnchor = { sx: anchoVista() / 2, sy: altoVista() / 2, wx: focusX, wy: focusY };
     loadingRevealZoomActive = true;
@@ -40972,7 +41673,8 @@ window._playSpriteWarmupZooms = function(onComplete) {
     const runNext = () => {
       if (finished) return;
       if (idx >= steps.length) {
-        done();
+        stableFrames = 0;
+        settleRaf = requestAnimationFrame(waitForAllSprites);
         return;
       }
       const nextZoom = steps[idx++];
@@ -40980,7 +41682,7 @@ window._playSpriteWarmupZooms = function(onComplete) {
         startZoom: zoom,
         targetZoom: nextZoom,
         startTime: Date.now(),
-        duration: 320,
+        duration: 280,
         onDone: runNext
       };
     };
@@ -40990,37 +41692,60 @@ window._playSpriteWarmupZooms = function(onComplete) {
   }
 };
 
+function isLoadingOverlayVisible() {
+  try {
+    const ov = document.getElementById('global-loading-overlay');
+    if (!ov || ov.classList.contains('is-leaving')) return false;
+    const cs = getComputedStyle(ov);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity || '1') > 0.05;
+  } catch (e) {
+    return false;
+  }
+}
+
 window._playLoadingRevealZoom = function() {
-  prepareLoadingReveal();
-  const minZ = Math.max(0.45, getEffectiveMinZoom());
-  zoom = minZ;
-  targetZoom = minZ;
+  window._holdReadyForStart = false;
+  window._spriteWarmupActive = false;
+  const { startZ, targetZ } = getLoadingRevealBounds();
+  fitTransition = null;
+  targetCam = null;
+  followPlayer = false;
+  camVX = 0;
+  camVY = 0;
+  zoom = startZ;
+  // Dejar targetZoom en targetZ para que, incluso si algo cancela fitTransition,
+  // el suavizado lleve la cámara justo donde aparece el HUD.
+  targetZoom = targetZ;
+  centerCameraOnPlayer();
   const focusX = player.x + 0.5;
   const focusY = player.y + 0.5;
   zoomAnchor = { sx: anchoVista() / 2, sy: altoVista() / 2, wx: focusX, wy: focusY };
   loadingRevealZoomActive = true;
   fitTransition = {
-    startZoom: minZ,
-    targetZoom: Math.min(1.5, ZOOM_MAX),
+    startZoom: startZ,
+    targetZoom: targetZ,
     startTime: Date.now(),
-    duration: 1600,
+    duration: 1450,
     onDone: () => {
       loadingRevealZoomActive = false;
       zoomAnchor = null;
-      targetZoom = zoom;
+      targetZoom = targetZ;
+      zoom = targetZ;
     }
   };
 };
 
 function prepareLoadingReveal() {
+  loadingRevealZoomActive = false;
   fitTransition = null;
   zoomAnchor = null;
   targetCam = null;
   followPlayer = false;
   camVX = 0;
   camVY = 0;
-  zoom = ZOOM_MIN;
-  targetZoom = ZOOM_MIN;
+  const { startZ } = getLoadingRevealBounds();
+  zoom = startZ;
+  targetZoom = startZ;
   centerCameraOnPlayer();
 }
 
@@ -41620,6 +42345,55 @@ window.addEventListener('gamepaddisconnected', () => {
   scheduleControllerFrame(500);
 });
 scheduleControllerFrame(500);
+
+// Puente de entrada táctil para controles móviles (engine/mobile-controls.js)
+window.__mesoTouchInput = {
+  setMoveKey(code, pressed) {
+    touchKeyState[code] = !!pressed;
+    refreshMovementKey(code);
+  },
+  clearMoveKeys() {
+    Object.keys(touchKeyState).forEach(code => {
+      touchKeyState[code] = false;
+      refreshMovementKey(code);
+    });
+  },
+  dispatchKey(key, code, type) {
+    document.dispatchEvent(new KeyboardEvent(type, {
+      key,
+      code,
+      bubbles: true,
+      cancelable: true
+    }));
+  },
+  adjustZoom(factor) {
+    if (!window._gameStarted || worldMapOverlayVisible || observatory.estaAbierto()) return;
+    if (loadingRevealZoomActive || fitTransition) {
+      loadingRevealZoomActive = false;
+      fitTransition = null;
+      targetZoom = zoom;
+    }
+    const newTarget = Math.max(getEffectiveMinZoom(), Math.min(getEffectiveMaxZoom(), targetZoom * factor));
+    if (Math.abs(newTarget - targetZoom) < 0.0001) return;
+    targetZoom = newTarget;
+    markCameraInput();
+    try { const s = document.getElementById('zoom-slider'); if (s) s.value = String(targetZoom); } catch (e) {}
+  },
+  canShow() {
+    try {
+      if (!window._gameStarted || startLocked || editMode) return false;
+      if (worldMapOverlayVisible) return false;
+      if (isCinematicActive()) return false;
+      if (window._activeDialogue) return false;
+      if (observatory && observatory.estaAbierto && observatory.estaAbierto()) return false;
+      if (timePortal && timePortal.isActive && timePortal.isActive()) return false;
+      if (guia && guia.estaAbierta && guia.estaAbierta()) return false;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+};
 
 // Toggle inventory with 'I'
 document.addEventListener('keydown', e => {
@@ -42988,7 +43762,8 @@ function interactWithWildlife(target) {
   if (target.kind === 'bird') return tryInteractNearbyBird();
   if (target.kind === 'dog') { try { runPetDogAction('pet'); } catch (e) {} return true; }
   const names = { rabbit: 'el conejo', fox: 'el zorro', gazelle: 'la gacela', turtle: 'la tortuga' };
-  const label = `¡Acaricias y alimentas a ${names[target.species] || 'el animal'}!`;
+  const targetName = names[target.species] || '';
+  const label = targetName ? `¡Acaricias y alimentas a ${targetName}!` : '¡Acaricias y alimentas al animal!';
   try { spawnFloatingText(target.x, target.y - 0.55, label, { color: '#FFE8A0', force: true }); } catch (e) {}
   try { spawnFloatingText(target.x, target.y - 0.9, '♥', { color: '#F29898', force: true, life: 1400 }); } catch (e) {}
   if (target.ref) {
@@ -45305,8 +46080,6 @@ async function init() {
         mapCacheDirty = true;
         await rebuildMapCachesAsync();
         postMapInit();
-        setWorldLoading(false);
-        window._hudVisible = true;
       })().catch(err => {
         console.error('saved-game boot error', err);
         setWorldLoading(false);
@@ -46096,6 +46869,18 @@ function _focoParaEvento(id) {
     return _focoEdificio(['market', 'temple', 'ziggurat', 'house'], pc, pr, 'la sandalia sagrada')
       || { col: pc - 1.5, row: pr - 1, label: 'la sandalia sagrada' };
   }
+  if (id === 'fly_plague') {
+    return _focoEdificio(['market', 'granary', 'house', 'temple'], pc, pr, 'la plaga de moscas')
+      || { col: pc + 1, row: pr + 1, label: 'la plaga de moscas' };
+  }
+  if (id === 'drunk_brawl') {
+    return _focoEdificio(['market', 'house', 'granary', 'temple'], pc, pr, 'la pelea del borracho')
+      || { col: pc + 2, row: pr + 1, label: 'la pelea del borracho' };
+  }
+  if (id === 'bonfire_rumor') {
+    return _focoEdificio(['market', 'house', 'temple'], pc, pr, 'la hoguera en la plaza')
+      || { col: pc, row: pr + 1.5, label: 'la hoguera en la plaza' };
+  }
   return null;
 }
 
@@ -46465,13 +47250,701 @@ function drawFocusPing() {
   } catch (e) {}
 }
 
+// ── EVENTOS ALEATORIOS PERSISTENTES CON ESCENA VISUAL EN EL MUNDO ─────────────
+window._activeWorldEvents = window._activeWorldEvents || [];
+
+function _buscarOCrearLuchadoresBorracho(focus) {
+  const now = Date.now();
+  const vivos = entities.filter(en =>
+    en && en.id && en.id.indexOf('npc-') === 0 &&
+    !en._deadAt && !(en._deadUntil && en._deadUntil > now) &&
+    !en._interiorNpc && !en._keepPost && !en.isGateGuard && !en.isFisher &&
+    en.col !== -999 && Number.isFinite(en.x ?? en.col) && Number.isFinite(en.y ?? en.row)
+  );
+  vivos.sort((a, b) =>
+    Math.hypot((a.x ?? a.col) - focus.col, (a.y ?? a.row) - focus.row) -
+    Math.hypot((b.x ?? b.col) - focus.col, (b.y ?? b.row) - focus.row)
+  );
+
+  let drunk = vivos.find(en => en.npcType === 'drunk' || en.isDrunk) || vivos[0] || null;
+  let rival = vivos.find(en => en !== drunk) || null;
+
+  const epochNow = window._currentEpoch || 'mesopotamia';
+  if (!drunk && typeof spawnNPC === 'function') {
+    try {
+      const name = epochNow === 'urss' ? 'Basilio el Bebedor' : (epochNow === 'medieval' ? 'Gonzalo el Jarro' : 'Ubar el Bebedor');
+      drunk = spawnNPC(name, Math.round(focus.col - 1), Math.round(focus.row), 'drunk');
+    } catch (e) {}
+  }
+  if (!rival && typeof spawnNPC === 'function') {
+    try {
+      const name = epochNow === 'urss' ? 'Vecino Iván' : (epochNow === 'medieval' ? 'Pedro el Vecino' : 'Kingu el Vecino');
+      rival = spawnNPC(name, Math.round(focus.col + 1), Math.round(focus.row), 'villager');
+    } catch (e) {}
+  }
+  if (drunk) {
+    drunk.isDrunk = true;
+    drunk.bottleVisible = true;
+    drunk.x = focus.col - 0.55; drunk.y = focus.row;
+    drunk.col = Math.floor(drunk.x); drunk.row = Math.floor(drunk.y);
+    drunk.moveTarget = null;
+    drunk.dir = 'right';
+    drunk._eventBusyUntil = now + 10 * 60 * 1000;
+  }
+  if (rival) {
+    rival.x = focus.col + 0.55; rival.y = focus.row;
+    rival.col = Math.floor(rival.x); rival.row = Math.floor(rival.y);
+    rival.moveTarget = null;
+    rival.dir = 'left';
+    rival._eventBusyUntil = now + 10 * 60 * 1000;
+  }
+  return { drunk, rival };
+}
+
+function iniciarEventoVisual(type, focus, opts = {}) {
+  try {
+    const col = Number(focus && focus.col);
+    const row = Number(focus && focus.row);
+    if (!Number.isFinite(col) || !Number.isFinite(row)) return null;
+    const now = Date.now();
+    const durSec = Number(opts.durationSec) || 10 * 60;
+    const duration = Math.max(20000, durSec * 1000);
+
+    // Reemplaza instancia previa del mismo tipo para evitar duplicados infinitos
+    window._activeWorldEvents = (window._activeWorldEvents || []).filter(ev => ev && ev.type !== type);
+
+    const ev = {
+      id: `wev-${type}-${now}`,
+      type,
+      col,
+      row,
+      label: (focus && focus.label) || type,
+      startedAt: now,
+      duration,
+      lastPulseAt: now
+    };
+
+    if (type === 'fly_plague') {
+      ev.flies = Array.from({ length: 58 }, (_, i) => ({
+        phase: Math.random() * Math.PI * 2,
+        freq: 3.2 + Math.random() * 4.5,
+        radius: 0.4 + Math.random() * (i < 34 ? 5.2 : 9.5),
+        speed: (1.4 + Math.random() * 2.2) * (i % 2 ? 1 : -1),
+        altitude: 0.25 + Math.random() * 0.95,
+        ox: (Math.random() - 0.5) * 6.0,
+        oy: (Math.random() - 0.5) * 4.0
+      }));
+    } else if (type === 'drunk_brawl') {
+      const { drunk, rival } = _buscarOCrearLuchadoresBorracho(focus);
+      ev.drunkId = drunk && drunk.id;
+      ev.rivalId = rival && rival.id;
+      ev.nextBlowAt = now + 700;
+      ev.attacker = 0;
+    } else if (type === 'frog_chorus') {
+      ev.frogs = Array.from({ length: 7 }, () => ({
+        ox: (Math.random() - 0.5) * 4.2,
+        oy: (Math.random() - 0.5) * 2.4,
+        phase: Math.random() * Math.PI * 2,
+        speed: 1.8 + Math.random() * 1.4
+      }));
+    } else if (type === 'goat_coup' && Array.isArray(opts.goats)) {
+      ev.goatIds = opts.goats.map(g => g && g.id).filter(Boolean);
+    } else if (type === 'drunk_prophet' && opts.prophetId) {
+      ev.prophetId = opts.prophetId;
+    } else if (type === 'bonfire_rumor') {
+      ev.sparks = Array.from({ length: 16 }, () => ({
+        phase: Math.random(),
+        drift: (Math.random() - 0.5) * 0.8
+      }));
+    }
+
+    window._activeWorldEvents.push(ev);
+    return ev;
+  } catch (e) {
+    return null;
+  }
+}
+
+function updateAndDrawWorldEvents(now) {
+  const list = window._activeWorldEvents;
+  if (!Array.isArray(list) || !list.length) return;
+  const tile = getTileSize();
+  const hideVisuals = !!(window.currentInterior || worldMapOverlayVisible);
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    const ev = list[i];
+    if (!ev || (now - ev.startedAt) >= ev.duration) {
+      list.splice(i, 1);
+      continue;
+    }
+    const elapsed = now - ev.startedAt;
+    const sec = elapsed / 1000;
+    const remaining = ev.duration - elapsed;
+    const alpha = Math.min(1, elapsed / 700, remaining / 2500);
+
+    // 1. PLAGA DE MOSCAS (12 min): enjambre visible + quejas constantes de los vecinos
+    if (ev.type === 'fly_plague') {
+      if (now - ev.lastPulseAt > 3600) {
+        ev.lastPulseAt = now;
+        const nearby = entities.filter(en =>
+          en && en.id && en.id.indexOf('npc-') === 0 && !en._deadAt && !en._interiorNpc &&
+          Math.hypot((en.x ?? en.col) - ev.col, (en.y ?? en.row) - ev.row) < 16
+        );
+        if (nearby.length) {
+          const victim = nearby[Math.floor(Math.random() * nearby.length)];
+          victim._pose = { name: 'shrug', until: now + 1100, ms: 1100, side: Math.random() < 0.5 ? 1 : -1 };
+          victim._fxShake = { born: now, ms: 220 };
+          const lines = ['¡Bzz! ¡Qué asco de moscas!', '¡Fuera bichos!', '¡No puedo ni comer!', '¡Alguien cierre el granero!', '¡Están por todas partes!'];
+          if (window.spawnFloatingText) {
+            window.spawnFloatingText((victim.x ?? victim.col) + 0.5, (victim.y ?? victim.row) - 0.55, lines[Math.floor(Math.random() * lines.length)], { color: '#DCE8A0', force: true, life: 2400 });
+          }
+        }
+      }
+      if (!hideVisuals && ev.flies) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, alpha * 0.92);
+        const s0 = worldToScreen(ev.col, ev.row);
+        if (s0.x > -tile * 12 && s0.x < anchoVista() + tile * 12 && s0.y > -tile * 12 && s0.y < altoVista() + tile * 12) {
+          for (const f of ev.flies) {
+            const ang = f.phase + sec * f.speed;
+            const wx = ev.col + f.ox + Math.cos(ang) * f.radius * 0.55 + Math.sin(sec * f.freq + f.phase) * 0.25;
+            const wy = ev.row + f.oy + Math.sin(ang) * f.radius * 0.35 + Math.cos(sec * f.freq * 1.1) * 0.18;
+            const p = worldToScreen(wx, wy);
+            const fy = p.y - f.altitude * tile;
+            const wing = Math.sin(now * 0.06 + f.phase) > 0 ? 1 : -1;
+            const sz = Math.max(1.8, tile * 0.075);
+            ctx.fillStyle = '#181410';
+            ctx.beginPath(); ctx.ellipse(p.x, fy, sz * 0.9, sz * 0.65, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(220,235,245,0.65)';
+            ctx.beginPath(); ctx.ellipse(p.x - sz * 0.5, fy - sz * (0.6 + wing * 0.3), sz * 0.7, sz * 0.35, -0.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(p.x + sz * 0.5, fy - sz * (0.6 - wing * 0.3), sz * 0.7, sz * 0.35, 0.5, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+      continue;
+    }
+
+    // 2. PELEA DE BORRACHO (10 min): dos NPCs reales dándose empujones y golpes
+    if (ev.type === 'drunk_brawl') {
+      const drunk = ev.drunkId ? entities.find(e => e && e.id === ev.drunkId) : null;
+      const rival = ev.rivalId ? entities.find(e => e && e.id === ev.rivalId) : null;
+      if (drunk && rival && !drunk._deadAt && !rival._deadAt) {
+        const cx = (drunk.x + rival.x) * 0.5;
+        const cy = (drunk.y + rival.y) * 0.5;
+        ev.col = cx; ev.row = cy;
+        drunk.dir = rival.x >= drunk.x ? 'right' : 'left';
+        rival.dir = drunk.x >= rival.x ? 'right' : 'left';
+        const wobble = Math.sin(sec * 2.4) * 0.18;
+        if (!drunk._talking) {
+          drunk.x = ev.col - 0.55 + wobble; drunk.y = ev.row + Math.sin(sec * 1.9) * 0.08;
+          drunk.col = Math.floor(drunk.x); drunk.row = Math.floor(drunk.y);
+        }
+        if (!rival._talking) {
+          rival.x = ev.col + 0.55 - wobble; rival.y = ev.row - Math.sin(sec * 1.9) * 0.08;
+          rival.col = Math.floor(rival.x); rival.row = Math.floor(rival.y);
+        }
+        if (now >= (ev.nextBlowAt || 0)) {
+          ev.nextBlowAt = now + 1100 + Math.random() * 900;
+          const atk = ev.attacker % 2 === 0 ? drunk : rival;
+          const def = atk === drunk ? rival : drunk;
+          ev.attacker++;
+          atk._pose = { name: 'point', until: now + 450, ms: 450, side: atk === drunk ? 1 : -1 };
+          def._fxShake = { born: now, ms: 320 };
+          def._pose = { name: 'shrug', until: now + 450, ms: 450, side: atk === drunk ? -1 : 1 };
+          if (!hideVisuals) {
+            const sc = worldToScreen((atk.x + def.x) * 0.5, (atk.y + def.y) * 0.5 - 0.25);
+            if (typeof spawnHitParticles === 'function') spawnHitParticles(sc.x, sc.y, 'rgba(255,215,150,0.9)', 8);
+            const shouts = atk === drunk
+              ? ['¡Hip! ¡Me debes una jarra!', '¡Que no estoy borracho!', '¡Toma!', '¡Deja de moverte!']
+              : ['¡Basta ya, pesado!', '¡Suéltame la túnica!', '¡Guardias!', '¡Vete a dormir!'];
+            if (window.spawnFloatingText) {
+              const txt = Math.random() < 0.35 ? '¡PUM!' : shouts[Math.floor(Math.random() * shouts.length)];
+              window.spawnFloatingText(atk.x + 0.5, atk.y - 0.55, txt, { color: txt === '¡PUM!' ? '#FFAE6B' : '#FFE4A8', force: true, life: 1500 });
+            }
+          }
+        }
+        if (!hideVisuals) {
+          const p = worldToScreen(ev.col, ev.row);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, alpha * 0.26);
+          ctx.fillStyle = '#D8B986';
+          for (let d = 0; d < 4; d++) {
+            const ang = sec * 3.5 + d * 1.57;
+            const r = tile * (0.35 + Math.sin(sec * 5 + d) * 0.14);
+            ctx.beginPath();
+            ctx.arc(p.x + Math.cos(ang) * r, p.y + Math.sin(ang) * r * 0.45, tile * 0.16, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+      continue;
+    }
+
+    if (hideVisuals) continue;
+    const p = worldToScreen(ev.col, ev.row);
+    if (p.x < -tile * 6 || p.x > anchoVista() + tile * 6 || p.y < -tile * 6 || p.y > altoVista() + tile * 6) continue;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+
+    // 3. HOGUERA EN LA PLAZA (12 min)
+    if (ev.type === 'bonfire_rumor') {
+      const glow = 0.85 + Math.sin(now * 0.008) * 0.15;
+      const grad = ctx.createRadialGradient(p.x, p.y - tile * 0.1, tile * 0.1, p.x, p.y - tile * 0.1, tile * 2.2 * glow);
+      grad.addColorStop(0, 'rgba(255,180,60,0.42)');
+      grad.addColorStop(0.5, 'rgba(255,110,25,0.16)');
+      grad.addColorStop(1, 'rgba(255,90,10,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(p.x, p.y - tile * 0.1, tile * 2.2 * glow, 0, Math.PI * 2); ctx.fill();
+      // Leños y piedras
+      ctx.fillStyle = '#5B5146';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + tile * 0.08, tile * 0.42, tile * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#4A2C16';
+      ctx.fillRect(p.x - tile * 0.28, p.y - tile * 0.02, tile * 0.56, tile * 0.12);
+      // Llamas animadas
+      const fh = tile * (0.58 + Math.sin(now * 0.015) * 0.12);
+      ctx.fillStyle = '#FF6A1A';
+      ctx.beginPath();
+      ctx.moveTo(p.x - tile * 0.24, p.y + tile * 0.02);
+      ctx.quadraticCurveTo(p.x - tile * 0.12, p.y - fh * 0.7, p.x + Math.sin(now * 0.01) * 4, p.y - fh);
+      ctx.quadraticCurveTo(p.x + tile * 0.14, p.y - fh * 0.6, p.x + tile * 0.24, p.y + tile * 0.02);
+      ctx.fill();
+      ctx.fillStyle = '#FFD84D';
+      ctx.beginPath();
+      ctx.moveTo(p.x - tile * 0.12, p.y);
+      ctx.quadraticCurveTo(p.x, p.y - fh * 0.65, p.x + tile * 0.12, p.y);
+      ctx.fill();
+      // Chispas
+      if (ev.sparks) {
+        ctx.fillStyle = '#FFE480';
+        for (const sp of ev.sparks) {
+          const t = (sp.phase + sec * 0.45) % 1;
+          const sx = p.x + (sp.drift * t + Math.sin(sec * 3 + sp.phase * 10) * 0.12) * tile;
+          const sy = p.y - tile * 0.2 - t * tile * 1.45;
+          ctx.globalAlpha = Math.max(0, alpha * (1 - t));
+          ctx.fillRect(sx, sy, Math.max(2, tile * 0.06), Math.max(2, tile * 0.06));
+        }
+      }
+    }
+    // 4. CONCIERTO DE RANAS (10 min): ranas saltando + ondas + notas musicales
+    else if (ev.type === 'frog_chorus') {
+      if (ev.frogs) {
+        for (const fr of ev.frogs) {
+          const hopT = Math.abs(Math.sin(sec * fr.speed + fr.phase));
+          const fp = worldToScreen(ev.col + fr.ox, ev.row + fr.oy);
+          ctx.strokeStyle = 'rgba(145,235,215,0.5)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(fp.x, fp.y + tile * 0.06, tile * (0.22 + (1 - hopT) * 0.22), tile * (0.1 + (1 - hopT) * 0.08), 0, 0, Math.PI * 2);
+          ctx.stroke();
+          const fy = fp.y - hopT * tile * 0.28;
+          ctx.fillStyle = '#4E9A3E';
+          ctx.beginPath(); ctx.ellipse(fp.x, fy, tile * 0.14, tile * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#8FE06A';
+          ctx.beginPath(); ctx.arc(fp.x - tile * 0.06, fy - tile * 0.06, tile * 0.04, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(fp.x + tile * 0.06, fy - tile * 0.06, tile * 0.04, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      if (now - ev.lastPulseAt > 2400) {
+        ev.lastPulseAt = now;
+        if (window.spawnFloatingText) {
+          window.spawnFloatingText(ev.col + (Math.random() - 0.5) * 2.5, ev.row - 0.4, '♪ Croac ♪', { color: '#8BE8B5', force: true, life: 1900 });
+        }
+      }
+    }
+    // 5. CARAVANA PERDIDA (10 min): carro + fardos + banderín
+    else if (ev.type === 'caravan_windfall') {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + tile * 0.16, tile * 0.9, tile * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6E4728'; ctx.fillRect(p.x - tile * 0.65, p.y - tile * 0.28, tile * 1.3, tile * 0.38);
+      ctx.fillStyle = '#E8D5A8'; ctx.beginPath(); ctx.arc(p.x, p.y - tile * 0.28, tile * 0.56, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = '#C99B3B'; ctx.fillRect(p.x - tile * 0.08, p.y - tile * 0.95, tile * 0.06, tile * 0.68);
+      ctx.fillStyle = '#D94A38';
+      ctx.beginPath();
+      ctx.moveTo(p.x - tile * 0.02, p.y - tile * 0.95);
+      ctx.lineTo(p.x + tile * (0.36 + Math.sin(sec * 5) * 0.06), p.y - tile * 0.84);
+      ctx.lineTo(p.x - tile * 0.02, p.y - tile * 0.72);
+      ctx.fill();
+      ctx.fillStyle = '#332216';
+      ctx.beginPath(); ctx.arc(p.x - tile * 0.42, p.y + tile * 0.12, tile * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x + tile * 0.42, p.y + tile * 0.12, tile * 0.18, 0, Math.PI * 2); ctx.fill();
+    }
+    // 6. LLUVIA DE ADOBES (10 min): carro volcado + polvo
+    else if (ev.type === 'meteor_clay') {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-0.48);
+      ctx.fillStyle = '#6B4628'; ctx.fillRect(-tile * 0.55, -tile * 0.18, tile * 1.1, tile * 0.3);
+      ctx.fillStyle = '#2B1B0F'; ctx.beginPath(); ctx.arc(-tile * 0.32, tile * 0.18, tile * 0.17, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // Montón de adobes
+      const bricks = [[-0.6, 0.1], [-0.35, 0.2], [0.2, 0.22], [0.45, 0.12], [0.1, 0.05]];
+      for (const [bx, by] of bricks) {
+        ctx.fillStyle = '#B87B4B';
+        ctx.fillRect(p.x + bx * tile, p.y + by * tile, tile * 0.26, tile * 0.14);
+        ctx.strokeStyle = '#5A361C';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(p.x + bx * tile, p.y + by * tile, tile * 0.26, tile * 0.14);
+      }
+      ctx.fillStyle = 'rgba(225,198,155,0.22)';
+      ctx.beginPath(); ctx.arc(p.x + Math.sin(sec * 1.8) * tile * 0.2, p.y - ((sec * 0.25) % 0.6) * tile, tile * 0.32, 0, Math.PI * 2); ctx.fill();
+    }
+    // 7. LA SANDALIA SAGRADA (10 min): foco dorado + sandalia + debate
+    else if (ev.type === 'lost_sandal') {
+      const pulse = 0.85 + Math.sin(now * 0.006) * 0.15;
+      ctx.fillStyle = 'rgba(255,220,110,0.25)';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + tile * 0.05, tile * 0.58 * pulse, tile * 0.26 * pulse, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#FFD76A'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + tile * 0.05, tile * 0.5 * pulse, tile * 0.22 * pulse, 0, 0, Math.PI * 2); ctx.stroke();
+      // Sandalia dorada/cuero
+      ctx.fillStyle = '#8C5A2B';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y - tile * 0.06, tile * 0.28, tile * 0.13, -0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#FFD25A'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(p.x - tile * 0.1, p.y - tile * 0.08); ctx.lineTo(p.x + tile * 0.08, p.y - tile * 0.18); ctx.lineTo(p.x + tile * 0.14, p.y - tile * 0.04); ctx.stroke();
+      if (now - ev.lastPulseAt > 3800) {
+        ev.lastPulseAt = now;
+        const lines = ['¡Es la izquierda!', '¡Milagro en la plaza!', '¡Yo la vi primero!', '¡Alabada sea la sandalia!'];
+        if (window.spawnFloatingText) {
+          window.spawnFloatingText(ev.col, ev.row - 0.55, lines[Math.floor(Math.random() * lines.length)], { color: '#FFE89E', force: true, life: 2200 });
+        }
+      }
+    }
+    // 8. REBELIÓN DE CABRAS (10 min): cabras inquietas + quejas periódicas
+    else if (ev.type === 'goat_coup') {
+      if (now - ev.lastPulseAt > 3400) {
+        ev.lastPulseAt = now;
+        if (window.spawnFloatingText) {
+          const lines = ['¡Beee! ¡Más cebada!', '¡Libertad para el rebaño!', '¡Beee!'];
+          window.spawnFloatingText(ev.col + (Math.random() - 0.5) * 1.6, ev.row - 0.45, lines[Math.floor(Math.random() * lines.length)], { color: '#FFD89A', force: true, life: 2000 });
+        }
+      }
+      if (ev.goatIds) {
+        for (let g = 0; g < ev.goatIds.length; g++) {
+          const goat = entities.find(e => e && e.id === ev.goatIds[g]);
+          if (!goat || goat._deadAt) continue;
+          const ang = sec * 1.4 + g * 2.09;
+          goat.moveTarget = { x: ev.col + Math.cos(ang) * 1.6, y: ev.row + Math.sin(ang) * 1.1 };
+        }
+      }
+    }
+    // 9. PROFETA BORRACHO (10 min): aura + sermones periódicos
+    else if (ev.type === 'drunk_prophet') {
+      const prophet = ev.prophetId ? entities.find(e => e && e.id === ev.prophetId) : null;
+      if (prophet && !prophet._deadAt) {
+        ev.col = prophet.x ?? ev.col;
+        ev.row = prophet.y ?? ev.row;
+        const pp = worldToScreen(ev.col, ev.row);
+        ctx.strokeStyle = 'rgba(217,194,255,0.65)';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(pp.x, pp.y + tile * 0.08, tile * 0.45, tile * 0.2, 0, 0, Math.PI * 2); ctx.stroke();
+        if (now - ev.lastPulseAt > 4200) {
+          ev.lastPulseAt = now;
+          const lines = ['«¡El río hablará en verso!»', '«¡Arrepentíos antes del jueves!»', '«¡Hip! ¡Lo vi en la cerveza!»'];
+          if (window.spawnFloatingText) {
+            window.spawnFloatingText(ev.col + 0.5, ev.row - 0.6, lines[Math.floor(Math.random() * lines.length)], { color: '#D9C2FF', force: true, life: 2400 });
+          }
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+}
+
+// ── CONVERSACIONES ESPONTÁNEAS ENTRE DOS NPCs (BOCADILLOS + VOZ POR PROXIMIDAD) ─
+const _AMBIENT_CHAT_SCRIPTS = {
+  fly_plague: [
+    [
+      { s: 0, m: 'sad', t: '¿Has visto cuántas moscas hay hoy? ¡No se puede ni respirar!' },
+      { s: 1, m: 'angry', t: 'Me he tragado una antes… ¡qué asco!' },
+      { s: 0, m: 'tired', t: 'Si no encienden humo pronto, va a ser eterno.' }
+    ],
+    [
+      { s: 0, m: 'angry', t: '¡Largo, bicho! No me dejan ni trabajar.' },
+      { s: 1, m: 'sad', t: 'En el almacén están tapando los sacos con telas.' },
+      { s: 0, m: 'curious', t: 'Pues ojalá sirva de algo, porque esto no baja.' }
+    ]
+  ],
+  drunk_brawl: [
+    [
+      { s: 0, m: 'curious', t: '¿Y ahora por qué se pelean esos dos?' },
+      { s: 1, m: 'happy', t: 'El borracho dice que le deben una jarra desde ayer.' },
+      { s: 0, m: 'whisper', t: 'Como llegue la guardia, acaban los dos en el cepo.' }
+    ]
+  ],
+  bonfire_rumor: [
+    [
+      { s: 0, m: 'happy', t: 'Qué bien entra el calor de esta hoguera.' },
+      { s: 1, m: 'whisper', t: 'Dicen que esta noche van a contar historias viejas.' },
+      { s: 0, m: 'curious', t: 'Pues yo me quedo un rato más aquí.' }
+    ]
+  ],
+  goat_coup: [
+    [
+      { s: 0, m: 'curious', t: '¿Esas cabras siguen rodeando el granero?' },
+      { s: 1, m: 'happy', t: 'Sí, y no hay forma de echarlas sin soltar cebada.' }
+    ]
+  ],
+  frog_chorus: [
+    [
+      { s: 0, m: 'tired', t: '¿Tú conseguiste dormir con esas ranas?' },
+      { s: 1, m: 'happy', t: '¡Qué va! Pero al menos tienen mejor ritmo que el pregonero.' }
+    ]
+  ],
+  lost_sandal: [
+    [
+      { s: 0, m: 'curious', t: '¿De verdad crees que esa sandalia es sagrada?' },
+      { s: 1, m: 'whisper', t: 'Yo solo sé que es la izquierda… y brilla demasiado.' }
+    ]
+  ],
+  caravan_windfall: [
+    [
+      { s: 0, m: 'happy', t: '¡Vaya regalo nos dejó la caravana!' },
+      { s: 1, m: 'curious', t: 'Ojalá se confundan de ciudad más a menudo.' }
+    ]
+  ],
+  meteor_clay: [
+    [
+      { s: 0, m: 'scared', t: '¡Menudo susto cuando volcó ese carro!' },
+      { s: 1, m: 'happy', t: 'Al menos hay adobes gratis para reparar el muro.' }
+    ]
+  ],
+  everyday: [
+    [
+      { s: 0, m: 'neutral', t: 'Hoy corre buena brisa por la plaza.' },
+      { s: 1, m: 'happy', t: 'Sí, se agradece después de tanto trabajo.' }
+    ],
+    [
+      { s: 0, m: 'curious', t: '¿Cómo van las cosas por tu calle?' },
+      { s: 1, m: 'whisper', t: 'Tranquilas… aunque dicen que el grano va a subir.' },
+      { s: 0, m: 'tired', t: 'Siempre sube todo menos la paga.' }
+    ],
+    [
+      { s: 0, m: 'happy', t: '¿Has visto a Kidu esta mañana?' },
+      { s: 1, m: 'happy', t: '¡Iba persiguiendo palomas por toda la orilla!' }
+    ],
+    [
+      { s: 0, m: 'tired', t: 'Qué largo se está haciendo el turno hoy…' },
+      { s: 1, m: 'neutral', t: 'Aguanta un poco más, pronto cae el sol.' }
+    ]
+  ]
+};
+
+let _ambientNpcChat = null;
+let _nextAmbientChatAt = Date.now() + 18000;
+const AMBIENT_VOICE_RADIUS = 7.5;
+
+function _pickAmbientChatPair(anchor) {
+  const now = Date.now();
+  const pool = entities.filter(en =>
+    en && en.id && en.id.indexOf('npc-') === 0 &&
+    !en._deadAt && !(en._deadUntil && en._deadUntil > now) &&
+    !en._interiorNpc && !en._hostile && !en._talking &&
+    !(en._eventBusyUntil && en._eventBusyUntil > now) &&
+    en.col !== -999 && Number.isFinite(en.x ?? en.col) && Number.isFinite(en.y ?? en.row)
+  );
+  if (pool.length < 2) return null;
+  if (anchor) {
+    pool.sort((a, b) =>
+      Math.hypot((a.x ?? a.col) - anchor.col, (a.y ?? a.row) - anchor.row) -
+      Math.hypot((b.x ?? b.col) - anchor.col, (b.y ?? b.row) - anchor.row)
+    );
+  }
+  const maxCheck = Math.min(pool.length, 14);
+  for (let i = 0; i < maxCheck; i++) {
+    const a = pool[i];
+    const ax = a.x ?? a.col, ay = a.y ?? a.row;
+    for (let j = i + 1; j < maxCheck; j++) {
+      const b = pool[j];
+      const bx = b.x ?? b.col, by = b.y ?? b.row;
+      const d = Math.hypot(ax - bx, ay - by);
+      if (d >= 0.7 && d <= 4.5) return [a, b];
+    }
+  }
+  return null;
+}
+
+function _startAmbientNpcChat(now, forcedType) {
+  const activeEvs = Array.isArray(window._activeWorldEvents)
+    ? window._activeWorldEvents.filter(e => e && (now - e.startedAt) < e.duration)
+    : [];
+  const chosenEv = forcedType
+    ? activeEvs.find(e => e.type === forcedType)
+    : (activeEvs.length && Math.random() < 0.72 ? activeEvs[Math.floor(Math.random() * activeEvs.length)] : null);
+  const scriptKey = (chosenEv && _AMBIENT_CHAT_SCRIPTS[chosenEv.type]) ? chosenEv.type : 'everyday';
+  const variants = _AMBIENT_CHAT_SCRIPTS[scriptKey] || _AMBIENT_CHAT_SCRIPTS.everyday;
+  const lines = variants[Math.floor(Math.random() * variants.length)];
+  const anchor = chosenEv
+    ? { col: chosenEv.col, row: chosenEv.row }
+    : (typeof player === 'object' && player ? { col: player.x || 0, row: player.y || 0 } : null);
+  const pair = _pickAmbientChatPair(anchor);
+  if (!pair || !lines || !lines.length) return null;
+
+  const [a, b] = pair;
+  a.dir = (b.x ?? b.col) >= (a.x ?? a.col) ? 'right' : 'left';
+  b.dir = (a.x ?? a.col) >= (b.x ?? b.col) ? 'right' : 'left';
+  a.moveTarget = null;
+  b.moveTarget = null;
+  _ambientNpcChat = {
+    speakers: [a, b],
+    topic: scriptKey,
+    lines,
+    idx: -1,
+    nextLineAt: now + 150,
+    lineUntil: 0,
+    lastSpokenIdx: -1
+  };
+  return _ambientNpcChat;
+}
+
+function _drawSpeechBubble(screenX, screenY, text, alpha) {
+  if (!text) return;
+  const maxW = 210;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.font = '600 11.5px "Segoe UI", system-ui, sans-serif';
+  // Ajuste de líneas (máx 2)
+  const words = String(text).split(/\s+/);
+  const wrapped = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? (cur + ' ' + w) : w;
+    if (ctx.measureText(test).width > maxW - 18 && cur) {
+      wrapped.push(cur);
+      cur = w;
+    } else {
+      cur = test;
+    }
+  }
+  if (cur) wrapped.push(cur);
+  const lines = wrapped.slice(0, 3);
+  let bw = 40;
+  for (const ln of lines) bw = Math.max(bw, ctx.measureText(ln).width + 20);
+  const lh = 15;
+  const bh = lines.length * lh + 12;
+  const bx = Math.round(screenX - bw * 0.5);
+  const by = Math.round(screenY - bh - 10);
+  const r = 8;
+
+  // Fondo redondeado + piquito
+  ctx.fillStyle = 'rgba(250, 243, 224, 0.94)';
+  ctx.strokeStyle = 'rgba(92, 66, 30, 0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(bx + r, by);
+  ctx.lineTo(bx + bw - r, by);
+  ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+  ctx.lineTo(bx + bw, by + bh - r);
+  ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+  ctx.lineTo(screenX + 6, by + bh);
+  ctx.lineTo(screenX, by + bh + 8);
+  ctx.lineTo(screenX - 6, by + bh);
+  ctx.lineTo(bx + r, by + bh);
+  ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+  ctx.lineTo(bx, by + r);
+  ctx.quadraticCurveTo(bx, by, bx + r, by);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#2B1F12';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], screenX, by + 6 + lh * (i + 0.5));
+  }
+  ctx.restore();
+}
+
+function updateAndDrawAmbientNpcChat(now) {
+  if (window.currentInterior || worldMapOverlayVisible) {
+    if (_ambientNpcChat) _pararVozAmbiente();
+    return;
+  }
+  if (!_ambientNpcChat) {
+    if (window._activeDialogue || now < _nextAmbientChatAt) return;
+    const hasEvent = Array.isArray(window._activeWorldEvents) && window._activeWorldEvents.some(e => e && (now - e.startedAt) < e.duration);
+    const delay = hasEvent ? (22000 + Math.random() * 18000) : (42000 + Math.random() * 32000);
+    _nextAmbientChatAt = now + delay;
+    _startAmbientNpcChat(now);
+    return;
+  }
+
+  const chat = _ambientNpcChat;
+  const [a, b] = chat.speakers;
+  if (!a || !b || a._deadAt || b._deadAt || window._activeDialogue) {
+    _ambientNpcChat = null;
+    _pararVozAmbiente();
+    return;
+  }
+
+  // Avanzar turno de conversación
+  if (now >= chat.nextLineAt) {
+    chat.idx++;
+    if (chat.idx >= chat.lines.length) {
+      _ambientNpcChat = null;
+      _pararVozAmbiente();
+      return;
+    }
+    const lineObj = chat.lines[chat.idx];
+    const readMs = Math.max(2800, Math.min(4800, 1700 + lineObj.t.length * 42));
+    chat.lineUntil = now + readMs;
+    chat.nextLineAt = chat.lineUntil + 550;
+    const speaker = chat.speakers[lineObj.s] || a;
+    speaker._pose = { name: lineObj.m === 'angry' ? 'point' : (lineObj.m === 'sad' ? 'shrug' : 'wave'), until: now + 900, ms: 900, side: lineObj.s === 0 ? 1 : -1 };
+    a.dir = (b.x ?? b.col) >= (a.x ?? a.col) ? 'right' : 'left';
+    b.dir = (a.x ?? a.col) >= (b.x ?? b.col) ? 'right' : 'left';
+
+    // Voz por proximidad (solo si el jugador está cerca)
+    if (chat.lastSpokenIdx !== chat.idx && typeof player === 'object' && player) {
+      chat.lastSpokenIdx = chat.idx;
+      const sx = (typeof speaker.x === 'number' ? speaker.x : speaker.col) + 0.5;
+      const sy = (typeof speaker.y === 'number' ? speaker.y : speaker.row) + 0.5;
+      const px = (typeof player.x === 'number' ? player.x : player.col) + 0.5;
+      const py = (typeof player.y === 'number' ? player.y : player.row) + 0.5;
+      const dist = Math.hypot(sx - px, sy - py);
+      if (dist <= AMBIENT_VOICE_RADIUS) {
+        try {
+          const proximity = Math.max(0.18, 1 - dist / AMBIENT_VOICE_RADIUS);
+          const baseVol = (_naramVoiceSynth && typeof _naramVoiceSynth.getVolume === 'function') ? _naramVoiceSynth.getVolume() : 0.6;
+          _ambientNpcSynth.setVolume(Math.max(0, Math.min(1, baseVol * proximity * 0.85)));
+          const profile = getVoiceProfileForNpc(speaker.npcType, speaker.name, speaker, lineObj.m || 'neutral');
+          _ambientNpcSynth.speak(lineObj.t, profile);
+        } catch (e) {}
+      } else {
+        _pararVozAmbiente();
+      }
+    }
+  }
+
+  // Dibujar bocadillo sobre quien habla
+  if (chat.idx >= 0 && chat.idx < chat.lines.length && now < chat.lineUntil) {
+    const lineObj = chat.lines[chat.idx];
+    const speaker = chat.speakers[lineObj.s] || a;
+    const sx = (typeof speaker.x === 'number' ? speaker.x : speaker.col) + 0.5;
+    const sy = (typeof speaker.y === 'number' ? speaker.y : speaker.row) - 0.65;
+    const sc = worldToScreen(sx, sy);
+    const tile = getTileSize();
+    const fadeIn = Math.min(1, (now - (chat.nextLineAt - 550 - Math.max(2800, Math.min(4800, 1700 + lineObj.t.length * 42)))) / 260);
+    const fadeOut = Math.min(1, (chat.lineUntil - now) / 380);
+    _drawSpeechBubble(sc.x, sc.y - tile * 0.35, lineObj.t, Math.min(fadeIn, fadeOut));
+  }
+}
+
 // Ayudas para probar sequía y festival desde la consola / MESO_DEBUG.
 try {
   window.MESO_CLIMA = {
     sequia: (horas) => { const r = iniciarSequia(horas); return { ...r, nivel: nivelSequiaActual() }; },
     festival: () => iniciarFestival({ impact: { duration: 60 } }),
-    langostas: (duracion) => iniciarPlagaLangostas(_focoParaEvento('locusts'), duracion || 28),
+    langostas: (duracion) => iniciarPlagaLangostas(_focoParaEvento('locusts'), duracion || 120),
     saqueadores: () => iniciarSaqueo(_focoParaEvento('raiders')),
+    moscas: (duracion) => { const f = _focoParaEvento('fly_plague'); return iniciarEventoVisual('fly_plague', f, { durationSec: duracion || 12 * 60 }); },
+    pelea: (duracion) => { const f = _focoParaEvento('drunk_brawl'); return iniciarEventoVisual('drunk_brawl', f, { durationSec: duracion || 10 * 60 }); },
+    hoguera: (duracion) => { const f = _focoParaEvento('bonfire_rumor'); return iniciarEventoVisual('bonfire_rumor', f, { durationSec: duracion || 12 * 60 }); },
+    charla: (tipo) => _startAmbientNpcChat(Date.now(), tipo),
+    eventos: () => (window._activeWorldEvents || []).map(e => ({ id: e.id, type: e.type, col: e.col, row: e.row, restanSeg: Math.round((e.duration - (Date.now() - e.startedAt)) / 1000) })),
     terminarFestival,
     nivel: () => nivelSequiaActual(),
     tiempo: (tipo, segundos) => weather.force(tipo, segundos),
@@ -46518,34 +47991,53 @@ try {
       } else if (id === 'raiders') {
         focus = _focoParaEvento('raiders');
         iniciarSaqueo(focus);
+      } else if (id === 'fly_plague') {
+        focus = _focoParaEvento('fly_plague');
+        iniciarEventoVisual('fly_plague', focus, { durationSec: (d.impact && d.impact.duration) || 12 * 60 });
+        _reunirVecinosEnEvento(focus, { count: 4, pose: 'shrug', color: '#DCE8A0', frases: ['¡Bzz! ¡Qué asco!', '¡No puedo ni comer!', '¡Fuera moscas!'] });
+      } else if (id === 'drunk_brawl') {
+        focus = _focoParaEvento('drunk_brawl');
+        const brawl = iniciarEventoVisual('drunk_brawl', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60 });
+        if (brawl && brawl.drunkId) focus = { id: brawl.drunkId, col: brawl.col, row: brawl.row, label: 'la pelea del borracho' };
+        _reunirVecinosEnEvento(focus, { count: 4, pose: 'cheer', color: '#FFE4A8', frases: ['¡Que los separen!', '¡Dale!', '¡Guardias!'] });
+      } else if (id === 'bonfire_rumor') {
+        focus = _focoParaEvento('bonfire_rumor');
+        iniciarEventoVisual('bonfire_rumor', focus, { durationSec: (d.impact && d.impact.duration) || 12 * 60 });
+        _reunirVecinosEnEvento(focus, { count: 5, pose: 'wave', color: '#FFD080', frases: ['¡Qué calorcito!', '¡Cuenta otra historia!', '¡Acércate al fuego!'] });
       } else if (id === 'caravan_windfall') {
         focus = _focoParaEvento('caravan_windfall');
         _soltarRecursosEvento(focus, 'wheat', 3);
         _soltarRecursosEvento(focus, 'brick', 2);
+        iniciarEventoVisual('caravan_windfall', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60 });
         _mostrarEscenaEvento(focus, '¡Regalos de la caravana!', '#F7E6BE', 12);
         _reunirVecinosEnEvento(focus, { count: 5, pose: 'wave', color: '#F7E6BE', frases: ['¡Mira qué telas!', '¡Gracias, mercader!', '¡Vuelva pronto!'] });
         try { sfx('pickup', { volume: 0.8, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
       } else if (id === 'goat_coup') {
         focus = _focoParaEvento('goat_coup');
+        const spawnedGoats = [];
         try {
           for (let i = 0; i < 3; i++) {
             const c = Math.max(0, Math.min(COLS - 1, Math.round(focus.col + (i - 1) * 1.2)));
             const r = Math.max(0, Math.min(ROWS - 1, Math.round(focus.row + (Math.random() - 0.5) * 1.5)));
-            entities.push({
+            const goat = {
               id: `ev-goat-${Date.now()}-${i}`,
               kind: 'livestock',
               animalType: 'sheep',
               col: c, row: r, x: c + 0.5, y: r + 0.5,
               hp: 10, maxHp: 10, speed: 0.9, size: 0.8,
               _alertedAt: Date.now()
-            });
+            };
+            entities.push(goat);
+            spawnedGoats.push(goat);
           }
         } catch (e) {}
+        iniciarEventoVisual('goat_coup', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60, goats: spawnedGoats });
         _mostrarEscenaEvento(focus, '¡Beee! ¡Más cebada!', '#FFD89A', 10);
         _reunirVecinosEnEvento(focus, { count: 5, pose: 'cheer', color: '#FFD89A', frases: ['¡Que alguien negocie!', '¡Se llevan el saco!', '¡Fuera cabras!'] });
         try { sfx('sheep', { volume: 0.85, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
       } else if (id === 'drunk_prophet') {
         focus = _focoParaEvento('drunk_prophet');
+        let prophetId = null;
         try {
           const prophet = entities.find(e => e && e.kind === 'player' && !e._deadAt && !e._interiorNpc && !e._hostile && Math.hypot((e.x ?? e.col) - focus.col, (e.y ?? e.row) - focus.row) < 35);
           if (prophet) {
@@ -46553,8 +48045,11 @@ try {
             prophet.bottleVisible = true;
             prophet._stunnedUntil = Date.now() + 20000;
             prophet.moveTarget = { x: focus.col, y: focus.row };
+            prophetId = prophet.id;
           }
         } catch (e) {}
+        iniciarEventoVisual('drunk_prophet', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60, prophetId });
+        if (prophetId) focus = { id: prophetId, col: focus.col, row: focus.row, label: 'el profeta borracho' };
         _mostrarEscenaEvento(focus, '«¡El río hablará en verso!»', '#D9C2FF', 8);
         _reunirVecinosEnEvento(focus, { count: 6, pose: 'pray', color: '#D9C2FF', frases: ['¿El jueves seguro?', '¡Viva el río poeta!', '¡Bájate de ahí!'] });
         try { sfx('missionStart', { volume: 0.65, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
@@ -46568,20 +48063,20 @@ try {
       } else if (id === 'meteor_clay') {
         focus = _focoParaEvento('meteor_clay');
         _soltarRecursosEvento(focus, 'brick', 4);
+        iniciarEventoVisual('meteor_clay', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60 });
         _mostrarEscenaEvento(focus, '¡Cuidado, adobes!', '#E5B887', 14);
         _reunirVecinosEnEvento(focus, { count: 4, pose: 'pick', color: '#E5B887', frases: ['¡Otro adobe!', '¡Gratis!', '¡Cuidado arriba!'] });
         try { sfx('build', { volume: 0.75, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
       } else if (id === 'frog_chorus') {
         focus = _focoParaEvento('frog_chorus');
+        iniciarEventoVisual('frog_chorus', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60 });
         _mostrarEscenaEvento(focus, '♪ Croac ♪ Croac ♪', '#8BE8B5', 10);
-        for (let k = 1; k <= 2; k++) {
-          setTimeout(() => _mostrarEscenaEvento({ col: focus.col + (Math.random() - 0.5) * 3, row: focus.row + (Math.random() - 0.5) * 2 }, '♪ Croac ♪', '#8BE8B5', 6), k * 900);
-        }
         _reunirVecinosEnEvento(focus, { count: 5, pose: 'dance', color: '#8BE8B5', frases: ['¡Qué temazo!', '♪ Croac ♪', '¡No hay quien duerma!'] });
         try { sfx('water', { volume: 0.7, x: focus && focus.col, y: focus && focus.row }); } catch (e) {}
       } else if (id === 'lost_sandal') {
         focus = _focoParaEvento('lost_sandal');
         _soltarRecursosEvento(focus, 'stone', 1);
+        iniciarEventoVisual('lost_sandal', focus, { durationSec: (d.impact && d.impact.duration) || 10 * 60 });
         _mostrarEscenaEvento(focus, '¡La sandalia de Gilgamesh!', '#FFE89E', 10);
         const nowS = Date.now();
         for (const en of entities) {

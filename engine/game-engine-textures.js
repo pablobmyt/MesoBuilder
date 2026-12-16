@@ -129,6 +129,22 @@ const BIOME_DETAIL = {
   },
   oasis: {
     marks: [['tuft', '#3E8A44'], ['tuft', '#68B462'], ['flower', '#F2D86B'], ['pebble', '#88B480']]
+  },
+  // Biomas propios de la Corona de Aragón (época medieval, 1479–1491)
+  secano: {
+    marks: [['ripple', 'rgba(130,86,46,0.18)'], ['pebble', '#9D7B52'], ['tuft', '#9E9356'], ['crack', 'rgba(106,74,40,0.20)']]
+  },
+  huerta: {
+    marks: [['tuft', '#4E7C36'], ['tuft', '#82B05B'], ['flower', '#E9CF64'], ['flower', '#E28C68']]
+  },
+  olivar: {
+    marks: [['tuft', '#6D7F4F'], ['pebble', '#B8B09A'], ['tuft', '#A4B27D'], ['pebble', '#8F8A7C']]
+  },
+  sierra: {
+    marks: [['rock', '#686258'], ['rock', '#AEA79A'], ['crack', 'rgba(42,38,34,0.28)'], ['pebble', '#7E786E']]
+  },
+  plaza_mayor: {
+    marks: [['pebble', '#A6967A'], ['crack', 'rgba(84,72,54,0.22)'], ['pebble', '#D8CCB0']]
   }
 };
 

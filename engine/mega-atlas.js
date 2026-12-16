@@ -21,11 +21,12 @@ export class MegaAtlas {
     canvas.height = this.pageSize;
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingEnabled = false;
+    const isNearest = !!this._useNearest;
     const texture = this.PIXI.Texture.from({
       resource: canvas,
-      autoGenerateMipmaps: true
+      autoGenerateMipmaps: !isNearest
     }, true);
-    texture.source.scaleMode = 'linear';
+    texture.source.scaleMode = isNearest ? 'nearest' : 'linear';
     const page = {
       index: this.pages.length,
       canvas,

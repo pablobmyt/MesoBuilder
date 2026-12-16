@@ -241,8 +241,51 @@
       g.moveTo(-6, -4).lineTo(6, -4).moveTo(-6, 0).lineTo(6, 0).moveTo(-6, 4).lineTo(6, 4)
         .stroke({ color, width: 1.8, cap: 'round' });
     } else if (kind === 'actions') {
-      g.moveTo(-5, 5).lineTo(5, -5).moveTo(-5, -5).lineTo(5, 5)
-        .stroke({ color, width: 1.8, cap: 'round' });
+      // Estrella cardinal de 4 puntas (distinta del icono 'close')
+      g.poly([0, -6.5, 1.8, -1.8, 6.5, 0, 1.8, 1.8, 0, 6.5, -1.8, 1.8, -6.5, 0, -1.8, -1.8])
+        .fill({ color, alpha: 0.92 });
+    } else if (kind === 'attack') {
+      // Espada diagonal con guarda
+      g.moveTo(-5.5, 5.5).lineTo(5.5, -5.5).stroke({ color, width: 2.1, cap: 'round' });
+      g.moveTo(-3.2, -0.4).lineTo(0.4, 3.2).stroke({ color, width: 1.8, cap: 'round' });
+      g.circle(-5.8, 5.8, 1.3).fill({ color });
+    } else if (kind === 'question') {
+      g.arc(0, -2.5, 3.3, Math.PI * 1.05, Math.PI * 0.2).stroke({ color, width: 1.6, cap: 'round' });
+      g.moveTo(2.7, -0.7).lineTo(0.4, 1.4).lineTo(0, 2.8).stroke({ color, width: 1.6, cap: 'round' });
+      g.circle(0, 5.5, 1.15).fill({ color });
+    } else if (kind === 'pickup') {
+      // Cesta / recogida con flecha hacia arriba
+      g.moveTo(-5.5, 1).lineTo(-4, 5.5).lineTo(4, 5.5).lineTo(5.5, 1).stroke({ color, width: 1.5, cap: 'round', join: 'round' });
+      g.moveTo(0, -5.5).lineTo(0, 2).stroke({ color, width: 1.6, cap: 'round' });
+      g.moveTo(-2.8, -2.6).lineTo(0, -5.6).lineTo(2.8, -2.6).stroke({ color, width: 1.5, cap: 'round', join: 'round' });
+    } else if (kind === 'gate') {
+      // Portón / redil con postes y arco
+      g.moveTo(-5.5, 5.5).lineTo(-5.5, -4.5).moveTo(5.5, 5.5).lineTo(5.5, -4.5)
+        .moveTo(-5.5, -2).lineTo(5.5, -2).moveTo(-5.5, 2).lineTo(5.5, 2)
+        .moveTo(-1.8, -4.5).lineTo(-1.8, 5.5).moveTo(1.8, -4.5).lineTo(1.8, 5.5)
+        .stroke({ color, width: 1.4, cap: 'round' });
+    } else if (kind === 'orders') {
+      // Doble chevrón de mando / órdenes
+      g.moveTo(-4.5, -1).lineTo(0, -5.2).lineTo(4.5, -1)
+        .moveTo(-4.5, 3.8).lineTo(0, -0.4).lineTo(4.5, 3.8)
+        .stroke({ color, width: 1.7, cap: 'round', join: 'round' });
+    } else if (kind === 'bag') {
+      // Bolsa / inventario
+      g.roundRect(-5, -2.5, 10, 8, 2).stroke({ color, width: 1.5 });
+      g.arc(0, -2.5, 2.8, Math.PI, 0).stroke({ color, width: 1.4 });
+      g.circle(0, 1.5, 1.1).fill({ color });
+    } else if (kind === 'trade') {
+      // Moneda / rombo de trueque
+      g.poly([0, -6, 5.5, 0, 0, 6, -5.5, 0]).stroke({ color, width: 1.5 });
+      g.circle(0, 0, 1.8).fill({ color });
+    } else if (kind === 'heal') {
+      // Cruz médica de auxilio
+      g.roundRect(-2, -5.5, 4, 11, 1).fill({ color });
+      g.roundRect(-5.5, -2, 11, 4, 1).fill({ color });
+    } else if (kind === 'food') {
+      // Hoja / alimento
+      g.poly([-5, 5, -3, -2, 5, -5, 2, 3]).stroke({ color, width: 1.4, join: 'round' });
+      g.moveTo(-4.5, 4.5).lineTo(2.5, -2.5).stroke({ color, width: 1.1 });
     } else if (kind === 'char') {
       g.circle(0, -3.5, 3).stroke({ color, width: 1.6 });
       g.arc(0, 6, 5.5, Math.PI, 0).stroke({ color, width: 1.6 });
@@ -688,25 +731,25 @@
     wheelContainer.addChild(wheelPointerArc);
 
     const centerCircle = new PIXI.Graphics()
-      .circle(0, 0, 34)
-      .fill({ color: C.slateDark, alpha: 0.88 })
-      .stroke({ color: C.bronze, width: 1.4, alpha: 0.85 });
+      .circle(0, 0, 39)
+      .fill({ color: C.slateDark, alpha: 0.94 })
+      .stroke({ color: C.bronze, width: 1.45, alpha: 0.88 });
     wheelContainer.addChild(centerCircle);
 
     wheelCenterTitle = new PIXI.Text({
       text: '',
-      style: { fontFamily: FONT, fontSize: 10.5, fontWeight: '700', fill: C.goldBright, align: 'center', wordWrap: true, wordWrapWidth: 58 }
+      style: { fontFamily: FONT, fontSize: 10.5, fontWeight: '700', fill: C.goldBright, align: 'center', wordWrap: true, wordWrapWidth: 66, lineHeight: 11.5 }
     });
     wheelCenterTitle.anchor.set(0.5);
-    wheelCenterTitle.position.set(0, -4);
+    wheelCenterTitle.position.set(0, -6);
     wheelContainer.addChild(wheelCenterTitle);
 
     wheelCenterSub = new PIXI.Text({
       text: '',
-      style: { fontFamily: FONT, fontSize: 8, fontWeight: '600', fill: C.dim, align: 'center' }
+      style: { fontFamily: FONT, fontSize: 8, fontWeight: '600', fill: C.dim, align: 'center', wordWrap: true, wordWrapWidth: 66, lineHeight: 9.5 }
     });
     wheelCenterSub.anchor.set(0.5);
-    wheelCenterSub.position.set(0, 12);
+    wheelCenterSub.position.set(0, 11);
     wheelContainer.addChild(wheelCenterSub);
 
     // ── 7. MODAL DE PAUSA EN @pixi/ui (Con Slider real y FancyButtons) ────
@@ -1094,16 +1137,25 @@
     return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
   }
 
+  function getWheelMetrics(n) {
+    const innerR = 42;
+    const outerR = n >= 7 ? 130 : (n >= 5 ? 122 : 116);
+    const nodeR = n >= 7 ? 87 : (n >= 5 ? 82 : 79);
+    return { innerR, outerR, nodeR };
+  }
+
   function drawWheelBase(n, selectedIdx, progress) {
     if (!wheelRingGfx) return;
     wheelRingGfx.clear();
-    const innerR = 38;
-    const outerR = 114;
+    const { innerR, outerR } = getWheelMetrics(n);
+    // Sombra exterior sutil para separar la rueda del terreno brillante
+    wheelRingGfx.circle(0, 0, outerR + 3).fill({ color: 0x000000, alpha: 0.34 * progress });
     // Fondo anillo translúcido
-    wheelRingGfx.circle(0, 0, outerR).fill({ color: C.slateDark, alpha: 0.72 * progress });
+    wheelRingGfx.circle(0, 0, outerR).fill({ color: C.slateDark, alpha: 0.86 * progress });
     wheelRingGfx.circle(0, 0, innerR).cut();
-    wheelRingGfx.circle(0, 0, outerR).stroke({ color: C.bronze, width: 1.4, alpha: 0.78 * progress });
-    wheelRingGfx.circle(0, 0, innerR).stroke({ color: C.bronzeDark, width: 1.1, alpha: 0.72 * progress });
+    wheelRingGfx.circle(0, 0, outerR).stroke({ color: C.bronze, width: 1.45, alpha: 0.86 * progress });
+    wheelRingGfx.circle(0, 0, outerR - 2.4).stroke({ color: C.bronzeDark, width: 0.75, alpha: 0.44 * progress });
+    wheelRingGfx.circle(0, 0, innerR).stroke({ color: C.bronzeDark, width: 1.15, alpha: 0.80 * progress });
 
     if (n <= 0) return;
     const step = (Math.PI * 2) / n;
@@ -1111,21 +1163,31 @@
     for (let i = 0; i < n; i++) {
       const a0 = startOffset + i * step;
       const a1 = a0 + step;
-      if (i === selectedIdx) {
+      const opt = wheelState.options[i] || {};
+      const isSelected = i === selectedIdx;
+      if (isSelected) {
+        const isDanger = !!opt.danger;
+        const isCancel = opt.id === 'cancel' || opt.icon === 'close';
+        const sectorFill = isDanger ? 0x5c2320 : (isCancel ? 0x3b2a22 : C.btnBlue);
+        const sectorStroke = isDanger ? 0xf29f95 : (isCancel ? 0xd9a082 : C.goldBright);
         wheelRingGfx
           .moveTo(Math.cos(a0) * innerR, Math.sin(a0) * innerR)
           .arc(0, 0, outerR - 1, a0, a1)
           .lineTo(Math.cos(a1) * innerR, Math.sin(a1) * innerR)
           .arc(0, 0, innerR, a1, a0, true)
           .closePath()
-          .fill({ color: C.btnBlue, alpha: 0.78 * progress })
-          .stroke({ color: C.goldBright, width: 1.5, alpha: 0.92 * progress });
+          .fill({ color: sectorFill, alpha: 0.82 * progress })
+          .stroke({ color: sectorStroke, width: 1.6, alpha: 0.96 * progress });
+        // Arco luminoso fino en el borde exterior del sector activo
+        wheelRingGfx
+          .arc(0, 0, outerR + 0.4, a0 + 0.04, a1 - 0.04)
+          .stroke({ color: sectorStroke, width: 2.2, alpha: 0.88 * progress, cap: 'round' });
       }
       // Divisores radiales sutiles
       wheelRingGfx
         .moveTo(Math.cos(a0) * (innerR + 2), Math.sin(a0) * (innerR + 2))
         .lineTo(Math.cos(a0) * (outerR - 2), Math.sin(a0) * (outerR - 2))
-        .stroke({ color: C.bronzeDark, width: 0.9, alpha: 0.55 * progress });
+        .stroke({ color: C.bronzeDark, width: 0.9, alpha: 0.52 * progress });
     }
   }
 
@@ -1146,15 +1208,17 @@
       wheelState.progress = Math.min(1, wheelState.progress + speed);
     }
 
-    // Posición en tiempo real sobre la entidad
+    // Posición en tiempo real sobre la entidad (con margen dinámico)
+    const { outerR, nodeR } = getWheelMetrics(wheelState.options.length);
+    const pad = outerR + 14;
     if (typeof wheelState.getScreenCenter === 'function') {
       try {
         const pos = wheelState.getScreenCenter();
         if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
           const W = window.innerWidth || 1280;
           const H = window.innerHeight || 720;
-          wheelState.cx = Math.max(126, Math.min(W - 126, pos.x));
-          wheelState.cy = Math.max(130, Math.min(H - 126, pos.y));
+          wheelState.cx = Math.max(pad, Math.min(W - pad, pos.x));
+          wheelState.cy = Math.max(pad + 6, Math.min(H - pad, pos.y));
         }
       } catch (e) {}
     }
@@ -1169,15 +1233,20 @@
     let diff = wheelState.pointerAngle - wheelState.smoothAngle;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    wheelState.smoothAngle += diff * Math.min(1, dtMs * 0.022);
+    wheelState.smoothAngle += diff * Math.min(1, dtMs * 0.025);
 
     if (wheelPointerArc) {
       wheelPointerArc.clear();
       if (wheelState.selectedIdx >= 0) {
         const a = wheelState.smoothAngle;
+        const selOpt = wheelState.options[wheelState.selectedIdx] || {};
+        const arcColor = selOpt.danger ? 0xf29f95 : (selOpt.id === 'cancel' ? C.bronze : C.goldBright);
         wheelPointerArc
-          .arc(0, 0, 36, a - 0.32, a + 0.32)
-          .stroke({ color: C.goldBright, width: 2.6, alpha: 0.92 * wheelState.progress, cap: 'round' });
+          .arc(0, 0, 41, a - 0.34, a + 0.34)
+          .stroke({ color: arcColor, width: 2.8, alpha: 0.94 * wheelState.progress, cap: 'round' });
+        wheelPointerArc
+          .circle(Math.cos(a) * 41, Math.sin(a) * 41, 2.2)
+          .fill({ color: arcColor, alpha: 0.95 * wheelState.progress });
       }
     }
 
@@ -1188,16 +1257,16 @@
     const step = n > 0 ? (Math.PI * 2) / n : 0;
     const now = performance.now();
     wheelNodes.forEach((node, i) => {
-      const delay = wheelState.closing ? 0 : i * 22;
+      const delay = wheelState.closing ? 0 : i * 20;
       const localP = wheelState.closing
         ? wheelState.progress
-        : Math.max(0, Math.min(1, (now - wheelState.openedAt - delay) / 180));
+        : Math.max(0, Math.min(1, (now - wheelState.openedAt - delay) / 175));
       const e = wheelState.closing ? localP : easeOutBack(localP);
       const ang = -Math.PI / 2 + i * step;
-      const rad = 76 * (0.4 + 0.6 * e);
+      const rad = nodeR * (0.4 + 0.6 * e);
       node.c.position.set(Math.cos(ang) * rad, Math.sin(ang) * rad);
       const isSel = i === wheelState.selectedIdx;
-      node.targetScale += ((isSel ? 1.12 : 1.0) - node.targetScale) * Math.min(1, dtMs * 0.018);
+      node.targetScale += ((isSel ? 1.13 : 1.0) - node.targetScale) * Math.min(1, dtMs * 0.02);
       const sc = Math.max(0.01, e * node.targetScale);
       node.c.scale.set(sc);
       node.c.alpha = localP;
@@ -1206,11 +1275,21 @@
 
     if (wheelCenterTitle && wheelCenterSub) {
       if (wheelState.selectedIdx >= 0 && wheelState.options[wheelState.selectedIdx]) {
-        wheelCenterTitle.text = wheelState.options[wheelState.selectedIdx].label;
-        wheelCenterSub.text = 'Suelta para usar';
+        const selOpt = wheelState.options[wheelState.selectedIdx];
+        wheelCenterTitle.text = selOpt.label;
+        wheelCenterSub.text = (selOpt.id === 'cancel' || selOpt.icon === 'close') ? 'Cancelar' : 'Suelta aquí';
       } else {
         wheelCenterTitle.text = wheelState.title || 'Entidad';
         wheelCenterSub.text = wheelState.subtitle || 'Elige opción';
+      }
+      // Ajuste dinámico para que títulos de 2 líneas nunca pisen el subtítulo
+      const th = wheelCenterTitle.height || 12;
+      if (th > 16) {
+        wheelCenterTitle.position.set(0, -8);
+        wheelCenterSub.position.set(0, Math.min(20, -8 + th * 0.5 + 7));
+      } else {
+        wheelCenterTitle.position.set(0, -6);
+        wheelCenterSub.position.set(0, 10);
       }
     }
   }
@@ -1243,19 +1322,33 @@
 
     options.forEach((opt) => {
       const c = new PIXI.Container();
+      const isDanger = !!opt.danger;
+      const isCancel = opt.id === 'cancel' || opt.icon === 'close';
+      const badgeFill = isDanger ? 0xd6534f : (isCancel ? C.bronze : C.gold);
+      const badgeStroke = isDanger ? 0xf29f95 : (isCancel ? C.dim : C.goldBright);
+      const iconColor = isDanger ? 0xffb8b0 : (isCancel ? C.dim : C.goldBright);
       const badge = new PIXI.Graphics()
-        .circle(0, 0, 21)
-        .fill({ color: C.gold, alpha: 0.16 })
-        .stroke({ color: C.goldBright, width: 1.2, alpha: 0.8 });
+        .circle(0, 0, 22)
+        .fill({ color: badgeFill, alpha: 0.16 })
+        .stroke({ color: badgeStroke, width: 1.25, alpha: 0.85 });
       badge.visible = false;
-      const ico = drawIcon(opt.icon || 'eye', C.goldBright);
-      ico.position.set(0, -5);
+      const ico = drawIcon(opt.icon || 'eye', iconColor);
+      ico.position.set(0, -6);
       const lbl = new PIXI.Text({
         text: opt.label || '',
-        style: { fontFamily: FONT, fontSize: 9, fontWeight: '700', fill: C.ink, align: 'center' }
+        style: {
+          fontFamily: FONT,
+          fontSize: options.length >= 7 ? 8.3 : 9,
+          fontWeight: '700',
+          fill: isCancel ? C.dim : C.ink,
+          align: 'center',
+          wordWrap: true,
+          wordWrapWidth: 56,
+          lineHeight: 9.5
+        }
       });
       lbl.anchor.set(0.5, 0);
-      lbl.position.set(0, 6);
+      lbl.position.set(0, 5.5);
       c.addChild(badge, ico, lbl);
       wheelContainer.addChild(c);
       wheelNodes.push({ c, badge, targetScale: 1 });
@@ -1273,7 +1366,8 @@
     const dx = px - wheelState.cx;
     const dy = py - wheelState.cy;
     const dist = Math.hypot(dx, dy);
-    if (dist < 32 || dist > 175 || wheelState.options.length === 0) {
+    const { outerR } = getWheelMetrics(wheelState.options.length);
+    if (dist < 32 || dist > outerR + 68 || wheelState.options.length === 0) {
       wheelState.selectedIdx = -1;
       return -1;
     }

@@ -41,7 +41,12 @@ html, body {
   z-index: 100000;
   opacity: 1;
   overflow: hidden;
+  cursor: none;
   transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#splash-screen * {
+  cursor: none !important;
 }
 
 #splash-screen::after {
@@ -287,6 +292,7 @@ html, body {
 }
 
 .splash-skip {
+  display: none !important;
   position: absolute;
   right: 28px;
   bottom: max(24px, env(safe-area-inset-bottom));
@@ -319,7 +325,8 @@ html, body {
 @media (max-width: 640px) {
   .splash-logo { width: 86vw; }
   .splash-legal-copy { width: 88vw; }
-  .splash-skip { right: 12px; bottom: 12px; font-size: 0.56rem; }
+  .splash-skip {
+  display: none !important; right: 12px; bottom: 12px; font-size: 0.56rem; }
 }
 
 /* ══ INSTRUCTION BOX ═════════════════════════════════════════════════════════ */
@@ -3924,7 +3931,7 @@ body.meso-world-loading > *:not(#app):not(#progress-overlay):not(#global-loading
   pointer-events: none !important;
 }
 body.meso-world-loading #app > *:not(#main),
-body.meso-world-loading #main > *:not(canvas) {
+body.meso-world-loading #main > * {
   visibility: hidden !important;
   pointer-events: none !important;
 }
@@ -3941,6 +3948,7 @@ body.meso-world-loading #main > *:not(canvas) {
   color: #fff;
   opacity: 1;
   transition: opacity 0.85s ease;
+  isolation: isolate;
 }
 
 #global-loading-overlay.is-leaving {

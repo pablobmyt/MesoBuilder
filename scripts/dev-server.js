@@ -64,6 +64,29 @@ const server = http.createServer((req, res) => {
   // API de guardado del editor de entidades (ver scripts/entity-views-api.js)
   if (api.manejar(req, res, urlPath)) return;
 
+  // API de listado dinámico de música por carpeta (ej. /api/music-list?folder=Mesopotamia)
+  if (urlPath === '/api/music-list' && req.method === 'GET') {
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const rawFolder = reqUrl.searchParams.get('folder') || 'Mesopotamia';
+    const folder = rawFolder.replace(/[^a-zA-Z0-9_-]/g, '');
+    const musicDir = safeJoin(ROOT, '/data/Music/' + folder);
+    if (!musicDir) { res.writeHead(403); res.end('Forbidden'); return; }
+    fs.readdir(musicDir, (err, entries) => {
+      if (err) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+        res.end(JSON.stringify({ folder, files: [] }));
+        return;
+      }
+      const exts = new Set(['.mp3', '.ogg', '.wav', '.m4a']);
+      const files = entries
+        .filter((f) => exts.has(path.extname(f).toLowerCase()))
+        .sort((a, b) => a.localeCompare(b, 'es'));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ folder, files }));
+    });
+    return;
+  }
+
   const filePath = safeJoin(ROOT, urlPath);
   if (!filePath) { res.writeHead(403); res.end('Forbidden'); return; }
 

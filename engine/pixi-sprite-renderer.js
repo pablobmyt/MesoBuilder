@@ -17,10 +17,13 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
   const immutable = new WeakSet();
   const watched = new WeakSet();
   const megaAtlas = new MegaAtlas(PIXI, 4096);
+  const pixelMegaAtlas = new MegaAtlas(PIXI, 2048);
+  pixelMegaAtlas._useNearest = true;
   const soaBuffer = new RenderSoABuffer(8192);
   const instancedPasses = [];
   const supportsInstancing = !!(PIXI.Mesh && PIXI.GlProgram && PIXI.Buffer && PIXI.Geometry && PIXI.Shader);
   let instancedUsed = 0;
+  let instancedCount = 0;
   let activeInstancedTexture = null;
   let drawOrder = 0;
   let native = null;
@@ -203,10 +206,15 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     observeCanvasMutations(image, beforeMutation);
   }
 
+  function tryPackAtlas(image, sx, sy, sw, sh, smooth) {
+    const atlas = smooth ? megaAtlas : pixelMegaAtlas;
+    return atlas.getOrPack(image, sx, sy, sw, sh);
+  }
+
   function textureFor(image, sx, sy, sw, sh, smooth) {
     const isMutableCanvas = typeof image.getContext === 'function' && !immutable.has(image);
-    if (!isMutableCanvas && smooth) {
-      const packed = megaAtlas.getOrPack(image, sx, sy, sw, sh);
+    if (!isMutableCanvas) {
+      const packed = tryPackAtlas(image, sx, sy, sw, sh, smooth);
       if (packed) {
         if (!packed.pixiTex) {
           packed.pixiTex = new PIXI.Texture({
@@ -304,23 +312,51 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     activeInstancedTexture = null;
   }
 
+  function pushInstancedQuad(packed, dx, dy, dw, dh, matrix, alpha) {
+    let x, y, w, h, rot = 0;
+    let u0 = packed.u0, v0 = packed.v0, u1 = packed.u1, v1 = packed.v1;
+
+    if (matrix.b === 0 && matrix.c === 0) {
+      x = matrix.a * dx + matrix.e;
+      y = matrix.d * dy + matrix.f;
+      w = matrix.a * dw;
+      h = matrix.d * dh;
+      if (w < 0) { x += w; w = -w; const t = u0; u0 = u1; u1 = t; }
+      if (h < 0) { y += h; h = -h; const t = v0; v0 = v1; v1 = t; }
+    } else {
+      // Pure rotation + scale (orthogonal basis vectors): keep inside GPU instancing pass.
+      const ux = matrix.a * dw, uy = matrix.b * dw;
+      const vx = matrix.c * dh, vy = matrix.d * dh;
+      w = Math.hypot(ux, uy);
+      h = Math.hypot(vx, vy);
+      if (w < 1e-4 || h < 1e-4) return true;
+      const dot = Math.abs(ux * vx + uy * vy);
+      if (dot > 1e-3 * w * h) return false;
+      const cross = ux * vy - uy * vx;
+      if (cross < 0) {
+        const t = v0; v0 = v1; v1 = t;
+      }
+      rot = Math.atan2(uy, ux);
+      const cx = matrix.a * (dx + dw * 0.5) + matrix.c * (dy + dh * 0.5) + matrix.e;
+      const cy = matrix.b * (dx + dw * 0.5) + matrix.d * (dy + dh * 0.5) + matrix.f;
+      x = cx - w * 0.5;
+      y = cy - h * 0.5;
+    }
+
+    if (activeInstancedTexture && activeInstancedTexture !== packed.texture) {
+      flushInstancedBatch();
+    }
+    activeInstancedTexture = packed.texture;
+    soaBuffer.push(x, y, w, h, u0, v0, u1, v1, alpha, 0, rot, packed.pageIndex, 0);
+    instancedCount++;
+    return true;
+  }
+
   function enqueue(image, sx, sy, sw, sh, dx, dy, dw, dh, matrix, alpha, smooth) {
     const isMutableCanvas = typeof image.getContext === 'function' && !immutable.has(image);
-    if (supportsInstancing && !isMutableCanvas && smooth && matrix.b === 0 && matrix.c === 0) {
-      const packed = megaAtlas.getOrPack(image, sx, sy, sw, sh);
-      if (packed) {
-        if (activeInstancedTexture && activeInstancedTexture !== packed.texture) {
-          flushInstancedBatch();
-        }
-        activeInstancedTexture = packed.texture;
-        let x = matrix.a * dx + matrix.e;
-        let y = matrix.d * dy + matrix.f;
-        let w = matrix.a * dw;
-        let h = matrix.d * dh;
-        let u0 = packed.u0, v0 = packed.v0, u1 = packed.u1, v1 = packed.v1;
-        if (w < 0) { x += w; w = -w; const t = u0; u0 = u1; u1 = t; }
-        if (h < 0) { y += h; h = -h; const t = v0; v0 = v1; v1 = t; }
-        soaBuffer.push(x, y, w, h, u0, v0, u1, v1, alpha, 0, 0, packed.pageIndex, 0);
+    if (supportsInstancing && !isMutableCanvas) {
+      const packed = tryPackAtlas(image, sx, sy, sw, sh, smooth);
+      if (packed && pushInstancedQuad(packed, dx, dy, dw, dh, matrix, alpha)) {
         return;
       }
     }
@@ -473,7 +509,7 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     readState();
     states.length = 0;
     frame++;
-    used = layerCount = imageCount = lodCount = instancedUsed = drawOrder = 0;
+    used = layerCount = imageCount = lodCount = instancedUsed = instancedCount = drawOrder = 0;
     soaBuffer.reset();
     activeInstancedTexture = null;
     rasterPixels = 0;
@@ -534,8 +570,9 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
     applyClips(clipPaths);
     syncState();
     active = false;
-    flushInstancedBatch();
     megaAtlas.flushDirty();
+    pixelMegaAtlas.flushDirty();
+    flushInstancedBatch();
     for (let i = used; i < sprites.length; i++) sprites[i].visible = false;
     for (let i = instancedUsed; i < instancedPasses.length; i++) instancedPasses[i].hide();
     for (const [image, record] of sources) {
@@ -812,7 +849,10 @@ export function createPixiSpriteRenderer(PIXI, app, onError = error => { throw e
   return {
     container, begin, end, flatten, wrap,
     reset() { active = false; container.visible = false; },
-    status: () => ({ gpu: container.visible, sprites: imageCount, lodSprites: lodCount,
+    status: () => ({ gpu: container.visible, sprites: imageCount,
+      instancedSprites: instancedCount, fallbackSprites: used, instancedBatches: instancedUsed,
+      atlas: { smooth: { ...megaAtlas.stats }, pixel: { ...pixelMegaAtlas.stats } },
+      lodSprites: lodCount,
       lods: textureLods.status(), canvasLayers: layerCount, rasterPixels, textures: sources.size, textureBytes: bytes })
   };
 }

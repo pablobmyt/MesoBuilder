@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' http://tauri.localhost https://tauri.localhost blob: data:; img-src 'self' http://tauri.localhost https://tauri.localhost blob: data:; media-src 'self' http://tauri.localhost https://tauri.localhost blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; connect-src 'self' http://tauri.localhost https://tauri.localhost http://localhost:* ws://localhost:*; worker-src 'self' blob:">
 <title>MesoBuilder</title>
 <script>
@@ -78,7 +78,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       &copy; 2026 Pablobmyt. Todos los derechos reservados.
     </p>
   </div>
-  <button type="button" class="splash-skip" aria-label="Saltar introducción">Pulsa Intro o haz clic para saltar</button>
 </div>
 
 <!-- Load version from properties file -->
@@ -769,6 +768,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
             <span id="label-audio-music" class="ui-value">34%</span>
           </div>
           <div class="ui-row">
+            <label class="ui-row__label" for="menu-audio-dialogue">Di&aacute;logos</label>
+            <div class="ui-row__control"><input id="menu-audio-dialogue" class="ui-slider" type="range" min="0" max="100" step="1" value="85"></div>
+            <span id="label-audio-dialogue" class="ui-value">85%</span>
+          </div>
+          <div class="ui-row">
             <label class="ui-row__label" for="menu-audio-sfx-enabled">Efectos de sonido</label>
             <div class="ui-row__control"><input id="menu-audio-sfx-enabled" class="ui-switch" type="checkbox" checked></div>
             <span></span>
@@ -1318,16 +1322,17 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   
   const AUDIO_MASTER_KEY = 'meso.audio.master';
   const AUDIO_MUSIC_KEY = 'meso.audio.music';
+  const AUDIO_DIALOGUE_KEY = 'meso.audio.dialogue';
   const AUDIO_SFX_KEY = 'meso.audio.sfx';
-  const DEFAULT_AUDIO_SETTINGS = { master: 70, music: 34, sfxEnabled: true };
-  const MENU_MUSIC_SRC = 'data/Sounds/March_of_the_Vanguard.mp3';
-  // ── MÚSICA: DESACTIVADA DE MOMENTO ────────────────────────────────────────
-  // Durante el desarrollo, escuchar la música a diario es insufrible. Esta
-  // bandera (y `window.MESO_MUSICA_ACTIVA` para el motor) deja TODO el audio
-  // musical en silencio —menú, intro WAV y MIDI— sin quitar ningún fichero:
-  // poner `true` vuelve a activarla. Los efectos de sonido (SFX) no se tocan.
-  const MENU_MUSIC_ENABLED = false;
-  window.MESO_MUSICA_ACTIVA = MENU_MUSIC_ENABLED;
+  const DEFAULT_AUDIO_SETTINGS = { master: 70, music: 34, dialogue: 85, sfxEnabled: true };
+  const MENU_MUSIC_SRC = 'data/Sounds/Ancient_Sands.mp3';
+  // ── MÚSICA DEL MENÚ: ACTIVADA ─────────────────────────────────────────────
+  // `MENU_MUSIC_ENABLED` activa la música del menú (Ancient_Sands.mp3).
+  // `window.MESO_MUSICA_ACTIVA` controla por separado el audio musical de la
+  // intro (WAV/MIDI) en el motor, que sigue desactivado durante el desarrollo:
+  // poner `true` para reactivarlo. Los efectos de sonido (SFX) no se tocan.
+  const MENU_MUSIC_ENABLED = true;
+  window.MESO_MUSICA_ACTIVA = false;
   let _menuMusic = null;
   let _menuMusicHooked = false;
   let _menuUiSfxBound = false;
@@ -1346,9 +1351,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     try {
       const master = clampPercent(localStorage.getItem(AUDIO_MASTER_KEY), DEFAULT_AUDIO_SETTINGS.master);
       const music = clampPercent(localStorage.getItem(AUDIO_MUSIC_KEY), DEFAULT_AUDIO_SETTINGS.music);
+      const dialogue = clampPercent(localStorage.getItem(AUDIO_DIALOGUE_KEY), DEFAULT_AUDIO_SETTINGS.dialogue);
       const rawSfx = localStorage.getItem(AUDIO_SFX_KEY);
       const sfxEnabled = rawSfx == null ? DEFAULT_AUDIO_SETTINGS.sfxEnabled : !(rawSfx === '0' || rawSfx === 'false');
-      return { master, music, sfxEnabled };
+      return { master, music, dialogue, sfxEnabled };
     } catch (e) {
       return { ...DEFAULT_AUDIO_SETTINGS };
     }
@@ -1358,6 +1364,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     try {
       localStorage.setItem(AUDIO_MASTER_KEY, String(clampPercent(settings.master, DEFAULT_AUDIO_SETTINGS.master)));
       localStorage.setItem(AUDIO_MUSIC_KEY, String(clampPercent(settings.music, DEFAULT_AUDIO_SETTINGS.music)));
+      localStorage.setItem(AUDIO_DIALOGUE_KEY, String(clampPercent(settings.dialogue, DEFAULT_AUDIO_SETTINGS.dialogue)));
       localStorage.setItem(AUDIO_SFX_KEY, settings.sfxEnabled ? '1' : '0');
     } catch (e) {}
   }
@@ -1365,11 +1372,23 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
   function applyAudioSettings(settings) {
     const master = clampPercent(settings.master, DEFAULT_AUDIO_SETTINGS.master);
     const music = clampPercent(settings.music, DEFAULT_AUDIO_SETTINGS.music);
+    const dialogue = clampPercent(settings.dialogue, DEFAULT_AUDIO_SETTINGS.dialogue);
     const sfxEnabled = !!settings.sfxEnabled;
     const masterNorm = master / 100;
     const musicNorm = music / 100;
+    const dialogueNorm = dialogue / 100;
     try {
       if (MENU_MUSIC_ENABLED && _menuMusic) _menuMusic.volume = Math.max(0, Math.min(1, masterNorm * musicNorm));
+    } catch (e) {}
+    try {
+      if (window.MesoMusic && typeof window.MesoMusic.setVolume === 'function') {
+        window.MesoMusic.setVolume(masterNorm, musicNorm);
+      }
+    } catch (e) {}
+    try {
+      if (window.MesoVoiceSynth && typeof window.MesoVoiceSynth.setVolume === 'function') {
+        window.MesoVoiceSynth.setVolume(masterNorm * dialogueNorm);
+      }
     } catch (e) {}
     try {
       if (window.SoundManager) {
@@ -1411,8 +1430,14 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     }, true);
   }
 
+  let _menuMusicFadeTimer = null;
   function stopMenuMusic() {
     try {
+      if (_menuMusicFadeTimer) {
+        clearInterval(_menuMusicFadeTimer);
+        _menuMusicFadeTimer = null;
+      }
+      window._menuMusicActive = false;
       if (_menuMusic) {
         _menuMusic.pause();
         _menuMusic.currentTime = 0;
@@ -1420,16 +1445,53 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     } catch (e) {}
   }
 
+  function fadeOutMenuMusic(durationMs) {
+    try {
+      if (!_menuMusic || _menuMusic.paused) {
+        stopMenuMusic();
+        return;
+      }
+      if (_menuMusicFadeTimer) return; // fade ya en curso
+      const total = Math.max(400, Number(durationMs) || 2600);
+      const startVol = _menuMusic.volume;
+      const startAt = Date.now();
+      _menuMusicFadeTimer = setInterval(() => {
+        try {
+          if (!_menuMusic) {
+            stopMenuMusic();
+            return;
+          }
+          const t = Math.min(1, (Date.now() - startAt) / total);
+          _menuMusic.volume = Math.max(0, startVol * (1 - t));
+          if (t >= 1) {
+            stopMenuMusic();
+          }
+        } catch (e) {
+          stopMenuMusic();
+        }
+      }, 60);
+    } catch (e) {
+      stopMenuMusic();
+    }
+  }
+  window.stopMenuMusic = stopMenuMusic;
+  window.fadeOutMenuMusic = fadeOutMenuMusic;
+
   function initMenuMusic() {
     try {
       if (!MENU_MUSIC_ENABLED) return;   // música apagada de momento (desarrollo)
       const root = document.getElementById('main-menu-root');
       if (!root || root.style.display === 'none' || window._standaloneEditorMode) return;
+      if (_menuMusicFadeTimer) {
+        clearInterval(_menuMusicFadeTimer);
+        _menuMusicFadeTimer = null;
+      }
       const settings = readAudioSettings();
       if (!_menuMusic) {
         _menuMusic = new Audio(MENU_MUSIC_SRC);
         _menuMusic.loop = true;
       }
+      window._menuMusicActive = true;
       applyAudioSettings(settings);
       const tryPlay = () => {
         try {
@@ -1526,7 +1588,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       window._holdReadyForStart = true;
       document.body.classList.add('meso-world-loading');
     } catch (e) {}
-    try { stopMenuMusic(); } catch (e) {}
+    // Dejamos que la música del menú se extienda al inicio de la partida;
+    // `music-manager.js` hará el fundido de salida antes de arrancar la pista
+    // de juego con un retardo de ~4,5 segundos.
     if (opts && opts.forceNew) localStorage.setItem('meso.forceNew','1');
     // remove menu UI
     const settingsModal = document.getElementById('settings-modal');
@@ -1593,8 +1657,8 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           setTimeout(() => { l.style.display = 'none'; }, 850);
         };
         if (typeof window._playSpriteWarmupZooms === 'function') {
-          if (status) status.textContent = 'Precalentando sprites...';
-          if (note) note.textContent = 'Ajustando niveles de zoom (3 pasadas)...';
+          if (status) status.textContent = 'Cargando sprites del mapa...';
+          if (note) note.textContent = 'Esperando a que termine el último sprite antes de mostrar el mundo...';
           window._playSpriteWarmupZooms(showReadyPrompt);
         } else {
           showReadyPrompt();
@@ -2360,7 +2424,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
   function activateControllerUi(root) {
     if (root.id === 'splash-screen') {
-      root.click();
       return;
     }
     if (root.id === 'global-loading-overlay') {
@@ -2376,7 +2439,6 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
 
   function cancelControllerUi(root) {
     if (root.id === 'splash-screen') {
-      root.click();
       return;
     }
     if (root.id === 'pause-menu') {
@@ -2541,7 +2603,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     loadEngineAndStart({ forceNew:false, loadSave:true });
   });
   try { bindMenuUiSfx(); } catch (e) {}
-  try { initMenuMusic(); } catch (e) {}
+  // La música del menú arranca al finalizar el splash de NARAM (al entrar en 'legal'
+  // o si se salta la intro). Si no hay splash, arranca directamente aquí.
+  if (!document.getElementById('splash-screen')) {
+    try { initMenuMusic(); } catch (e) {}
+  }
 
   // Dev: open Juego UR in an in-page modal (attempt several candidate paths, else allow manual file pick)
   try {
@@ -2592,7 +2658,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       // Auto-restore if either the menu was shown recently OR the engine was active recently
       // and there's no recent explicit opt-out (blocked)
       if (hasSaved && !blocked && (now - lastMenu < HOUR || now - lastActive < HOUR)) {
-        try { stopMenuMusic(); } catch (e) {}
+        // Dejamos que la música del menú se extienda al inicio de la partida;
+    // `music-manager.js` hará el fundido de salida antes de arrancar la pista
+    // de juego con un retardo de ~4,5 segundos.
         try { const root = document.getElementById('main-menu-root'); if (root) root.style.display = 'none'; } catch (e) {}
         // small delay to allow DOM to settle before loading engine
         setTimeout(() => { try { loadEngineAndStart({ forceNew: false, loadSave: true }); } catch (e) {} }, 40);
@@ -3233,9 +3301,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
     const epochSelect = document.getElementById('menu-epoch');
     const audioMaster = document.getElementById('menu-audio-master');
     const audioMusic = document.getElementById('menu-audio-music');
+    const audioDialogue = document.getElementById('menu-audio-dialogue');
     const audioSfxEnabled = document.getElementById('menu-audio-sfx-enabled');
     const labelAudioMaster = document.getElementById('label-audio-master');
     const labelAudioMusic = document.getElementById('label-audio-music');
+    const labelAudioDialogue = document.getElementById('label-audio-dialogue');
     const presetSelect = document.getElementById('menu-density-preset');
     const randomCharBtn = document.getElementById('menu-char-random');
     const resetCharBtn = document.getElementById('menu-char-reset');
@@ -3346,18 +3416,21 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const base = readAudioSettings();
       const master = clampPercent(audioMaster && audioMaster.value, base.master);
       const music = clampPercent(audioMusic && audioMusic.value, base.music);
+      const dialogue = clampPercent(audioDialogue && audioDialogue.value, base.dialogue);
       const sfxEnabled = audioSfxEnabled ? !!audioSfxEnabled.checked : base.sfxEnabled;
-      return { master, music, sfxEnabled };
+      return { master, music, dialogue, sfxEnabled };
     }
 
     function updateAudioUiLabels(settings) {
       if (labelAudioMaster) labelAudioMaster.textContent = `${Math.round(settings.master)}%`;
       if (labelAudioMusic) labelAudioMusic.textContent = `${Math.round(settings.music)}%`;
+      if (labelAudioDialogue) labelAudioDialogue.textContent = `${Math.round(settings.dialogue)}%`;
     }
 
     function applyAudioUiSettings(settings, persist) {
       if (audioMaster) audioMaster.value = String(Math.round(settings.master));
       if (audioMusic) audioMusic.value = String(Math.round(settings.music));
+      if (audioDialogue) audioDialogue.value = String(Math.round(settings.dialogue));
       if (audioSfxEnabled) audioSfxEnabled.checked = !!settings.sfxEnabled;
       updateAudioUiLabels(settings);
       applyAudioSettings(settings);
@@ -3387,6 +3460,12 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       persistAudioSettings(settings);
     });
     if (audioMusic) audioMusic.addEventListener('input', () => {
+      const settings = readAudioUiSettings();
+      updateAudioUiLabels(settings);
+      applyAudioSettings(settings);
+      persistAudioSettings(settings);
+    });
+    if (audioDialogue) audioDialogue.addEventListener('input', () => {
       const settings = readAudioUiSettings();
       updateAudioUiLabels(settings);
       applyAudioSettings(settings);
@@ -3980,6 +4059,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       stages.forEach((stage) => stage.classList.toggle('is-active', stage.dataset.splashStage === name));
       SplashAudio.playStage(name);
       if (name === 'naram') animateNaramMemoryMap();
+      if (name === 'legal' && typeof initMenuMusic === 'function') {
+        try { initMenuMusic(); } catch (e) {}
+      }
     };
 
     // Transición cinematográfica: matriz de puntos formando "MesoBuilder" que fluye
@@ -4086,7 +4168,7 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
               } else if ('letterSpacing' in octx) {
                 octx.letterSpacing = '0px';
               }
-              octx.fillText(txt, r.left, r.top + r.height * 0.52, r.width + 2);
+              octx.fillText(txt, r.left, r.top + r.height * 0.52);
             } else {
               // Texto multilínea (ej. subtítulo): usa rectángulos exactos de cada línea.
               for (let i = 0; i < rects.length; i++) {
@@ -4225,10 +4307,10 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
       const easeInOutCubic = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
-      const HOLD_MS = 1050;
-      const MORPH_MS = 4600;
-      const REVEAL_START_MS = HOLD_MS + 3750;
-      const TOTAL_MS = HOLD_MS + MORPH_MS + 1350;
+      const HOLD_MS = 900;
+      const MORPH_MS = 3800;
+      const REVEAL_START_MS = HOLD_MS + 3200;
+      const TOTAL_MS = HOLD_MS + MORPH_MS + 650;
       SplashAudio.playMorphSequence(MORPH_MS, REVEAL_START_MS);
       const t0 = performance.now();
       let revealed = false;
@@ -4268,7 +4350,9 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           ? Math.min(1, (elapsed - REVEAL_START_MS) / (TOTAL_MS - REVEAL_START_MS))
           : 0;
         const bgAlpha = 1 - easeInOutCubic(fadeT);
-        const dotAlphaGlobal = fadeT < 0.22 ? 1 : 1 - easeOutCubic((fadeT - 0.22) / 0.78);
+        // Los puntos se desvanecen rápido y limpios antes de que el texto real quede al 100%,
+        // evitando el halo borroso superpuesto sobre las etiquetas en Chrome.
+        const dotAlphaGlobal = fadeT <= 0 ? 1 : Math.max(0, 1 - easeOutCubic(Math.min(1, fadeT * 1.45)));
 
         ctx.clearRect(0, 0, w, h);
         if (bgAlpha > 0.002) {
@@ -4288,19 +4372,18 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
           const x = d.sx + (d.tx - d.sx) * p;
           const y = d.sy + (d.ty - d.sy) * p + arcLift;
 
-          // Tamaño correlacionado con el destino: puntos pequeños en la UI, un poco mayores en el título.
-          const startR = 1.9;
-          const settleR = d.isH1 ? 3.2 : 2.1;
-          const mergeSwell = fadeT > 0 ? easeInOutCubic(fadeT) * (d.isH1 ? 5.2 : 2.8) : 0;
-          const r = startR + (settleR - startR) * p + mergeSwell;
+          // Tamaño nítido y estable al asentarse (sin inflar los puntos en halos borrosos).
+          const startR = 1.7;
+          const settleR = d.isH1 ? 2.4 : 1.5;
+          const r = startR + (settleR - startR) * p;
 
           const alive = elapsed < HOLD_MS ? (0.86 + 0.14 * Math.sin(d.seed + shimmer * 1.4)) : 1;
-          const alpha = introAlpha * dotAlphaGlobal * alive * (d.gold ? 0.92 : 0.85);
+          const alpha = introAlpha * dotAlphaGlobal * alive * (d.gold ? 0.90 : 0.82);
           if (alpha <= 0.008) continue;
 
           ctx.globalAlpha = alpha;
           const sprite = d.gold ? spriteGold : spriteIvory;
-          const drawSize = r * 2.8;
+          const drawSize = r * 2.0;
           ctx.drawImage(sprite, x - drawSize * 0.5, y - drawSize * 0.5, drawSize, drawSize);
         }
         ctx.globalAlpha = 1;
@@ -4324,9 +4407,11 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       if (finished) return;
       finished = true;
       timers.forEach(clearTimeout);
-      window.removeEventListener('keydown', skipWithKeyboard);
       // Arrancamos el lienzo negro + matriz de puntos ANTES de retirar el splash:
       // así el menú nunca asoma antes de la animación.
+      if (typeof initMenuMusic === 'function') {
+        try { initMenuMusic(); } catch (e) {}
+      }
       startDotSquareToMenuMorph();
       splashScreen.classList.add('is-finished');
       setTimeout(() => {
@@ -4334,18 +4419,16 @@ if (window.__mesoPreload && window.__mesoPreload.developerToolsEnabled === false
       }, 680);
     };
 
-    splashScreen.addEventListener('click', finish, { once: true });
-    window.addEventListener('keydown', skipWithKeyboard);
-
-    timers.push(setTimeout(() => showStage('engine'), 2800));
-    timers.push(setTimeout(() => showStage('naram'), 6200));
-    timers.push(setTimeout(() => showStage('legal'), 8600));
+    timers.push(setTimeout(() => showStage('engine'), 6800));
+    timers.push(setTimeout(() => showStage('naram'), 14200));
+    timers.push(setTimeout(() => showStage('legal'), 20600));
     // Llamamos directamente a finish() para que el splash se funda directo en la matriz de puntos sin mostrar el menú.
-    timers.push(setTimeout(finish, 15800));
+    timers.push(setTimeout(finish, 31800));
   })();
 </script>
 <!-- Sound Manager (Web Audio API) -->
 <script src="engine/sound-manager.js"></script>
 <script src="engine/pixi-hud.js"></script>
+<script src="engine/mobile-controls.js"></script>
 </body>
 </html>
